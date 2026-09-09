@@ -453,19 +453,20 @@ class _RtsStudioViewState extends State<RtsStudioView> {
 
   @override
   Widget build(BuildContext context) {
+    const isGameMode = String.fromEnvironment('MODE', defaultValue: 'editor') == 'game';
     return Scaffold(
       body: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Left Panel (Width: 280) - Hierarchy & Maps
-          _buildLeftPanel(),
+          // Left Panel (Width: 280) - Hierarchy & Maps (hidden in game mode)
+          if (!isGameMode) _buildLeftPanel(),
 
           // Middle Canvas Area (Expanded)
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _buildToolbar(),
+                if (!isGameMode) _buildToolbar() else _buildGameHud(),
                 Expanded(
                   child: Container(
                     color: const Color(0xFF0C0C0E),
@@ -657,8 +658,8 @@ class _RtsStudioViewState extends State<RtsStudioView> {
             ),
           ),
 
-          // Right Panel (Width: 280) - Properties Inspector
-          _buildRightPanel(),
+          // Right Panel (Width: 280) - Properties Inspector (hidden in game mode)
+          if (!isGameMode) _buildRightPanel(),
         ],
       ),
     );
@@ -1874,6 +1875,108 @@ class _RtsStudioViewState extends State<RtsStudioView> {
         const SizedBox(height: 2),
         const Divider(color: Color(0xFF2D2D38), height: 1),
       ],
+    );
+  }
+
+  // Streamlined RTS Game HUD (for MODE=game)
+  Widget _buildGameHud() {
+    final vanguardCount = _units.where((u) => u.alliance == 0).length;
+    final hostileCount = _units.where((u) => u.alliance == 1 || u.alliance == 2).length;
+
+    String objectiveText = "Repel Crimson Swarm & destroy the Hive";
+    if (_selectedScenario.contains("Obsidian Spires")) {
+      objectiveText = "Mine Aether & eliminate Obsidian Sentinels";
+    } else if (_selectedScenario.contains("Crucible Vale")) {
+      objectiveText = "Survive dual flank & eradicate Swarm and Obsidian forces";
+    }
+
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: const BoxDecoration(
+        color: Color(0xFF111115),
+        border: Border(bottom: BorderSide(color: Color(0xFF2D2D38), width: 1)),
+      ),
+      child: Row(
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.shield, color: Color(0xFF34D399), size: 18),
+              const SizedBox(width: 8),
+              Text(
+                _selectedScenario.toUpperCase(),
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.white, letterSpacing: 0.8),
+              ),
+            ],
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF1E1E24),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: const Color(0xFF374151)),
+              ),
+              child: Text(
+                "OBJECTIVE: $objectiveText",
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFD1D5DB)),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          const SizedBox(width: 16),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1C1917),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: const Color(0xFF78350F)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.monetization_on, color: Color(0xFFFBBF24), size: 14),
+                const SizedBox(width: 4),
+                Text("$_playerGold", style: const TextStyle(color: Color(0xFFFBBF24), fontWeight: FontWeight.bold, fontSize: 11)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0C1929),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: const Color(0xFF0284C7)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.diamond, color: Color(0xFF38BDF8), size: 14),
+                const SizedBox(width: 4),
+                Text("$_playerAether", style: const TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold, fontSize: 11)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text("Vanguard: $vanguardCount", style: const TextStyle(color: Color(0xFF34D399), fontWeight: FontWeight.bold, fontSize: 11)),
+          const SizedBox(width: 8),
+          Text("Hostiles: $hostileCount", style: const TextStyle(color: Color(0xFFEF4444), fontWeight: FontWeight.bold, fontSize: 11)),
+          const SizedBox(width: 12),
+          ElevatedButton.icon(
+            onPressed: () {
+              setState(() {
+                _isPlaying = !_isPlaying;
+              });
+            },
+            icon: Icon(_isPlaying ? Icons.pause : Icons.play_arrow, size: 14, color: Colors.white),
+            label: Text(_isPlaying ? "PAUSE" : "PLAY", style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _isPlaying ? Colors.red.shade700 : const Color(0xFF047857),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

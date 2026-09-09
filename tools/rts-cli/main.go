@@ -211,7 +211,7 @@ func pkg(mode, target string) {
 		run("wasm-pack", "build", "--target", "web", "--release")
 		os.Chdir("..")
 		os.Chdir("app")
-		run("flutter", "build", "web", "--release", "--no-wasm-dry-run")
+		run("flutter", "build", "web", "--release", "--no-wasm-dry-run", "--dart-define=MODE="+mode)
 	} else {
 		fmt.Println("Building release native Rust library...")
 		if err := os.Chdir("native"); err == nil {
@@ -219,7 +219,7 @@ func pkg(mode, target string) {
 			os.Chdir("..")
 		}
 		os.Chdir("app")
-		run("flutter", "build", "linux", "--release")
+		run("flutter", "build", "linux", "--release", "--dart-define=MODE="+mode)
 		fmt.Println("\nPackaging complete. Artifacts in app/build/linux/x64/release/bundle/")
 	}
 }
