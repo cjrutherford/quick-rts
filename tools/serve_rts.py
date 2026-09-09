@@ -3,7 +3,7 @@ import functools
 import os
 import sys
 
-PORT = 10080
+PORT = 10800
 DIRECTORY = "/home/cjrutherford/workspace/quick-rts/app/build/web"
 
 class RTSHandler(http.server.SimpleHTTPRequestHandler):

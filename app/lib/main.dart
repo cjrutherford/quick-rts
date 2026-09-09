@@ -517,7 +517,16 @@ class _RtsStudioViewState extends State<RtsStudioView> {
                                             ? Texture(textureId: _textureId!)
                                             : (_pixelImage != null
                                                 ? RawImage(image: _pixelImage, filterQuality: ui.FilterQuality.none)
-                                                : const Center(child: Text("Waiting for frame...", style: TextStyle(color: Colors.white)))),
+                                                : CustomPaint(
+                                                    size: Size(_width.toDouble(), _height.toDouble()),
+                                                    painter: RtsCanvasPainter(
+                                                      units: _units,
+                                                      mapGrid: _mapGrid,
+                                                      mapElevation: _mapElevation,
+                                                      camX: _camX,
+                                                      camY: _camY,
+                                                    ),
+                                                  )),
                                       ),
                                       // Marquee box drawing overlay
                                       if (_activeTool == EditorTool.select && _dragStart != null && _dragEnd != null)
@@ -748,6 +757,18 @@ class _RtsStudioViewState extends State<RtsStudioView> {
   }
 
   Future<void> _loadProject() async {
+    if (kIsWeb) {
+      setState(() {
+        _projectFolder = "web_project";
+        _projectScenes = ["siege_of_iron_pass.rtsscene", "obsidian_spires.rtsscene", "citadel_assault.rtsscene"];
+        _projectAssets = [
+          {"name": "Soldier Model", "type": "model", "path": "assets/soldier.glb"},
+          {"name": "Terrain Texture", "type": "texture", "path": "assets/grass.png"},
+        ];
+      });
+      _logAction("Web Project loaded (In-memory mode).");
+      return;
+    }
     final folderPath = _projectFolderController.text.trim();
     if (folderPath.isEmpty) {
       _logAction("Error: Project folder path cannot be empty.");
@@ -2216,4 +2237,138 @@ class _RtsStudioViewState extends State<RtsStudioView> {
       ),
     );
   }
+}
+
+
+class RtsCanvasPainter extends CustomPainter {
+  final List<UnitBridge> units;
+  final List<bool> mapGrid;
+  final List<double> mapElevation;
+  final double camX;
+  final double camY;
+
+  RtsCanvasPainter({
+    required this.units,
+    required this.mapGrid,
+    required this.mapElevation,
+    required this.camX,
+    required this.camY,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 1. Background
+    final bgPaint = Paint()..color = const Color(0xFF14191E);
+    canvas.drawRect(Offset.zero & size, bgPaint);
+
+    // 2. Terrain Grid (20x20)
+    const cols = 20;
+    const rows = 20;
+    for (int r = 0; r < rows; r++) {
+      for (int c = 0; c < cols; c++) {
+        final idx = r * cols + c;
+        final isWalkable = (idx < mapGrid.length) ? mapGrid[idx] : true;
+        final elev = (idx < mapElevation.length) ? mapElevation[idx] : 0.0;
+
+        final worldX1 = (c / cols) * 2.0 - 1.0;
+        final worldX2 = ((c + 1) / cols) * 2.0 - 1.0;
+        final worldY1 = (r / rows) * 2.0 - 1.0;
+        final worldY2 = ((r + 1) / rows) * 2.0 - 1.0;
+
+        final p1 = WorldCoords.worldToPixel(Offset(worldX1, worldY1), size, Offset(camX, camY));
+        final p2 = WorldCoords.worldToPixel(Offset(worldX2, worldY2), size, Offset(camX, camY));
+        final tileRect = Rect.fromPoints(p1, p2);
+
+        Color tileColor;
+        if (!isWalkable) {
+          tileColor = const Color(0xFF374151); // Impassable obstacle
+        } else if (elev > 0.05) {
+          final intensity = (elev * 35).clamp(0, 90).toInt();
+          tileColor = Color.fromARGB(255, 30 + intensity, 65 + intensity, 40 + intensity);
+        } else {
+          final isEven = (r + c) % 2 == 0;
+          tileColor = isEven ? const Color(0xFF1C2B21) : const Color(0xFF17241B);
+        }
+
+        canvas.drawRect(tileRect, Paint()..color = tileColor);
+        canvas.drawRect(
+          tileRect,
+          Paint()
+            ..color = const Color(0x1AFFFFFF)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.5,
+        );
+      }
+    }
+
+    // 3. Units & Resources
+    for (final u in units) {
+      final center = WorldCoords.worldToPixel(Offset(u.x, u.y), size, Offset(camX, camY));
+      final color = Color.fromRGBO(
+        (u.colorR * 255).clamp(0, 255).toInt(),
+        (u.colorG * 255).clamp(0, 255).toInt(),
+        (u.colorB * 255).clamp(0, 255).toInt(),
+        1.0,
+      );
+
+      if (u.alliance == 3 || u.alliance == 4) {
+        // Resource nodes (Gold = Amber, Aether = Teal)
+        const radius = 11.0;
+        final path = Path()
+          ..moveTo(center.dx, center.dy - radius)
+          ..lineTo(center.dx + radius, center.dy)
+          ..lineTo(center.dx, center.dy + radius)
+          ..lineTo(center.dx - radius, center.dy)
+          ..close();
+        canvas.drawPath(path, Paint()..color = color);
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = Colors.white70
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        );
+        final label = u.resourceType == 1 ? "GOLD" : "AETHER";
+        final tp = TextPainter(
+          text: TextSpan(text: label, style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold)),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, Offset(center.dx - tp.width / 2, center.dy - radius - 11));
+      } else {
+        const radius = 9.0;
+        canvas.drawCircle(center, radius, Paint()..color = color);
+        canvas.drawCircle(
+          center,
+          radius,
+          Paint()
+            ..color = Colors.black54
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        );
+
+        if (u.isSelected) {
+          canvas.drawCircle(
+            center,
+            radius + 3.5,
+            Paint()
+              ..color = const Color(0xFF00FFCC)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2.0,
+          );
+        }
+
+        // HP bar
+        const barWidth = 22.0;
+        const barHeight = 3.0;
+        final barRect = Rect.fromLTWH(center.dx - barWidth / 2, center.dy - radius - 6, barWidth, barHeight);
+        canvas.drawRect(barRect, Paint()..color = Colors.black87);
+        final hpRatio = (u.maxHp > 0 ? (u.hp / u.maxHp) : 1.0).clamp(0.0, 1.0);
+        final fillRect = Rect.fromLTWH(center.dx - barWidth / 2, center.dy - radius - 6, barWidth * hpRatio, barHeight);
+        canvas.drawRect(fillRect, Paint()..color = hpRatio > 0.3 ? const Color(0xFF22C55E) : const Color(0xFFEF4444));
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant RtsCanvasPainter oldDelegate) => true;
 }
