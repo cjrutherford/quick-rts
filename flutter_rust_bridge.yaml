@@ -1,0 +1,7 @@
+# flutter_rust_bridge.yaml
+rust_input: crate::api
+dart_output: app/lib/src/rust/bridge.dart
+rust_output: native/src/frb_generated.rs
+dart_root: app
+rust_root: native
+web: true

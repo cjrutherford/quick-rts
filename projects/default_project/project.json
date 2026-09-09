@@ -1,0 +1,32 @@
+{
+  "projectName": "Default Project",
+  "version": "1.0.0",
+  "settings": {
+    "defaultGold": 500,
+    "startingUnits": 0
+  },
+  "scenes": [
+    "maps/skirmish.rtsmap",
+    "maps/mining_camp.rtsmap"
+  ],
+  "assets": [
+    {
+      "name": "Space Marine Icon",
+      "path": "assets/marine_icon.jpg",
+      "type": "Icon",
+      "description": "Futuristic Space Marine unit avatar icon."
+    },
+    {
+      "name": "Siege Tank Icon",
+      "path": "assets/tank_icon.jpg",
+      "type": "Icon",
+      "description": "Heavy Siege Tank unit avatar icon."
+    },
+    {
+      "name": "Gold Crystal Icon",
+      "path": "assets/crystal_icon.jpg",
+      "type": "Icon",
+      "description": "Harvestable mineral crystal node icon."
+    }
+  ]
+}
