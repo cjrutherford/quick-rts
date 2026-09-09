@@ -10,11 +10,22 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:app/src/rust/bridge.dart/api.dart';
 import 'package:app/src/rust/bridge.dart/frb_generated.dart';
 import 'package:app/src/coords.dart';
+import 'package:app/src/rust/bridge.dart/web_fallback.dart';
 
 const String mode = String.fromEnvironment('MODE', defaultValue: 'editor');
 
+
 Future<void> main() async {
-  await RustLib.init(forceSameCodegenVersion: false);
+  WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) {
+    RustLib.initMock(api: WebFallbackRustLibApi());
+  } else {
+    try {
+      await RustLib.init(forceSameCodegenVersion: false);
+    } catch (_) {
+      RustLib.initMock(api: WebFallbackRustLibApi());
+    }
+  }
   runApp(const MyApp());
 }
 
