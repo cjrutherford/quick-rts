@@ -150,6 +150,12 @@ pub enum GameStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ResourceType {
+    Gold = 0,
+    Aether = 1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Faction {
     Vanguard,      // Player alliance 0
     CrimsonSwarm,  // Swarm enemy alliance 1
@@ -166,6 +172,7 @@ pub enum UnitKind {
     ObsidianSentinel,
     ObsidianTower,
     Mine,
+    AetherRift,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -187,6 +194,7 @@ pub struct UnitSceneEntry {
 pub struct SceneData {
     pub version: u32,
     pub player_gold: u32,
+    pub player_aether: u32,
     pub grid: Vec<bool>,
     pub elevation: Vec<f32>,
     pub units: Vec<UnitSceneEntry>,
@@ -198,6 +206,7 @@ pub struct GameState {
     pub camera_pos: Vec3,
     pub tick_count: u64,
     pub player_gold: u32,
+    pub player_aether: u32,
 }
 
 pub struct Unit {
@@ -220,6 +229,8 @@ pub struct CombatStats {
 }
 
 pub struct ResourceNode {
+    pub resource_type: ResourceType,
+    pub amount_remaining: u32,
     pub gold_remaining: u32,
 }
 
@@ -257,6 +268,7 @@ impl GameState {
             camera_pos: Vec3::new(0.0, 0.0, 10.0),
             tick_count: 0,
             player_gold: 300,
+            player_aether: 100,
         };
 
         // Paint elevation ridge with chokepoint pass at (0.0, 0.0)
@@ -351,9 +363,10 @@ impl GameState {
             let _ = self.world.remove_one::<Path>(id);
         }
 
-        // 2. Gold Harvesting
+        // 2. Resource Harvesting (Gold & Aether)
         let mut mine_decrements = Vec::new();
         let mut gold_to_add = 0;
+        let mut aether_to_add = 0;
         
         let mut gatherer_info = Vec::new();
         for (id, (unit, gatherer)) in self.world.query::<(&Unit, &Gatherer)>().iter() {
@@ -366,19 +379,29 @@ impl GameState {
         let mut gatherer_updates = Vec::new();
         
         for (id, unit_pos, mine_entity, harvest_cooldown) in gatherer_info {
-            let mine_pos = if let Ok(mine_unit) = self.world.get::<&Unit>(mine_entity) {
-                Some(mine_unit.position)
+            let mine_info = if let Ok(mine_unit) = self.world.get::<&Unit>(mine_entity) {
+                let res_type = self.world.get::<&ResourceNode>(mine_entity)
+                    .map(|r| r.resource_type)
+                    .unwrap_or(ResourceType::Gold);
+                Some((mine_unit.position, res_type))
             } else {
                 None
             };
             
-            if let Some(pos) = mine_pos {
+            if let Some((pos, res_type)) = mine_info {
                 let dist = (pos - unit_pos).length();
                 if dist < 0.15 {
                     let mut next_cooldown = harvest_cooldown - dt;
                     if next_cooldown <= 0.0 {
-                        mine_decrements.push((mine_entity, 10));
-                        gold_to_add += 10;
+                        let amount = match res_type {
+                            ResourceType::Gold => 10,
+                            ResourceType::Aether => 5,
+                        };
+                        mine_decrements.push((mine_entity, amount));
+                        match res_type {
+                            ResourceType::Gold => gold_to_add += amount,
+                            ResourceType::Aether => aether_to_add += amount,
+                        }
                         next_cooldown = 1.0;
                     }
                     gatherer_updates.push((id, Some(mine_entity), next_cooldown));
@@ -410,9 +433,11 @@ impl GameState {
         let mut depleted_mines = Vec::new();
         for (mine_entity, amount) in mine_decrements {
             if let Ok(mut res) = self.world.get::<&mut ResourceNode>(mine_entity) {
-                if res.gold_remaining > amount {
-                    res.gold_remaining -= amount;
+                if res.amount_remaining > amount {
+                    res.amount_remaining -= amount;
+                    res.gold_remaining = res.amount_remaining;
                 } else {
+                    res.amount_remaining = 0;
                     res.gold_remaining = 0;
                     depleted_mines.push(mine_entity);
                 }
@@ -422,6 +447,7 @@ impl GameState {
             let _ = self.world.despawn(mine);
         }
         self.player_gold += gold_to_add;
+        self.player_aether += aether_to_add;
 
         // 2b. Autonomous Enemy Aggro & Chase AI
         // Mobile enemy combatants (alliance 1 or 2) scan for player combatants within aggro radius and charge.
@@ -629,7 +655,16 @@ impl GameState {
                 2,
             ),
             (Faction::Neutral, UnitKind::Mine) => (
-                [0.95, 0.75, 0.15], // Gold
+                [0.95, 0.75, 0.15], // Gold Amber
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                3,
+            ),
+            (Faction::Neutral, UnitKind::AetherRift) => (
+                [0.15, 0.85, 0.95], // Cyan Aether Crystal
                 0.0,
                 1.0,
                 0.0,
@@ -658,7 +693,25 @@ impl GameState {
         ));
 
         if kind == UnitKind::Mine {
-            let _ = self.world.insert_one(entity, ResourceNode { gold_remaining: 1000 });
+            let _ = self.world.insert_one(entity, ResourceNode {
+                resource_type: ResourceType::Gold,
+                amount_remaining: 1000,
+                gold_remaining: 1000,
+            });
+            let _ = self.world.insert_one(entity, CombatStats {
+                hp: 1.0,
+                max_hp: 1.0,
+                damage: 0.0,
+                attack_range: 0.0,
+                attack_cooldown: 0.0,
+                alliance: 3,
+            });
+        } else if kind == UnitKind::AetherRift {
+            let _ = self.world.insert_one(entity, ResourceNode {
+                resource_type: ResourceType::Aether,
+                amount_remaining: 500,
+                gold_remaining: 500,
+            });
             let _ = self.world.insert_one(entity, CombatStats {
                 hp: 1.0,
                 max_hp: 1.0,
@@ -721,8 +774,10 @@ impl GameState {
                 self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, -0.5);
                 self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.5, -0.5);
 
-                // South Gold Mine
+                self.player_aether = 100;
+                // South Gold Mine & Aether Rift
                 self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, -0.7, -0.2);
+                self.spawn_unit_archetype(Faction::Neutral, UnitKind::AetherRift, -0.4, -0.7);
 
                 // Crimson Swarm (North)
                 self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.4, 0.4);
@@ -746,8 +801,10 @@ impl GameState {
                 self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, -0.1);
                 self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.5, 0.0);
 
-                // Gold Mine (Northwest)
+                self.player_aether = 150;
+                // Gold Mine & Aether Rift (Northwest)
                 self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, -0.5, 0.6);
+                self.spawn_unit_archetype(Faction::Neutral, UnitKind::AetherRift, -0.2, -0.6);
 
                 // Obsidian Spires Fortifications (East)
                 self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianTower, 0.1, 0.4);
@@ -772,9 +829,11 @@ impl GameState {
                 self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, 0.2, -0.55);
                 self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, 0.0, -0.50);
 
-                // Flanking Gold Mines
+                self.player_aether = 200;
+                // Flanking Gold Mines & Central Contested Aether Rift
                 self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, -0.6, -0.7);
                 self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, 0.6, -0.7);
+                self.spawn_unit_archetype(Faction::Neutral, UnitKind::AetherRift, 0.0, 0.0);
 
                 // Crimson Swarm (Northwest)
                 self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, -0.6, 0.5);
@@ -815,6 +874,7 @@ impl GameState {
         let scene = SceneData {
             version: 1,
             player_gold: self.player_gold,
+            player_aether: self.player_aether,
             grid,
             elevation,
             units,
@@ -827,6 +887,7 @@ impl GameState {
         if let Ok(scene) = serde_json::from_str::<SceneData>(json_str) {
             self.clear_units();
             self.player_gold = scene.player_gold;
+            self.player_aether = scene.player_aether;
 
             let mut idx = 0;
             for x in 0..MAP_SIZE {
@@ -963,6 +1024,7 @@ impl GameState {
         let mut hasher: u64 = 0x1505; // djb2 hash seed
         hasher = hasher.wrapping_mul(33).wrapping_add(self.tick_count);
         hasher = hasher.wrapping_mul(33).wrapping_add(self.player_gold as u64);
+        hasher = hasher.wrapping_mul(33).wrapping_add(self.player_aether as u64);
 
         let mut unit_data: Vec<([u32; 3], u32, Option<[u32; 2]>)> = self
             .world
@@ -1211,6 +1273,8 @@ impl GameState {
 
         #[derive(serde::Serialize)]
         struct ResourceNodeSnapshot {
+            resource_type: u8,
+            amount_remaining: u32,
             gold_remaining: u32,
         }
 
@@ -1226,6 +1290,7 @@ impl GameState {
             camera_pos: [f32; 3],
             tick_count: u64,
             player_gold: u32,
+            player_aether: u32,
             units: Vec<UnitSnapshot>,
         }
 
@@ -1241,6 +1306,8 @@ impl GameState {
                 alliance: cs.alliance,
             });
             let resource_node = self.world.get::<&ResourceNode>(id).ok().map(|rn| ResourceNodeSnapshot {
+                resource_type: rn.resource_type as u8,
+                amount_remaining: rn.amount_remaining,
                 gold_remaining: rn.gold_remaining,
             });
             let gatherer = self.world.get::<&Gatherer>(id).ok().map(|g| GathererSnapshot {
@@ -1264,6 +1331,7 @@ impl GameState {
             camera_pos: [self.camera_pos.x, self.camera_pos.y, self.camera_pos.z],
             tick_count: self.tick_count,
             player_gold: self.player_gold,
+            player_aether: self.player_aether,
             units,
         };
 
@@ -1294,6 +1362,8 @@ impl GameState {
 
         #[derive(serde::Deserialize)]
         struct ResourceNodeSnapshot {
+            resource_type: u8,
+            amount_remaining: u32,
             gold_remaining: u32,
         }
 
@@ -1309,6 +1379,8 @@ impl GameState {
             camera_pos: [f32; 3],
             tick_count: u64,
             player_gold: u32,
+            #[serde(default)]
+            player_aether: u32,
             units: Vec<UnitSnapshot>,
         }
 
@@ -1323,6 +1395,7 @@ impl GameState {
         self.camera_pos = Vec3::new(snapshot.camera_pos[0], snapshot.camera_pos[1], snapshot.camera_pos[2]);
         self.tick_count = snapshot.tick_count;
         self.player_gold = snapshot.player_gold;
+        self.player_aether = snapshot.player_aether;
 
         for u in snapshot.units {
             let entity = self.world.spawn((
@@ -1349,7 +1422,10 @@ impl GameState {
             }
 
             if let Some(rn) = u.resource_node {
+                let rtype = if rn.resource_type == 1 { ResourceType::Aether } else { ResourceType::Gold };
                 let _ = self.world.insert_one(entity, ResourceNode {
+                    resource_type: rtype,
+                    amount_remaining: if rn.amount_remaining > 0 { rn.amount_remaining } else { rn.gold_remaining },
                     gold_remaining: rn.gold_remaining,
                 });
             }
@@ -1624,6 +1700,31 @@ mod tests {
         let current_pos = game.world.get::<&Unit>(swarm_id).unwrap().position;
         let current_dist = (current_pos - Vec3::ZERO).length();
         assert!(current_dist < initial_dist, "Swarm unit must aggressively pursue player unit");
+    }
+
+    #[test]
+    fn test_worker_aether_harvesting() {
+        let mut game = GameState::new();
+        game.clear_units();
+        game.player_aether = 0;
+
+        let aether_rift = game.spawn_unit_archetype(Faction::Neutral, UnitKind::AetherRift, 0.0, 0.0);
+        let worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, 0.05, 0.0);
+
+        // Assign gatherer to Aether Rift
+        game.world.insert_one(worker, Gatherer {
+            target_mine: Some(aether_rift),
+            harvest_cooldown: 0.0,
+        }).unwrap();
+
+        // Simulate 65 ticks (~1.08 seconds)
+        for _ in 0..65 {
+            game.tick();
+        }
+
+        assert!(game.player_aether >= 5, "Worker should harvest at least 5 aether");
+        let aether_left = game.world.get::<&ResourceNode>(aether_rift).unwrap().amount_remaining;
+        assert!(aether_left <= 495, "Aether Rift amount must be decremented by harvested amount");
     }
 
     #[test]

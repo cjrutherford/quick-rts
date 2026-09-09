@@ -37,6 +37,11 @@ Future<int> getPlayerGold() => RustLib.instance.api.crateApiGetPlayerGold();
 Future<void> setPlayerGold({required int gold}) =>
     RustLib.instance.api.crateApiSetPlayerGold(gold: gold);
 
+Future<int> getPlayerAether() => RustLib.instance.api.crateApiGetPlayerAether();
+
+Future<void> setPlayerAether({required int aether}) =>
+    RustLib.instance.api.crateApiSetPlayerAether(aether: aether);
+
 Future<void> selectArea({
   required double x1,
   required double y1,
@@ -139,6 +144,8 @@ class UnitBridge {
   final double maxHp;
   final int alliance;
   final int goldRemaining;
+  final int resourceType;
+  final int resourceRemaining;
 
   const UnitBridge({
     required this.id,
@@ -153,6 +160,8 @@ class UnitBridge {
     required this.maxHp,
     required this.alliance,
     required this.goldRemaining,
+    required this.resourceType,
+    required this.resourceRemaining,
   });
 
   @override
@@ -168,7 +177,9 @@ class UnitBridge {
       hp.hashCode ^
       maxHp.hashCode ^
       alliance.hashCode ^
-      goldRemaining.hashCode;
+      goldRemaining.hashCode ^
+      resourceType.hashCode ^
+      resourceRemaining.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -186,5 +197,7 @@ class UnitBridge {
           hp == other.hp &&
           maxHp == other.maxHp &&
           alliance == other.alliance &&
-          goldRemaining == other.goldRemaining;
+          goldRemaining == other.goldRemaining &&
+          resourceType == other.resourceType &&
+          resourceRemaining == other.resourceRemaining;
 }

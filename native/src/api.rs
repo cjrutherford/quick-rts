@@ -52,7 +52,26 @@ pub fn handle_input(input_type: String, x: f32, y: f32) {
 
 pub fn spawn_unit_aligned(x: f32, y: f32, alliance: u8) {
     let mut game = GAME_STATE.write().unwrap();
-    game.spawn_unit(x, y, alliance);
+    match alliance {
+        0 => {
+            game.spawn_unit_archetype(crate::game::Faction::Vanguard, crate::game::UnitKind::Infantry, x, y);
+        }
+        1 => {
+            game.spawn_unit_archetype(crate::game::Faction::CrimsonSwarm, crate::game::UnitKind::SwarmInfantry, x, y);
+        }
+        2 => {
+            game.spawn_unit_archetype(crate::game::Faction::ObsidianOrder, crate::game::UnitKind::ObsidianSentinel, x, y);
+        }
+        3 => {
+            game.spawn_unit_archetype(crate::game::Faction::Neutral, crate::game::UnitKind::Mine, x, y);
+        }
+        4 => {
+            game.spawn_unit_archetype(crate::game::Faction::Neutral, crate::game::UnitKind::AetherRift, x, y);
+        }
+        _ => {
+            game.spawn_unit(x, y, alliance);
+        }
+    }
 }
 
 pub fn get_player_gold() -> u32 {
@@ -63,6 +82,16 @@ pub fn get_player_gold() -> u32 {
 pub fn set_player_gold(gold: u32) {
     let mut game = GAME_STATE.write().unwrap();
     game.player_gold = gold;
+}
+
+pub fn get_player_aether() -> u32 {
+    let game = GAME_STATE.read().unwrap();
+    game.player_aether
+}
+
+pub fn set_player_aether(aether: u32) {
+    let mut game = GAME_STATE.write().unwrap();
+    game.player_aether = aether;
 }
 
 pub fn select_area(x1: f32, y1: f32, x2: f32, y2: f32) {
@@ -125,6 +154,8 @@ pub struct UnitBridge {
     pub max_hp: f32,
     pub alliance: u8,
     pub gold_remaining: u32,
+    pub resource_type: u8,
+    pub resource_remaining: u32,
 }
 
 pub fn get_unit_list() -> Vec<UnitBridge> {
@@ -143,9 +174,16 @@ pub fn get_unit_list() -> Vec<UnitBridge> {
         }
         
         let mut gold_remaining = 0;
+        let mut resource_type = 0;
+        let mut resource_remaining = 0;
         if let Ok(res) = game.world.get::<&crate::game::ResourceNode>(id) {
-            gold_remaining = res.gold_remaining;
-            alliance = 2;
+            gold_remaining = res.amount_remaining;
+            resource_remaining = res.amount_remaining;
+            resource_type = match res.resource_type {
+                crate::game::ResourceType::Gold => 1,
+                crate::game::ResourceType::Aether => 2,
+            };
+            alliance = if resource_type == 2 { 4 } else { 3 };
         }
         
         list.push(UnitBridge {
@@ -161,6 +199,8 @@ pub fn get_unit_list() -> Vec<UnitBridge> {
             max_hp,
             alliance,
             gold_remaining,
+            resource_type,
+            resource_remaining,
         });
     }
     list

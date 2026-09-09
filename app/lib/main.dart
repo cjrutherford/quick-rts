@@ -53,7 +53,7 @@ class MyApp extends StatelessWidget {
   }
 }
 
-enum EditorTool { select, spawnPlayer, spawnEnemy, spawnResource, paintObstacle, eraseObstacle, raiseElevation, lowerElevation }
+enum EditorTool { select, spawnPlayer, spawnEnemy, spawnResource, spawnAether, paintObstacle, eraseObstacle, raiseElevation, lowerElevation }
 
 class RtsStudioView extends StatefulWidget {
   const RtsStudioView({super.key});
@@ -84,8 +84,9 @@ class _RtsStudioViewState extends State<RtsStudioView> {
   double _brushRadius = 0.15;
   double _brushStrength = 0.1;
   int _playerGold = 500;
+  int _playerAether = 100;
   bool _isPlaying = false;
-  String _selectedScenario = "Siege of Iron Pass";
+  String _selectedScenario = "Mission 1: Siege of Iron Pass";
   String _gameStatus = "PLAYING";
   BigInt _simulationChecksum = BigInt.zero;
   final TextEditingController _packageNameController = TextEditingController(text: "custom_battle");
@@ -144,15 +145,21 @@ class _RtsStudioViewState extends State<RtsStudioView> {
 
     await loadScenario(scenarioName: "Siege of Iron Pass");
 
-    // Load initial map grid representation
+    // Load initial map grid, resources, and units
     final grid = await getMapGrid();
     final elevation = await getMapElevation();
+    final gold = await getPlayerGold();
+    final aether = await getPlayerAether();
+    final units = await getUnitList();
 
     setState(() {
       _textureId = texturePointer;
       _useZeroCopy = false; // Reliable software pixel rendering across all platforms
       _mapGrid = grid;
       _mapElevation = elevation;
+      _playerGold = gold;
+      _playerAether = aether;
+      _units = units;
       _initialized = true;
     });
 
@@ -161,11 +168,12 @@ class _RtsStudioViewState extends State<RtsStudioView> {
 
   bool _running = true;
   void _startLoop() async {
-    while (_running) {
+    while (_running && mounted) {
       final start = DateTime.now();
       try {
         await _tick();
       } catch (_) {}
+      if (!_running || !mounted) break;
       final elapsed = DateTime.now().difference(start);
       final remaining = 16 - elapsed.inMilliseconds;
       if (remaining > 0) {
@@ -191,6 +199,7 @@ class _RtsStudioViewState extends State<RtsStudioView> {
     final newMapGrid = await getMapGrid();
     final newMapElevation = await getMapElevation();
     final newGold = await getPlayerGold();
+    final newAether = await getPlayerAether();
     final status = getGameStatus();
     final checksum = getSimulationChecksum();
     
@@ -242,6 +251,7 @@ class _RtsStudioViewState extends State<RtsStudioView> {
             _mapGrid = newMapGrid;
             _mapElevation = newMapElevation;
             _playerGold = newGold;
+            _playerAether = newAether;
             _gameStatus = status;
             _simulationChecksum = checksum;
           });
@@ -252,6 +262,7 @@ class _RtsStudioViewState extends State<RtsStudioView> {
           _mapGrid = newMapGrid;
           _mapElevation = newMapElevation;
           _playerGold = newGold;
+          _playerAether = newAether;
           _gameStatus = status;
           _simulationChecksum = checksum;
         });
@@ -263,6 +274,7 @@ class _RtsStudioViewState extends State<RtsStudioView> {
           _mapGrid = newMapGrid;
           _mapElevation = newMapElevation;
           _playerGold = newGold;
+          _playerAether = newAether;
           _gameStatus = status;
           _simulationChecksum = checksum;
         });
@@ -375,8 +387,11 @@ class _RtsStudioViewState extends State<RtsStudioView> {
       await spawnUnitAligned(x: worldX, y: worldY, alliance: 1);
       _logAction("Spawned Enemy unit at (${worldX.toStringAsFixed(2)}, ${worldY.toStringAsFixed(2)})");
     } else if (_activeTool == EditorTool.spawnResource) {
-      await spawnUnitAligned(x: worldX, y: worldY, alliance: 2);
+      await spawnUnitAligned(x: worldX, y: worldY, alliance: 3);
       _logAction("Spawned Gold Mine at (${worldX.toStringAsFixed(2)}, ${worldY.toStringAsFixed(2)})");
+    } else if (_activeTool == EditorTool.spawnAether) {
+      await spawnUnitAligned(x: worldX, y: worldY, alliance: 4);
+      _logAction("Spawned Aether Rift at (${worldX.toStringAsFixed(2)}, ${worldY.toStringAsFixed(2)})");
     } else if (_activeTool == EditorTool.paintObstacle) {
       await paintObstacle(x: worldX, y: worldY, isObstacle: true);
       _logAction("Painted obstacle cell at (${worldX.toStringAsFixed(2)}, ${worldY.toStringAsFixed(2)})");
@@ -503,44 +518,126 @@ class _RtsStudioViewState extends State<RtsStudioView> {
                                             ),
                                           ),
                                         ),
-                                      // Victory/Defeat Banner Overlay
+                                      // Victory/Defeat Banner Overlay with Campaign Progression
                                       if (_gameStatus == "VICTORY" || _gameStatus == "DEFEAT")
                                         Positioned(
                                           top: 20,
-                                          left: 0,
-                                          right: 0,
+                                          left: 40,
+                                          right: 40,
                                           child: Center(
                                             child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                                              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
                                               decoration: BoxDecoration(
                                                 color: _gameStatus == "VICTORY"
-                                                    ? const Color(0xDD047857)
-                                                    : const Color(0xDDB91C1C),
-                                                borderRadius: BorderRadius.circular(8),
+                                                    ? const Color(0xEE064E3B)
+                                                    : const Color(0xEE7F1D1D),
+                                                borderRadius: BorderRadius.circular(12),
                                                 border: Border.all(
                                                   color: _gameStatus == "VICTORY"
                                                       ? const Color(0xFF34D399)
-                                                      : const Color(0xFFFCA5A5),
+                                                      : const Color(0xFFF87171),
                                                   width: 2,
                                                 ),
                                                 boxShadow: const [
                                                   BoxShadow(
-                                                    color: Colors.black54,
-                                                    blurRadius: 12,
-                                                    offset: Offset(0, 4),
+                                                    color: Colors.black87,
+                                                    blurRadius: 16,
+                                                    offset: Offset(0, 6),
                                                   ),
                                                 ],
                                               ),
-                                              child: Text(
-                                                _gameStatus == "VICTORY"
-                                                    ? "VICTORY - IRON PASS CLEARED!"
-                                                    : "DEFEAT - ALL UNITS LOST!",
-                                                style: const TextStyle(
-                                                  fontSize: 18,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: Colors.white,
-                                                  letterSpacing: 1.2,
-                                                ),
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Text(
+                                                    _gameStatus == "VICTORY"
+                                                        ? (_selectedScenario.contains("Crucible Vale")
+                                                            ? "CAMPAIGN VICTORY - THE VALE IS SECURED!"
+                                                            : "VICTORY - SECTOR CLEARED!")
+                                                        : "DEFEAT - ALL VANGUARD FORCES LOST!",
+                                                    style: const TextStyle(
+                                                      fontSize: 18,
+                                                      fontWeight: FontWeight.bold,
+                                                      color: Colors.white,
+                                                      letterSpacing: 1.2,
+                                                    ),
+                                                    textAlign: TextAlign.center,
+                                                  ),
+                                                  const SizedBox(height: 12),
+                                                  Row(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      if (_gameStatus == "VICTORY") ...[
+                                                        if (_selectedScenario.contains("Iron Pass")) ...[
+                                                          ElevatedButton.icon(
+                                                            onPressed: () {
+                                                              _loadScenarioTemplate("Mission 2: The Obsidian Spires");
+                                                              setState(() {
+                                                                _isPlaying = true;
+                                                              });
+                                                            },
+                                                            icon: const Icon(Icons.arrow_forward, size: 16, color: Colors.white),
+                                                            label: const Text("PROCEED TO MISSION 2", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+                                                            style: ElevatedButton.styleFrom(
+                                                              backgroundColor: const Color(0xFF059669),
+                                                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                                            ),
+                                                          ),
+                                                        ] else if (_selectedScenario.contains("Obsidian Spires")) ...[
+                                                          ElevatedButton.icon(
+                                                            onPressed: () {
+                                                              _loadScenarioTemplate("Mission 3: Convergence at Crucible Vale");
+                                                              setState(() {
+                                                                _isPlaying = true;
+                                                              });
+                                                            },
+                                                            icon: const Icon(Icons.arrow_forward, size: 16, color: Colors.white),
+                                                            label: const Text("PROCEED TO MISSION 3", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+                                                            style: ElevatedButton.styleFrom(
+                                                              backgroundColor: const Color(0xFF059669),
+                                                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                                            ),
+                                                          ),
+                                                        ] else ...[
+                                                          ElevatedButton.icon(
+                                                            onPressed: () {
+                                                              _loadScenarioTemplate("Mission 1: Siege of Iron Pass");
+                                                              setState(() {
+                                                                _isPlaying = true;
+                                                              });
+                                                            },
+                                                            icon: const Icon(Icons.replay, size: 16, color: Colors.white),
+                                                            label: const Text("REPLAY FULL CAMPAIGN", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+                                                            style: ElevatedButton.styleFrom(
+                                                              backgroundColor: const Color(0xFF059669),
+                                                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                        const SizedBox(width: 10),
+                                                      ],
+                                                      ElevatedButton.icon(
+                                                        onPressed: () {
+                                                          _loadScenarioTemplate(_selectedScenario);
+                                                          setState(() {
+                                                            _isPlaying = true;
+                                                          });
+                                                        },
+                                                        icon: const Icon(Icons.refresh, size: 16, color: Colors.white),
+                                                        label: Text(
+                                                          _gameStatus == "VICTORY" ? "REPLAY MISSION" : "RETRY MISSION",
+                                                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                                                        ),
+                                                        style: ElevatedButton.styleFrom(
+                                                          backgroundColor: _gameStatus == "VICTORY"
+                                                              ? const Color(0xFF374151)
+                                                              : const Color(0xFFDC2626),
+                                                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ],
                                               ),
                                             ),
                                           ),
@@ -571,20 +668,71 @@ class _RtsStudioViewState extends State<RtsStudioView> {
 
   void _loadScenarioTemplate(String scenario) async {
     _logAction("Loading scenario template: $scenario...");
-    await loadScenario(scenarioName: scenario);
+    if (scenario.contains("Iron Pass")) {
+      loadCampaignMission(missionIndex: 0);
+    } else if (scenario.contains("Obsidian Spires")) {
+      loadCampaignMission(missionIndex: 1);
+    } else if (scenario.contains("Crucible Vale")) {
+      loadCampaignMission(missionIndex: 2);
+    } else {
+      await loadScenario(scenarioName: scenario);
+    }
     
     final grid = await getMapGrid();
     final elevation = await getMapElevation();
     final gold = await getPlayerGold();
+    final aether = await getPlayerAether();
     final units = await getUnitList();
     
     setState(() {
+      _selectedScenario = scenario;
       _mapGrid = grid;
       _mapElevation = elevation;
       _playerGold = gold;
+      _playerAether = aether;
       _units = units;
+      _gameStatus = "PLAYING";
     });
     _logAction("Loaded scenario template: $scenario.");
+  }
+
+  void _saveSceneToFile() async {
+    final jsonStr = saveScene();
+    _logAction("Saved scene JSON (${jsonStr.length} bytes)");
+    final dir = Directory("$_projectFolder/scenes");
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    final file = File("$_projectFolder/scenes/${_packageNameController.text.trim()}.rtsscene");
+    await file.writeAsString(jsonStr);
+    _logAction("Wrote scene to ${file.path}");
+    _loadProject();
+  }
+
+  void _loadSceneFromFile() async {
+    final file = File("$_projectFolder/scenes/${_packageNameController.text.trim()}.rtsscene");
+    if (await file.exists()) {
+      final jsonStr = await file.readAsString();
+      final ok = loadScene(jsonStr: jsonStr);
+      if (ok) {
+        final grid = await getMapGrid();
+        final elevation = await getMapElevation();
+        final gold = await getPlayerGold();
+        final aether = await getPlayerAether();
+        final units = await getUnitList();
+        setState(() {
+          _mapGrid = grid;
+          _mapElevation = elevation;
+          _playerGold = gold;
+          _playerAether = aether;
+          _units = units;
+          _gameStatus = "PLAYING";
+        });
+        _logAction("Loaded scene from ${file.path}");
+      }
+    } else {
+      _logAction("Scene file not found: ${file.path}");
+    }
   }
 
   Future<void> _loadProject() async {
@@ -1523,31 +1671,35 @@ class _RtsStudioViewState extends State<RtsStudioView> {
                         _buildSectionHeader("Combat & Stats"),
                         const SizedBox(height: 10),
                         Text(
-                          "Alliance: ${selectedUnits.first.alliance == 0 ? 'Player' : selectedUnits.first.alliance == 1 ? 'Enemy' : 'Neutral Mine'}",
+                          "Faction: ${selectedUnits.first.alliance == 0 ? 'Iron Vanguard (Player)' : selectedUnits.first.alliance == 1 ? 'Crimson Swarm (Enemy)' : selectedUnits.first.alliance == 2 ? 'Obsidian Order (Enemy)' : selectedUnits.first.alliance == 4 ? 'Neutral Aether Rift' : 'Neutral Gold Mine'}",
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             color: selectedUnits.first.alliance == 0
-                                ? Colors.green
+                                ? const Color(0xFF34D399)
                                 : selectedUnits.first.alliance == 1
-                                    ? Colors.red
-                                    : Colors.amber,
+                                    ? const Color(0xFFEF4444)
+                                    : selectedUnits.first.alliance == 2
+                                        ? const Color(0xFFA855F7)
+                                        : selectedUnits.first.alliance == 4
+                                            ? const Color(0xFF38BDF8)
+                                            : const Color(0xFFFBBF24),
                           ),
                         ),
                         const SizedBox(height: 8),
-                        if (selectedUnits.first.alliance == 2) ...[
-                          Text("Gold Remaining: ${selectedUnits.first.goldRemaining}"),
+                        if (selectedUnits.first.alliance == 3 || selectedUnits.first.alliance == 4 || selectedUnits.first.goldRemaining > 0) ...[
+                          Text(selectedUnits.first.alliance == 4 ? "Aether Remaining: ${selectedUnits.first.goldRemaining}" : "Gold Remaining: ${selectedUnits.first.goldRemaining}"),
                           const SizedBox(height: 4),
                           LinearProgressIndicator(
-                            value: selectedUnits.first.goldRemaining / 1000.0,
-                            color: Colors.amber,
+                            value: selectedUnits.first.goldRemaining / (selectedUnits.first.alliance == 4 ? 500.0 : 1000.0),
+                            color: selectedUnits.first.alliance == 4 ? const Color(0xFF38BDF8) : const Color(0xFFFBBF24),
                             backgroundColor: Colors.black26,
                           ),
                         ] else ...[
                           Text("HP: ${selectedUnits.first.hp.toStringAsFixed(0)} / ${selectedUnits.first.maxHp.toStringAsFixed(0)}"),
                           const SizedBox(height: 4),
                           LinearProgressIndicator(
-                            value: selectedUnits.first.hp / selectedUnits.first.maxHp,
-                            color: Colors.green,
+                            value: selectedUnits.first.maxHp > 0 ? (selectedUnits.first.hp / selectedUnits.first.maxHp).clamp(0.0, 1.0) : 1.0,
+                            color: const Color(0xFF10B981),
                             backgroundColor: Colors.black26,
                           ),
                         ],
@@ -1745,7 +1897,13 @@ class _RtsStudioViewState extends State<RtsStudioView> {
               dropdownColor: const Color(0xFF18181C),
               style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold),
               underline: const SizedBox.shrink(),
-              items: ["Siege of Iron Pass", "Skirmish", "Mining Camp"].map((s) {
+              items: [
+                "Mission 1: Siege of Iron Pass",
+                "Mission 2: The Obsidian Spires",
+                "Mission 3: Convergence at Crucible Vale",
+                "Skirmish",
+                "Mining Camp",
+              ].map((s) {
                 return DropdownMenuItem(
                   value: s,
                   child: Text(s),
@@ -1771,13 +1929,36 @@ class _RtsStudioViewState extends State<RtsStudioView> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
               ),
             ),
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              onPressed: _saveSceneToFile,
+              icon: const Icon(Icons.save, size: 14, color: Colors.white),
+              label: const Text("SAVE SCENE", style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF2563EB),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              onPressed: _loadSceneFromFile,
+              icon: const Icon(Icons.folder_open, size: 14, color: Colors.white),
+              label: const Text("LOAD SCENE", style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF4B5563),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+              ),
+            ),
             const SizedBox(width: 16),
             const Text("TOOLS:", style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 0.5)),
             const SizedBox(width: 12),
             _toolBtn(EditorTool.select, Icons.select_all, "Select Box"),
             _toolBtn(EditorTool.spawnPlayer, Icons.person_add, "Spawn Player"),
             _toolBtn(EditorTool.spawnEnemy, Icons.person_add_disabled, "Spawn Enemy"),
-            _toolBtn(EditorTool.spawnResource, Icons.monetization_on, "Spawn Gold Mine"),
+            _toolBtn(EditorTool.spawnResource, Icons.monetization_on, "Gold Mine"),
+            _toolBtn(EditorTool.spawnAether, Icons.diamond, "Aether Rift"),
             _toolBtn(EditorTool.paintObstacle, Icons.brush, "Paint Wall"),
             _toolBtn(EditorTool.eraseObstacle, Icons.layers_clear, "Erase Wall"),
             _toolBtn(EditorTool.raiseElevation, Icons.landscape, "Raise Terrain"),
@@ -1873,41 +2054,51 @@ class _RtsStudioViewState extends State<RtsStudioView> {
         color: Color(0xFF141416),
         border: Border(top: BorderSide(color: Color(0xFF2D2D38), width: 1)),
       ),
-      child: Row(
-        children: [
-          Icon(Icons.info, size: 12, color: const Color(0xFF06B6D4)),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              _lastActionLog,
-              style: const TextStyle(fontSize: 11, overflow: TextOverflow.ellipsis, color: Color(0xFFE5E7EB)),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            const Icon(Icons.info, size: 12, color: Color(0xFF06B6D4)),
+            const SizedBox(width: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 300),
+              child: Text(
+                _lastActionLog,
+                style: const TextStyle(fontSize: 11, overflow: TextOverflow.ellipsis, color: Color(0xFFE5E7EB)),
+              ),
             ),
-          ),
-          Text(
-            "Checksum: 0x${_simulationChecksum.toRadixString(16).toUpperCase()}",
-            style: const TextStyle(fontSize: 10, fontFamily: 'monospace', color: Color(0xFF06B6D4), fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(width: 16),
-          Text(
-            "Camera: (${_camX.toStringAsFixed(1)}, ${_camY.toStringAsFixed(1)})",
-            style: const TextStyle(fontSize: 10, fontFamily: 'monospace', color: Colors.grey),
-          ),
-          const SizedBox(width: 16),
-          Text(
-            "Gold: $_playerGold",
-            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24)),
-          ),
-          const SizedBox(width: 16),
-          Text(
-            "Selected: ${selectedUnits.length}",
-            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF8B5CF6)),
-          ),
-          const SizedBox(width: 16),
-          Text(
-            "Total: ${_units.length}",
-            style: const TextStyle(fontSize: 10, color: Colors.grey),
-          ),
-        ],
+            const SizedBox(width: 16),
+            Text(
+              "Checksum: 0x${_simulationChecksum.toRadixString(16).toUpperCase()}",
+              style: const TextStyle(fontSize: 10, fontFamily: 'monospace', color: Color(0xFF06B6D4), fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(width: 16),
+            Text(
+              "Camera: (${_camX.toStringAsFixed(1)}, ${_camY.toStringAsFixed(1)})",
+              style: const TextStyle(fontSize: 10, fontFamily: 'monospace', color: Colors.grey),
+            ),
+            const SizedBox(width: 16),
+            Text(
+              "Gold: $_playerGold",
+              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24)),
+            ),
+            const SizedBox(width: 12),
+            Text(
+              "Aether: $_playerAether",
+              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8)),
+            ),
+            const SizedBox(width: 16),
+            Text(
+              "Selected: ${selectedUnits.length}",
+              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF8B5CF6)),
+            ),
+            const SizedBox(width: 16),
+            Text(
+              "Total: ${_units.length}",
+              style: const TextStyle(fontSize: 10, color: Colors.grey),
+            ),
+          ],
+        ),
       ),
     );
   }
