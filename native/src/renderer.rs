@@ -327,10 +327,10 @@ impl Renderer {
     }
 
     pub fn render(&self, game: &GameState) {
-        let view = Mat4::IDENTITY;
+        let view_mat = Mat4::from_translation(Vec3::new(-game.camera_pos.x, -game.camera_pos.y, 0.0));
         let proj = Mat4::orthographic_rh(-1.0, 1.0, -1.0, 1.0, -10.0, 10.0);
         let globals = Globals {
-            view_proj: (proj * view).to_cols_array(),
+            view_proj: (proj * view_mat).to_cols_array(),
         };
         self.queue.write_buffer(&self.globals_buffer, 0, bytemuck::cast_slice(&[globals]));
 

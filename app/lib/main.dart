@@ -9,6 +9,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:app/src/rust/bridge.dart/api.dart';
 import 'package:app/src/rust/bridge.dart/frb_generated.dart';
+import 'package:app/src/coords.dart';
 
 const String mode = String.fromEnvironment('MODE', defaultValue: 'editor');
 
@@ -315,17 +316,21 @@ class _RtsStudioViewState extends State<RtsStudioView> {
     }
   }
 
-  // Camera viewport projection calculations
-  // Camera is at height z=10.0, fov=45 deg, aspect ratio 4:3
-  // Viewport at z=0 covers width 11.0457, height 8.28427
+  // Canonical orthographic viewport projection [-1.0, 1.0]
   double _pixelToWorldX(double dx) {
-    double ndcX = (dx / _width) * 2 - 1;
-    return _camX + ndcX * (11.0457 / 2);
+    return WorldCoords.pixelToWorld(
+      Offset(dx, 0),
+      Size(_width.toDouble(), _height.toDouble()),
+      Offset(_camX, _camY),
+    ).dx;
   }
 
   double _pixelToWorldY(double dy) {
-    double ndcY = -((dy / _height) * 2 - 1);
-    return _camY + ndcY * (8.28427 / 2);
+    return WorldCoords.pixelToWorld(
+      Offset(0, dy),
+      Size(_width.toDouble(), _height.toDouble()),
+      Offset(_camX, _camY),
+    ).dy;
   }
 
   void _logAction(String msg) {

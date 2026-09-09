@@ -1,3 +1,4 @@
+import 'package:app/src/coords.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,6 +51,48 @@ class MockRustLibApi extends Fake implements RustLibApi {
 }
 
 void main() {
+  group('WorldCoords Canonical Mapping Tests', () {
+    test('canvas center maps to camera offset', () {
+      final w = WorldCoords.pixelToWorld(
+        const Offset(384, 288),
+        const Size(768, 576),
+        const Offset(0.2, -0.1),
+      );
+      expect(w.dx, closeTo(0.2, 0.001));
+      expect(w.dy, closeTo(-0.1, 0.001));
+    });
+
+    test('canvas corners map to canonical orthographic [-1.0, 1.0] bounds', () {
+      final topLeft = WorldCoords.pixelToWorld(
+        const Offset(0, 0),
+        const Size(768, 576),
+        Offset.zero,
+      );
+      expect(topLeft.dx, closeTo(-1.0, 0.001));
+      expect(topLeft.dy, closeTo(1.0, 0.001));
+
+      final bottomRight = WorldCoords.pixelToWorld(
+        const Offset(768, 576),
+        const Size(768, 576),
+        Offset.zero,
+      );
+      expect(bottomRight.dx, closeTo(1.0, 0.001));
+      expect(bottomRight.dy, closeTo(-1.0, 0.001));
+    });
+
+    test('round trip pixel -> world -> pixel', () {
+      const canvas = Size(768, 576);
+      const camera = Offset(0.15, -0.25);
+      const pixel = Offset(150, 420);
+
+      final world = WorldCoords.pixelToWorld(pixel, canvas, camera);
+      final backToPixel = WorldCoords.worldToPixel(world, canvas, camera);
+
+      expect(backToPixel.dx, closeTo(pixel.dx, 0.001));
+      expect(backToPixel.dy, closeTo(pixel.dy, 0.001));
+    });
+  });
+
   setUpAll(() {
     RustLib.initMock(api: MockRustLibApi());
   });
