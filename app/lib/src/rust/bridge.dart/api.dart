@@ -111,6 +111,14 @@ Future<Uint8List> renderFrameToBytes() =>
 Future<void> loadScenario({required String scenarioName}) =>
     RustLib.instance.api.crateApiLoadScenario(scenarioName: scenarioName);
 
+String saveScene() => RustLib.instance.api.crateApiSaveScene();
+
+bool loadScene({required String jsonStr}) =>
+    RustLib.instance.api.crateApiLoadScene(jsonStr: jsonStr);
+
+bool loadCampaignMission({required int missionIndex}) => RustLib.instance.api
+    .crateApiLoadCampaignMission(missionIndex: missionIndex);
+
 String getGameStatus() => RustLib.instance.api.crateApiGetGameStatus();
 
 Uint8List saveSnapshot() => RustLib.instance.api.crateApiSaveSnapshot();

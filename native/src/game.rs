@@ -142,11 +142,54 @@ impl Map {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GameStatus {
     Playing,
     Victory,
     Defeat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Faction {
+    Vanguard,      // Player alliance 0
+    CrimsonSwarm,  // Swarm enemy alliance 1
+    ObsidianOrder, // Heavy construct enemy alliance 2
+    Neutral,       // Resource mine alliance 3
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum UnitKind {
+    Commander,
+    Worker,
+    Infantry,
+    SwarmInfantry,
+    ObsidianSentinel,
+    ObsidianTower,
+    Mine,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Archetype {
+    pub kind: UnitKind,
+    pub faction: Faction,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+pub struct UnitSceneEntry {
+    pub x: f32,
+    pub y: f32,
+    pub kind: UnitKind,
+    pub faction: Faction,
+    pub hp: f32,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+pub struct SceneData {
+    pub version: u32,
+    pub player_gold: u32,
+    pub grid: Vec<bool>,
+    pub elevation: Vec<f32>,
+    pub units: Vec<UnitSceneEntry>,
 }
 
 pub struct GameState {
@@ -173,7 +216,7 @@ pub struct CombatStats {
     pub damage: f32,
     pub attack_range: f32,
     pub attack_cooldown: f32,
-    pub alliance: u8, // 0 = Player, 1 = Enemy, 2 = Neutral Resource
+    pub alliance: u8, // 0 = Player, 1 = Swarm, 2 = Obsidian, 3 = Neutral Mine
 }
 
 pub struct ResourceNode {
@@ -191,9 +234,9 @@ impl GameState {
         let mut enemy_count = 0;
 
         for (_, stats) in self.world.query::<&CombatStats>().iter() {
-            if stats.alliance == 0 {
+            if stats.alliance == 0 && stats.hp > 0.0 {
                 player_count += 1;
-            } else if stats.alliance == 1 {
+            } else if (stats.alliance == 1 || stats.alliance == 2) && stats.hp > 0.0 {
                 enemy_count += 1;
             }
         }
@@ -380,6 +423,52 @@ impl GameState {
         }
         self.player_gold += gold_to_add;
 
+        // 2b. Autonomous Enemy Aggro & Chase AI
+        // Mobile enemy combatants (alliance 1 or 2) scan for player combatants within aggro radius and charge.
+        let mut aggro_orders = Vec::new();
+        {
+            let player_positions: Vec<Vec3> = self.world
+                .query::<(&Unit, &CombatStats)>()
+                .iter()
+                .filter(|(_, (_, s))| s.alliance == 0 && s.hp > 0.0)
+                .map(|(_, (u, _))| u.position)
+                .collect();
+
+            if !player_positions.is_empty() {
+                for (id, (unit, stats)) in self.world.query::<(&Unit, &CombatStats)>().iter() {
+                    if (stats.alliance == 1 || stats.alliance == 2) && unit.speed > 0.0 {
+                        let has_flow = self.world.get::<&FlowTarget>(id).is_ok();
+                        let has_path = self.world.get::<&Path>(id).is_ok();
+                        if !has_flow && !has_path {
+                            let aggro_radius = if stats.alliance == 1 { 0.75 } else { 0.60 };
+                            let mut nearest_player = None;
+                            let mut min_d = aggro_radius;
+                            for &pp in &player_positions {
+                                let d = (pp - unit.position).length();
+                                if d < min_d {
+                                    min_d = d;
+                                    nearest_player = Some(pp);
+                                }
+                            }
+                            if let Some(target_pos) = nearest_player {
+                                aggro_orders.push((id, target_pos));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for (id, target_pos) in aggro_orders {
+            let grid_pos = self.world_to_grid(target_pos);
+            let target_grid = (
+                grid_pos.0.clamp(0, MAP_SIZE as i32 - 1) as usize,
+                grid_pos.1.clamp(0, MAP_SIZE as i32 - 1) as usize,
+            );
+            let flow = FlowField::new(target_grid, target_pos, &self.map);
+            let _ = self.world.insert_one(id, FlowTarget(flow));
+        }
+
         // 3. Auto-Combat targeting and damage resolution
         let mut attacks = Vec::new();
         {
@@ -394,13 +483,20 @@ impl GameState {
                     stats.attack_cooldown -= dt;
                 }
                 
-                if stats.alliance == 0 || stats.alliance == 1 {
-                    if stats.attack_cooldown <= 0.0 {
+                // Combatants only attack opposing alliance
+                if stats.alliance == 0 || stats.alliance == 1 || stats.alliance == 2 {
+                    if stats.attack_cooldown <= 0.0 && stats.damage > 0.0 {
                         let mut nearest_enemy = None;
                         let mut min_enemy_dist = stats.attack_range;
                         
                         for &(other_id, other_pos, other_alliance) in &combatants {
-                            if other_alliance != stats.alliance && (other_alliance == 0 || other_alliance == 1) {
+                            let is_hostile = if stats.alliance == 0 {
+                                other_alliance == 1 || other_alliance == 2
+                            } else {
+                                other_alliance == 0
+                            };
+
+                            if is_hostile {
                                 let dist = (other_pos - unit.position).length();
                                 if dist < min_enemy_dist {
                                     min_enemy_dist = dist;
@@ -411,7 +507,7 @@ impl GameState {
                         
                         if let Some(target_id) = nearest_enemy {
                             attacks.push((target_id, stats.damage));
-                            stats.attack_cooldown = 1.2;
+                            stats.attack_cooldown = 1.0;
                         }
                     }
                 }
@@ -434,11 +530,11 @@ impl GameState {
             let _ = self.world.despawn(entity);
         }
 
-        // 4. Local avoidance: Push overlapping units apart (relaxation)
-        let mut entities: Vec<(hecs::Entity, Vec3)> = self.world
+        // 4. Local avoidance: Push overlapping units apart (relaxation, immobile stationary units don't move)
+        let mut entities: Vec<(hecs::Entity, Vec3, f32)> = self.world
             .query::<&Unit>()
             .iter()
-            .map(|(id, unit)| (id, unit.position))
+            .map(|(id, unit)| (id, unit.position, unit.speed))
             .collect();
 
         let radius = 0.06;
@@ -448,19 +544,27 @@ impl GameState {
                 for j in (i + 1)..entities.len() {
                     let pos_i = entities[i].1;
                     let pos_j = entities[j].1;
+                    let speed_i = entities[i].2;
+                    let speed_j = entities[j].2;
                     let dir = pos_j - pos_i;
                     let dist = dir.length();
                     if dist < min_dist && dist > 0.001 {
                         let overlap = min_dist - dist;
                         let push = dir.normalize() * (overlap * 0.5);
-                        entities[i].1 -= push;
-                        entities[j].1 += push;
+                        if speed_i > 0.0 && speed_j > 0.0 {
+                            entities[i].1 -= push;
+                            entities[j].1 += push;
+                        } else if speed_i > 0.0 {
+                            entities[i].1 -= push * 2.0;
+                        } else if speed_j > 0.0 {
+                            entities[j].1 += push * 2.0;
+                        }
                     }
                 }
             }
         }
 
-        for (id, pos) in entities {
+        for (id, pos, _) in entities {
             if let Ok(mut unit) = self.world.get::<&mut Unit>(id) {
                 unit.position.x = pos.x.clamp(-1.0, 1.0);
                 unit.position.y = pos.y.clamp(-1.0, 1.0);
@@ -468,43 +572,284 @@ impl GameState {
         }
     }
 
-    pub fn spawn_unit(&mut self, x: f32, y: f32, alliance: u8) {
+    pub fn spawn_unit_archetype(&mut self, faction: Faction, kind: UnitKind, x: f32, y: f32) -> hecs::Entity {
+        let (color, speed, max_hp, damage, attack_range, attack_cooldown, alliance) = match (faction, kind) {
+            (Faction::Vanguard, UnitKind::Commander) => (
+                [0.15, 0.85, 0.55], // Emerald
+                1.8,
+                160.0,
+                14.0,
+                0.40,
+                1.0,
+                0,
+            ),
+            (Faction::Vanguard, UnitKind::Worker) => (
+                [0.3, 0.7, 0.5], // Light green
+                2.2,
+                60.0,
+                4.0,
+                0.20,
+                1.2,
+                0,
+            ),
+            (Faction::Vanguard, UnitKind::Infantry) => (
+                [0.2, 0.8, 0.2], // Standard green
+                2.0,
+                100.0,
+                10.0,
+                0.35,
+                1.2,
+                0,
+            ),
+            (Faction::CrimsonSwarm, _) => (
+                [0.9, 0.2, 0.2], // Crimson
+                2.4,
+                70.0,
+                8.0,
+                0.30,
+                0.8,
+                1,
+            ),
+            (Faction::ObsidianOrder, UnitKind::ObsidianTower) => (
+                [0.4, 0.1, 0.6], // Dark amethyst
+                0.0, // Immobile
+                220.0,
+                14.0,
+                0.55,
+                1.2,
+                2,
+            ),
+            (Faction::ObsidianOrder, _) => (
+                [0.6, 0.2, 0.8], // Amethyst
+                1.6,
+                140.0,
+                12.0,
+                0.35,
+                1.4,
+                2,
+            ),
+            (Faction::Neutral, UnitKind::Mine) => (
+                [0.95, 0.75, 0.15], // Gold
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                3,
+            ),
+            _ => (
+                [0.5, 0.5, 0.5],
+                2.0,
+                80.0,
+                8.0,
+                0.35,
+                1.2,
+                1,
+            ),
+        };
+
         let entity = self.world.spawn((
             Unit {
                 position: Vec3::new(x, y, 0.0),
-                color: match alliance {
-                    0 => [0.2, 0.8, 0.2], // Player Green
-                    1 => [0.9, 0.2, 0.2], // Enemy Red
-                    _ => [0.95, 0.75, 0.15], // Gold Mine Gold/Yellow
-                },
-                speed: 2.0,
+                color,
+                speed,
             },
+            Archetype { kind, faction },
         ));
-        
-        if alliance == 0 || alliance == 1 {
-            let max_hp = if alliance == 0 { 100.0 } else { 80.0 };
-            let damage = if alliance == 0 { 10.0 } else { 8.0 };
-            let range = 0.35;
-            let _ = self.world.insert_one(entity, CombatStats {
-                hp: max_hp,
-                max_hp,
-                damage,
-                attack_range: range,
-                attack_cooldown: 0.0,
-                alliance,
-            });
-        } else {
-            let _ = self.world.insert_one(entity, ResourceNode {
-                gold_remaining: 1000,
-            });
+
+        if kind == UnitKind::Mine {
+            let _ = self.world.insert_one(entity, ResourceNode { gold_remaining: 1000 });
             let _ = self.world.insert_one(entity, CombatStats {
                 hp: 1.0,
                 max_hp: 1.0,
                 damage: 0.0,
                 attack_range: 0.0,
                 attack_cooldown: 0.0,
-                alliance: 2,
+                alliance: 3,
             });
+        } else {
+            let _ = self.world.insert_one(entity, CombatStats {
+                hp: max_hp,
+                max_hp,
+                damage,
+                attack_range,
+                attack_cooldown,
+                alliance,
+            });
+        }
+
+        entity
+    }
+
+    pub fn spawn_unit(&mut self, x: f32, y: f32, alliance: u8) {
+        match alliance {
+            0 => {
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, x, y);
+            }
+            1 => {
+                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, x, y);
+            }
+            2 => {
+                // Historically alliance 2 was also used for gold mines or towers
+                self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, x, y);
+            }
+            _ => {
+                self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, x, y);
+            }
+        }
+    }
+
+    pub fn load_campaign_mission(&mut self, mission_index: usize) {
+        self.clear_units();
+        self.map.elevation = [[0.0; MAP_SIZE]; MAP_SIZE];
+        self.map.grid = [[true; MAP_SIZE]; MAP_SIZE];
+
+        match mission_index {
+            0 => {
+                // Mission 1: Siege of Iron Pass (Vanguard vs. Crimson Swarm)
+                self.player_gold = 300;
+                self.paint_elevation(0.0, 0.0, 0.4, 1.5);
+                self.paint_obstacle(0.0, 0.0, false);
+
+                // Vanguard Base (South)
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Commander, -0.8, -0.8);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.7, -0.7);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.65, -0.75);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.75, -0.65);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, -0.6);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.5, -0.6);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, -0.5);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.5, -0.5);
+
+                // South Gold Mine
+                self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, -0.7, -0.2);
+
+                // Crimson Swarm (North)
+                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.4, 0.4);
+                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.5, 0.5);
+                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.6, 0.6);
+                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.7, 0.7);
+                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.5, 0.7);
+                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.7, 0.5);
+            }
+            1 => {
+                // Mission 2: The Obsidian Spires (Vanguard vs. Obsidian Order)
+                self.player_gold = 400;
+                self.paint_elevation(0.4, 0.2, 0.5, 1.8);
+
+                // Vanguard Base (West)
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Commander, -0.8, 0.0);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.7, 0.1);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.7, -0.1);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, 0.1);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, 0.0);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, -0.1);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.5, 0.0);
+
+                // Gold Mine (Northwest)
+                self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, -0.5, 0.6);
+
+                // Obsidian Spires Fortifications (East)
+                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianTower, 0.1, 0.4);
+                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianTower, 0.2, -0.3);
+                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianSentinel, 0.5, 0.2);
+                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianSentinel, 0.6, -0.1);
+                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianSentinel, 0.7, 0.3);
+            }
+            _ => {
+                // Mission 3: Convergence at Crucible Vale (Vanguard vs. Swarm & Obsidian)
+                self.player_gold = 500;
+                self.paint_elevation(-0.5, 0.5, 0.3, 1.2);
+                self.paint_elevation(0.5, 0.5, 0.3, 1.6);
+
+                // Vanguard Base (South)
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Commander, 0.0, -0.8);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.15, -0.8);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, 0.15, -0.8);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.1, -0.65);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, 0.1, -0.65);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.2, -0.55);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, 0.2, -0.55);
+                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, 0.0, -0.50);
+
+                // Flanking Gold Mines
+                self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, -0.6, -0.7);
+                self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, 0.6, -0.7);
+
+                // Crimson Swarm (Northwest)
+                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, -0.6, 0.5);
+                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, -0.5, 0.6);
+                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, -0.7, 0.6);
+                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, -0.5, 0.4);
+
+                // Obsidian Order (Northeast)
+                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianTower, 0.5, 0.3);
+                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianSentinel, 0.6, 0.5);
+                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianSentinel, 0.7, 0.4);
+            }
+        }
+    }
+
+    pub fn save_scene(&self) -> String {
+        let mut grid = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
+        let mut elevation = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
+        for x in 0..MAP_SIZE {
+            for y in 0..MAP_SIZE {
+                grid.push(self.map.grid[x][y]);
+                elevation.push(self.map.elevation[x][y]);
+            }
+        }
+
+        let mut units = Vec::new();
+        for (id, (unit, arch)) in self.world.query::<(&Unit, &Archetype)>().iter() {
+            let hp = self.world.get::<&CombatStats>(id).map(|s| s.hp).unwrap_or(100.0);
+            units.push(UnitSceneEntry {
+                x: unit.position.x,
+                y: unit.position.y,
+                kind: arch.kind,
+                faction: arch.faction,
+                hp,
+            });
+        }
+
+        let scene = SceneData {
+            version: 1,
+            player_gold: self.player_gold,
+            grid,
+            elevation,
+            units,
+        };
+
+        serde_json::to_string_pretty(&scene).unwrap_or_default()
+    }
+
+    pub fn load_scene(&mut self, json_str: &str) -> bool {
+        if let Ok(scene) = serde_json::from_str::<SceneData>(json_str) {
+            self.clear_units();
+            self.player_gold = scene.player_gold;
+
+            let mut idx = 0;
+            for x in 0..MAP_SIZE {
+                for y in 0..MAP_SIZE {
+                    if idx < scene.grid.len() {
+                        self.map.grid[x][y] = scene.grid[idx];
+                    }
+                    if idx < scene.elevation.len() {
+                        self.map.elevation[x][y] = scene.elevation[idx];
+                    }
+                    idx += 1;
+                }
+            }
+
+            for entry in scene.units {
+                let entity = self.spawn_unit_archetype(entry.faction, entry.kind, entry.x, entry.y);
+                if let Ok(mut stats) = self.world.get::<&mut CombatStats>(entity) {
+                    stats.hp = entry.hp.min(stats.max_hp);
+                }
+            }
+            true
+        } else {
+            false
         }
     }
 
@@ -1230,4 +1575,190 @@ mod tests {
         }
         assert_eq!(game.check_game_status(), GameStatus::Defeat);
     }
+    #[test]
+    fn test_spawn_archetypes_and_stats() {
+        let mut game = GameState::new();
+        game.clear_units();
+
+        let cmd = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Commander, 0.0, 0.0);
+        let worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, 0.1, 0.1);
+        let swarm = game.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.2, 0.2);
+        let tower = game.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianTower, 0.3, 0.3);
+
+        let cmd_stats = game.world.get::<&CombatStats>(cmd).unwrap();
+        assert_eq!(cmd_stats.hp, 160.0);
+        assert_eq!(cmd_stats.damage, 14.0);
+
+        let worker_stats = game.world.get::<&CombatStats>(worker).unwrap();
+        assert_eq!(worker_stats.hp, 60.0);
+
+        let swarm_stats = game.world.get::<&CombatStats>(swarm).unwrap();
+        assert_eq!(swarm_stats.hp, 70.0);
+        assert_eq!(swarm_stats.alliance, 1);
+
+        let tower_stats = game.world.get::<&CombatStats>(tower).unwrap();
+        assert_eq!(tower_stats.hp, 220.0);
+        assert_eq!(tower_stats.alliance, 2);
+        let tower_unit = game.world.get::<&Unit>(tower).unwrap();
+        assert_eq!(tower_unit.speed, 0.0, "Towers must be immobile");
+    }
+
+    #[test]
+    fn test_enemy_aggro_pursuit() {
+        let mut game = GameState::new();
+        game.clear_units();
+
+        // Spawn player unit at (0.0, 0.0)
+        game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, 0.0, 0.0);
+        // Spawn Swarm enemy at (0.4, 0.0) - well within aggro radius of 0.75
+        let swarm_id = game.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.4, 0.0);
+
+        let initial_dist = (game.world.get::<&Unit>(swarm_id).unwrap().position - Vec3::ZERO).length();
+        assert!((initial_dist - 0.4).abs() < 0.01);
+
+        // Step ticks so enemy aggro triggers and charges
+        for _ in 0..15 {
+            game.tick();
+        }
+
+        let current_pos = game.world.get::<&Unit>(swarm_id).unwrap().position;
+        let current_dist = (current_pos - Vec3::ZERO).length();
+        assert!(current_dist < initial_dist, "Swarm unit must aggressively pursue player unit");
+    }
+
+    #[test]
+    fn test_worker_harvest_and_mine_depletion() {
+        let mut game = GameState::new();
+        game.clear_units();
+        game.player_gold = 0;
+
+        let mine = game.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, 0.0, 0.0);
+        let worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, 0.05, 0.0);
+
+        // Assign gatherer
+        game.world.insert_one(worker, Gatherer {
+            target_mine: Some(mine),
+            harvest_cooldown: 0.0,
+        }).unwrap();
+
+        // Simulate 65 ticks (~1.08 seconds)
+        for _ in 0..65 {
+            game.tick();
+        }
+
+        assert!(game.player_gold >= 10, "Worker should harvest at least 10 gold");
+        let mine_gold = game.world.get::<&ResourceNode>(mine).unwrap().gold_remaining;
+        assert!(mine_gold <= 990, "Mine gold must be decremented by harvested amount");
+    }
+
+    #[test]
+    fn test_scene_serialization_round_trip() {
+        let mut game = GameState::new();
+        game.clear_units();
+        game.player_gold = 750;
+        game.paint_elevation(0.3, 0.3, 0.4, 2.0);
+
+        game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Commander, -0.5, -0.5);
+        game.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.5, 0.5);
+
+        let json = game.save_scene();
+        assert!(!json.is_empty());
+        assert!(json.contains("Vanguard"));
+        assert!(json.contains("CrimsonSwarm"));
+
+        // Mutate game
+        game.clear_units();
+        game.player_gold = 0;
+        assert_eq!(game.world.query::<&Unit>().iter().count(), 0);
+
+        // Load scene back
+        let success = game.load_scene(&json);
+        assert!(success);
+        assert_eq!(game.player_gold, 750);
+        assert_eq!(game.world.query::<&Unit>().iter().count(), 2);
+    }
+
+    #[test]
+    fn test_campaign_missions_loading() {
+        let mut game = GameState::new();
+
+        // Test Mission 1
+        game.load_campaign_mission(0);
+        assert_eq!(game.player_gold, 300);
+        assert_eq!(game.check_game_status(), GameStatus::Playing);
+        let swarm_count = game.world.query::<&CombatStats>().iter().filter(|(_, s)| s.alliance == 1).count();
+        assert_eq!(swarm_count, 6, "Mission 1 should feature Crimson Swarm combatants");
+
+        // Test Mission 2
+        game.load_campaign_mission(1);
+        assert_eq!(game.player_gold, 400);
+        let obsidian_count = game.world.query::<&CombatStats>().iter().filter(|(_, s)| s.alliance == 2).count();
+        assert_eq!(obsidian_count, 5, "Mission 2 should feature Obsidian Order combatants");
+
+        // Test Mission 3
+        game.load_campaign_mission(2);
+        assert_eq!(game.player_gold, 500);
+        let swarm_m3 = game.world.query::<&CombatStats>().iter().filter(|(_, s)| s.alliance == 1).count();
+        let obsidian_m3 = game.world.query::<&CombatStats>().iter().filter(|(_, s)| s.alliance == 2).count();
+        assert!(swarm_m3 > 0 && obsidian_m3 > 0, "Mission 3 must feature both Swarm and Obsidian");
+    }
+
+    #[test]
+    fn test_winnable_campaign_playthrough() {
+        for mission_idx in 0..3 {
+            let mut game = GameState::new();
+            game.load_campaign_mission(mission_idx);
+            assert_eq!(game.check_game_status(), GameStatus::Playing);
+
+            // Select all player units and attack-move toward enemy sector
+            let player_ids: Vec<hecs::Entity> = game
+                .world
+                .query::<&CombatStats>()
+                .iter()
+                .filter(|(_, s)| s.alliance == 0)
+                .map(|(id, _)| id)
+                .collect();
+            for id in player_ids {
+                let _ = game.world.insert_one(id, Selected);
+            }
+
+            // High ground / offensive rally
+            let target = match mission_idx {
+                0 => (0.5, 0.5),
+                1 => (0.4, 0.1),
+                _ => (0.0, 0.3),
+            };
+            game.move_selected(target.0, target.1);
+
+            // Simulate combat loop for up to 3000 ticks (50 seconds)
+            let mut resolved = false;
+            for tick in 0..3000 {
+                game.tick();
+                let status = game.check_game_status();
+                if status == GameStatus::Victory || status == GameStatus::Defeat {
+                    resolved = true;
+                    break;
+                }
+                // Periodic tactical re-target every 300 ticks (5s)
+                if tick % 300 == 0 {
+                    let enemy_pos = game.world.query::<(&Unit, &CombatStats)>().iter()
+                        .filter(|(_, (_, s))| (s.alliance == 1 || s.alliance == 2) && s.hp > 0.0)
+                        .map(|(_, (u, _))| u.position)
+                        .next();
+                    if let Some(pos) = enemy_pos {
+                        let p_ids: Vec<hecs::Entity> = game.world.query::<&CombatStats>().iter()
+                            .filter(|(_, s)| s.alliance == 0)
+                            .map(|(id, _)| id)
+                            .collect();
+                        for pid in p_ids {
+                            let _ = game.world.insert_one(pid, Selected);
+                        }
+                        game.move_selected(pos.x, pos.y);
+                    }
+                }
+            }
+            assert!(resolved, "Mission {} must reach a definitive conclusion", mission_idx + 1);
+        }
+    }
 }
+

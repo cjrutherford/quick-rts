@@ -218,66 +218,51 @@ pub fn render_frame_to_bytes() -> Vec<u8> {
 
 pub fn load_scenario(scenario_name: String) {
     let mut game = GAME_STATE.write().unwrap();
-    game.clear_units();
-    game.player_gold = 500;
-    
-    game.map.elevation = [[0.0; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
-    game.map.grid = [[true; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
-    
     match scenario_name.as_str() {
-        "Siege of Iron Pass" => {
-            game.player_gold = 300;
-            
-            // Paint mountain elevation ridge with chokepoint pass at (0.0, 0.0)
-            game.paint_elevation(0.0, 0.0, 0.4, 1.5);
-            game.paint_obstacle(0.0, 0.0, false); // pass open at (0.0, 0.0)
-
-            // Spawn Player Commander (-0.8, -0.8, alliance=0), 3 Workers (-0.7, -0.7), 4 Infantry (-0.6, -0.7)
-            game.spawn_unit(-0.8, -0.8, 0);
-            for _ in 0..3 {
-                game.spawn_unit(-0.7, -0.7, 0);
-            }
-            for _ in 0..4 {
-                game.spawn_unit(-0.6, -0.7, 0);
-            }
-
-            // Spawn 2 Enemy Guard Towers (0.2, 0.2) & (0.4, 0.4) (alliance=1) and 5 Enemy Garrison units (0.7, 0.7)
-            game.spawn_unit(0.2, 0.2, 1);
-            game.spawn_unit(0.4, 0.4, 1);
-            for _ in 0..5 {
-                game.spawn_unit(0.7, 0.7, 1);
-            }
-
-            // Spawn 2 Gold Mines (-0.7, 0.7) & (0.7, -0.7) (alliance=2)
-            game.spawn_unit(-0.7, 0.7, 2);
-            game.spawn_unit(0.7, -0.7, 2);
+        "Siege of Iron Pass" | "Mission 1: Siege of Iron Pass" => {
+            game.load_campaign_mission(0);
+        }
+        "The Obsidian Spires" | "Mission 2: The Obsidian Spires" => {
+            game.load_campaign_mission(1);
+        }
+        "Convergence at Crucible Vale" | "Mission 3: Convergence at Crucible Vale" => {
+            game.load_campaign_mission(2);
         }
         "Skirmish" => {
-            game.spawn_unit(-0.6, -0.6, 0);
-            game.spawn_unit(-0.6, -0.5, 0);
-            game.spawn_unit(-0.5, -0.6, 0);
-            
-            game.spawn_unit(0.6, 0.6, 1);
-            game.spawn_unit(0.6, 0.5, 1);
-            game.spawn_unit(0.5, 0.6, 1);
-            
-            game.spawn_unit(0.0, 0.0, 2);
-            game.spawn_unit(-0.15, 0.15, 2);
-            
-            game.paint_elevation(0.0, 0.0, 0.25, 1.2);
+            game.load_campaign_mission(0);
         }
         "Mining Camp" => {
+            game.clear_units();
+            game.player_gold = 200;
             game.spawn_unit(-0.5, -0.5, 0);
             game.spawn_unit(-0.5, -0.4, 0);
-            
             game.spawn_unit(0.5, 0.5, 2);
             game.spawn_unit(0.4, 0.6, 2);
             game.spawn_unit(0.6, 0.4, 2);
-            
-            game.player_gold = 200;
         }
-        _ => {}
+        _ => {
+            game.load_campaign_mission(0);
+        }
     }
+}
+
+#[frb(sync)]
+pub fn save_scene() -> String {
+    let game = GAME_STATE.read().unwrap();
+    game.save_scene()
+}
+
+#[frb(sync)]
+pub fn load_scene(json_str: String) -> bool {
+    let mut game = GAME_STATE.write().unwrap();
+    game.load_scene(&json_str)
+}
+
+#[frb(sync)]
+pub fn load_campaign_mission(mission_index: u32) -> bool {
+    let mut game = GAME_STATE.write().unwrap();
+    game.load_campaign_mission(mission_index as usize);
+    true
 }
 
 #[frb(sync)]
