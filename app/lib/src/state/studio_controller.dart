@@ -1,0 +1,613 @@
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+
+import '../data/project_store.dart';
+import '../engine/game_engine.dart';
+import '../rust/bridge.dart/api.dart';
+import 'frame_signal.dart';
+import 'pixel_surface.dart';
+
+part 'studio_actions.dart';
+
+/// Which authoring/erasing tool the pointer uses.
+enum EditorTool {
+  select,
+  spawnPlayer,
+  spawnEnemy,
+  spawnResource,
+  spawnAether,
+  paintObstacle,
+  eraseObstacle,
+  raiseElevation,
+  lowerElevation,
+}
+
+/// Owns all studio state and the frame loop.
+///
+/// The previous implementation held this state on a `StatefulWidget` and called
+/// `setState` every frame, which rebuilt the toolbar, the 400-cell minimap, the
+/// inspector and the log panel sixty times a second — and did so even while
+/// paused. See [FrameSignal] for how the two tiers of notification are split.
+class StudioController extends ChangeNotifier {
+  StudioController({GameEngine? engine, bool? isWeb})
+    : engine = engine ?? GameEngine(),
+      isWeb = isWeb ?? kIsWeb;
+
+  final GameEngine engine;
+  final bool isWeb;
+
+  late final ProjectStore project = ProjectStore(engine);
+  final FrameSignal frame = FrameSignal();
+
+  /// Free-play scenarios the engine can actually load.
+  ///
+  /// This list used to name "Mission 2: The Obsidian Spires" and "Mission 3:
+  /// Convergence at Crucible Vale" -- neither exists, and both were aliases for
+  /// the real missions under the wrong name. The campaign itself is no longer
+  /// listed here at all: it is data, read through [campaignMissions].
+  static const List<String> scenarios = [
+    'Mission 1: Siege of Iron Pass',
+    'Skirmish',
+    'Mining Camp',
+  ];
+
+  static const String firstScenario = 'Mission 1: Siege of Iron Pass';
+
+  /// Position in [scenarios], or -1 for a scenario that is not listed.
+  static int scenarioIndexOf(String scenario) => scenarios.indexOf(scenario);
+
+  // --- view state --------------------------------------------------------
+
+  bool initialized = false;
+  bool isGameMode =
+      const String.fromEnvironment('MODE', defaultValue: 'editor') == 'game';
+  bool isPlaying = false;
+  EditorTool activeTool = EditorTool.select;
+
+  /// Camera centre, adopted from the engine after every mutation. See
+  /// [CameraMirror]: this is a mirror of Rust's value, not a second source.
+  double camX = 0;
+  double camY = 0;
+
+  /// Zoom factor; 1.0 shows the whole map.
+  double camZoom = 1.0;
+
+  /// Half the visible world extent. The painters and hit-testing all derive
+  /// from this one number.
+  double camHalfExtent = 1.0;
+
+  /// Keys currently held for camera panning, so the frame loop can repeat.
+  final Set<int> _heldCameraKeys = <int>{};
+
+  /// True while a middle-button pan drag is in progress.
+  bool panningCamera = false;
+
+  /// True while an attack-move order is waiting for a destination click.
+  bool armedAttackMove = false;
+
+  /// Screen-space anchor of that drag, so panning tracks the cursor 1:1.
+  ui.Offset? panAnchor;
+
+  /// Physical key codes for panning, mapped to a screen-space direction.
+  ///
+  /// Key codes rather than `LogicalKeyboardKey` so this file stays free of the
+  /// services import; WASD and the arrow cluster are the same actions.
+  static const Map<int, ui.Offset> panKeys = <int, ui.Offset>{
+    87: ui.Offset(0, -1), // W
+    83: ui.Offset(0, 1), // S
+    65: ui.Offset(-1, 0), // A
+    68: ui.Offset(1, 0), // D
+    38: ui.Offset(0, -1), // Up
+    40: ui.Offset(0, 1), // Down
+    37: ui.Offset(-1, 0), // Left
+    39: ui.Offset(1, 0), // Right
+  };
+  double brushRadius = 0.15;
+  double brushStrength = 0.1;
+
+  String selectedScenario = firstScenario;
+  String gameStatus = 'PLAYING';
+  BigInt simulationChecksum = BigInt.zero;
+  int playerGold = 0;
+  int playerAether = 0;
+
+  // --- economy (Slice 4) --------------------------------------------------
+
+  /// Supply granted by owned buildings, used, and headroom.
+  SupplyState supply = const SupplyState(cap: 0, used: 0, remaining: 0);
+
+  /// Every building the world knows about, with its production queue.
+  List<BuildingState> buildings = const [];
+
+  /// Structures the player may consider building.
+  List<ProductionOption> buildableStructures = const [];
+
+  /// The structure queued for placement, or null when not in build mode.
+  ProductionOption? pendingStructure;
+
+  /// Where the pending structure would land, and whether it may.
+  bool placementAllowed = false;
+
+  /// Why placement is refused. Shown next to the ghost so the rule is legible
+  /// rather than mysterious.
+  String placementReason = '';
+
+  /// The building whose production panel is open.
+  BigInt? focusedBuilding;
+
+  // --- missions (Slice 6) -------------------------------------------------
+
+  /// Live objective progress for the HUD.
+  List<ObjectiveView> objectives = const [];
+
+  /// A wave or trigger announcement, cleared once shown.
+  String? missionMessage;
+
+  /// True while the briefing screen is up. Off by default: the studio opens on
+  /// the editor, and "Play Campaign" is what leads to the briefing.
+  bool briefingVisible = false;
+
+  /// True once the loaded mission's objectives are met and the completion
+  /// screen is up. Drives the between-mission summary and the route onward.
+  bool missionComplete = false;
+
+  /// Elapsed mission time in seconds, for the completion summary.
+  double missionElapsed = 0;
+
+  /// Cached campaign list, so the briefing does not re-read the engine on every
+  /// rebuild.
+  List<MissionBrief> _missionCache = const [];
+
+  List<MissionBrief> get campaignMissions => _missionCache;
+
+  /// Which mission is loaded, for the status bar and HUD title.
+  String missionId = '';
+
+  /// The loaded mission's display name, taken from its document.
+  String missionTitle = '';
+
+  bool get isPlacingStructure => pendingStructure != null;
+
+  /// Production options per building definition.
+  ///
+  /// Options depend only on what a building *is*, never on its state, so they
+  /// are fetched once per definition and cached. Fetching them per rebuild
+  /// would turn every panel repaint into a bridge round trip.
+  final Map<String, List<ProductionOption>> _productionOptions =
+      <String, List<ProductionOption>>{};
+
+  List<ProductionOption> productionOptionsForDef(String defId) =>
+      _productionOptions[defId] ?? const [];
+
+  /// Fills the option cache for any definition not yet seen.
+  Future<void> _refreshProductionOptions() async {
+    for (final building in buildings) {
+      if (_productionOptions.containsKey(building.defId)) continue;
+      _productionOptions[building.defId] = await engine.productionOptions(
+        building.entityBits,
+      );
+    }
+  }
+
+  List<UnitBridge> units = const [];
+  List<bool> mapGrid = const [];
+  List<double> mapElevation = const [];
+
+  /// Per-cell terrain colours from the engine, row-major RGB triplets.
+  ///
+  /// Empty until the first map load. The minimap falls back to a flat neutral
+  /// fill in that window rather than guessing colours from elevation -- a
+  /// plausible-looking wrong palette is worse than an obviously empty one.
+  List<({int r, int g, int b})> mapAppearance = const [];
+
+  /// A recently issued move order, drawn as a transient marker so the player
+  /// gets confirmation the click landed. Previously the only feedback was a log
+  /// line, which meant an order that did nothing looked identical to one that
+  /// did.
+  OrderPing? orderPing;
+
+  String lastAction = 'Initialised RTS Studio.';
+  final List<String> logs = <String>['RTS Studio Initialized.'];
+
+  int leftPanelTabIndex = 0;
+
+  /// Which view the right panel shows: 0 = properties inspector,
+  /// 1 = production and structures.
+  int rightPanelTabIndex = 0;
+
+  // Inspector mirror of the first selected unit.
+  double inspectorSpeed = 2.0;
+  double inspectorR = 0.2;
+  double inspectorG = 0.8;
+  double inspectorB = 0.2;
+
+  /// Latest GPU frame, when the WGPU renderer is producing pixels.
+  final PixelSurface surface = PixelSurface();
+
+  ui.Image? get pixelImage => surface.image;
+  bool get hasPixelImage => surface.hasImage;
+
+  List<UnitBridge> get selectedUnits =>
+      units.where((u) => u.isSelected).toList(growable: false);
+
+  int get vanguardCount => units.where((u) => u.alliance == 0).length;
+
+  int get hostileCount => units.where((u) => u.alliance == 1 || u.alliance == 2).length;
+
+  // --- frame loop --------------------------------------------------------
+
+  /// Target frame period. The simulation itself is a fixed 60 Hz step in Rust.
+  static const int _frameBudgetMs = 16;
+
+  /// Status readouts (gold, checksum, victory state) do not need to update
+  /// every frame. Five per second is imperceptible and removes four of every
+  /// five full-tree rebuilds.
+  static const int _statusIntervalMs = 200;
+
+  bool _running = false;
+  bool _disposed = false;
+
+  /// Units moved and the canvas needs repainting.
+  bool _sceneDirty = true;
+
+  /// Terrain changed and the grid/elevation arrays need re-reading.
+  bool _mapDirty = true;
+
+  DateTime _lastStatusAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Set when an action may have changed gold, status or the checksum.
+  ///
+  /// Without this the loop still polls three values five times a second while
+  /// the studio sits idle and paused, which is not "0% CPU" by any honest
+  /// measure.
+  bool _statusStale = true;
+
+  /// Diagnostic counters, asserted by tests.
+  int frames = 0;
+  int idleFrames = 0;
+  int statusNotifications = 0;
+  int sceneNotifications = 0;
+
+  /// Public seam for the command extension in `studio_actions.dart`, which
+  /// cannot reach `ChangeNotifier.notifyListeners` directly.
+  void notifyStateChanged() => notifyListeners();
+
+  void log(String message) {
+    debugPrint(message);
+    lastAction = message;
+    logs.insert(0, '[${_clock()}] $message');
+    if (logs.length > 50) logs.removeLast();
+    notifyListeners();
+  }
+
+  static String _clock() {
+    final now = TimeOfDayNow();
+    return '${now.hour.toString().padLeft(2, '0')}:'
+        '${now.minute.toString().padLeft(2, '0')}:'
+        '${now.second.toString().padLeft(2, '0')}';
+  }
+
+  // --- lifecycle ---------------------------------------------------------
+
+  Future<void> init() async {
+    project.bindLog(log);
+    // Engine-side diagnostics land in the same log, so a failure raised before
+    // any user action is still visible.
+    GameEngine.onDiagnostic = log;
+
+    if (isWeb) {
+      log('Web build: Rust/WASM engine with the Flutter 2D renderer.');
+    } else {
+      log('Initialising Rust renderer...');
+      try {
+        await engine.createRenderer(isWeb: isWeb);
+        log('Rust renderer ready.');
+      } catch (e) {
+        log('Rust renderer unavailable ($e); using the 2D renderer.');
+      }
+      await engine.registerNativeTexture();
+      final id = engine.textureId;
+      if (id != null) log('Native texture registered: $id');
+    }
+
+    if (!await StudioCommands(this).loadScenario(selectedScenario)) {
+      log('Failed to load scenario "$selectedScenario".');
+    }
+
+    // Adopt the engine's camera before the first frame, so the painter never
+    // renders a view the simulation has already moved away from.
+    await syncCamera(notify: false);
+
+    _sceneDirty = true;
+    _mapDirty = true;
+    initialized = true;
+    notifyListeners();
+
+    start();
+  }
+
+  void start() {
+    if (_running) return;
+    _running = true;
+    unawaited(_loop());
+  }
+
+  Future<void> _loop() async {
+    while (_running && !_disposed) {
+      final started = DateTime.now();
+      try {
+        await _frame();
+      } catch (e, st) {
+        // A swallowed frame error is how a broken canvas looks identical to a
+        // slow one. Report it once per second rather than every frame.
+        final now = DateTime.now();
+        if (now.difference(_lastErrorAt) > const Duration(seconds: 1)) {
+          _lastErrorAt = now;
+          log('Frame error: $e');
+          debugPrintStack(stackTrace: st);
+        }
+      }
+      final elapsed = DateTime.now().difference(started).inMilliseconds;
+      final remaining = _frameBudgetMs - elapsed;
+      if (remaining > 0) {
+        await Future<void>.delayed(Duration(milliseconds: remaining));
+      }
+    }
+  }
+
+  DateTime _lastErrorAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  Future<void> _frame() async {
+    if (!initialized || _disposed) return;
+    frames++;
+
+    if (isPlaying) {
+      await engine.tick();
+      _sceneDirty = true;
+    }
+
+    final now = DateTime.now();
+    // Status is only worth reading when something could have changed: either
+    // the simulation is running, or an action marked the readout stale.
+    final statusDue =
+        (isPlaying || _statusStale) &&
+        now.difference(_lastStatusAt).inMilliseconds >= _statusIntervalMs;
+
+    // The point of this branch: a paused, idle studio does no engine work and
+    // triggers no rebuild at all.
+    if (!_sceneDirty && !statusDue) {
+      idleFrames++;
+      return;
+    }
+
+    if (_sceneDirty) {
+      units = await engine.unitList();
+      if (_mapDirty) {
+        mapGrid = await engine.mapGrid();
+        mapElevation = await engine.mapElevation();
+        mapAppearance = _fetchAppearance();
+        _mapDirty = false;
+      }
+      _syncInspectorFromSelection();
+      _sceneDirty = false;
+      sceneNotifications++;
+
+      if (engine.rendererReady) {
+        await _refreshPixelImage();
+      }
+      // Only the canvas listens to this.
+      frame.pulse();
+    }
+
+    if (statusDue) {
+      playerGold = await engine.playerGold();
+      playerAether = await engine.playerAether();
+      gameStatus = engine.gameStatus();
+      simulationChecksum = await engine.simulationChecksum();
+      // Supply and queues move every tick, so they ride the same 5 Hz pull as
+      // the treasury rather than adding another round trip per frame.
+      // Pull the camera rather than only pushing it. The engine is the source
+      // of truth, so a change made anywhere -- a minimap click, a scene load, or
+      // a clamp the client did not anticipate -- is adopted here instead of
+      // leaving the mirror stale.
+      syncCamera(notify: false);
+      supply = await engine.supplyState();
+      // Objectives move every tick, so they ride the same pull as the rest.
+      objectives = await engine.objectives();
+      final message = await engine.takeMissionMessage();
+      if (message.isNotEmpty) missionMessage = message;
+
+      // Victory is detected here rather than pushed, because the completion
+      // screen is a UI decision and the engine has no opinion about it.
+      if (!missionComplete && gameStatus == 'VICTORY' && objectives.isNotEmpty) {
+        onMissionVictory();
+      }
+      if (missionElapsed > 0) {
+        missionElapsed += 0.2; // one status tick
+      }
+      buildings = await engine.buildings();
+      buildableStructures = await engine.buildableStructures();
+      await _refreshProductionOptions();
+      drainEngineDiagnostics();
+
+      _lastStatusAt = now;
+      _statusStale = false;
+      statusNotifications++;
+      notifyListeners();
+    }
+  }
+
+  /// Fetches and parses the engine's appearance grid.
+  ///
+  /// The whole call is guarded, not just the decode. A convenience fetch for the
+  /// minimap must not be able to throw out of the status pull and stall the frame
+  /// loop with it -- which is exactly what happened when this was first added and
+  /// the bridge call sat outside the try.
+  List<({int r, int g, int b})> _fetchAppearance() {
+    try {
+      return _parseAppearance(engine.appearanceGridJson());
+    } catch (e) {
+      debugPrint('Appearance grid unavailable: $e');
+      return const [];
+    }
+  }
+
+  /// Parses the engine's appearance grid.
+  ///
+  /// Tolerates malformed input by yielding an empty list rather than throwing:
+  /// the minimap is a convenience, and it must not be able to take down the frame
+  /// loop that fetches it.
+  static List<({int r, int g, int b})> _parseAppearance(String raw) {
+    if (raw.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw) as List;
+      if (decoded.isEmpty) return const [];
+      return [
+        for (final cell in decoded.cast<List>())
+          if (cell.length >= 3)
+            (
+              r: (cell[0] as num).round().clamp(0, 255),
+              g: (cell[1] as num).round().clamp(0, 255),
+              b: (cell[2] as num).round().clamp(0, 255),
+            ),
+      ];
+    } catch (e) {
+      debugPrint('Unparseable appearance grid: $e');
+      return const [];
+    }
+  }
+
+  /// Moves the Rust engine's structured log into the studio log.
+  ///
+  /// The engine records failures that used to vanish: an `eprintln!` on a
+  /// terminal the player does not have, or a swallowed exception. Draining on
+  /// the existing 5 Hz status pull means this costs no extra round trip in the
+  /// frame loop, and the events land in the one log surface a player can open.
+  ///
+  /// Errors bypass [log]'s `lastAction` mirror. That field drives the status
+  /// bar, and an engine failure should not overwrite "unit selected" as if the
+  /// player had done it.
+  void drainEngineDiagnostics() {
+    // The bridge call itself is guarded too. A diagnostics path that can throw
+    // is worse than no diagnostics: it would stall the status pull, and with it
+    // the whole frame loop, which is exactly the failure this work exists to
+    // surface.
+    final String raw;
+    try {
+      raw = engine.drainDiagnostics();
+    } catch (e) {
+      debugPrint('Diagnostics drain failed: $e');
+      return;
+    }
+    if (raw.isEmpty || raw == '[]') return;
+
+    final List<dynamic> events;
+    try {
+      events = jsonDecode(raw) as List<dynamic>;
+    } on FormatException {
+      // A malformed batch is itself worth reporting, but it must not throw
+      // out of the status pull and stall the whole loop.
+      debugPrint('Unparseable diagnostics batch: $raw');
+      return;
+    }
+
+    for (final event in events) {
+      if (event is! Map) continue;
+      final kind = event['kind'] ?? 'engine';
+      final severity = event['severity'] ?? 'info';
+      final frame = event['frame'];
+      final message = event['message'] ?? '';
+      final line = '[$severity] $kind (frame $frame): $message';
+      if (severity == 'error') {
+        debugPrint(line);
+      }
+      logs.insert(0, '[${_clock()}] $line');
+    }
+    while (logs.length > 50) {
+      logs.removeLast();
+    }
+  }
+
+  /// Pulls a frame out of the renderer. See [PixelSurface] for why the image
+  /// lifecycle is not a one-liner.
+  Future<void> _refreshPixelImage() async {
+    final data = await engine.renderFrameToBytes();
+    if (data.isEmpty || _disposed) return;
+    await surface.update(data, GameEngine.canvasWidth, GameEngine.canvasHeight);
+  }
+
+  void _syncInspectorFromSelection() {
+    final selected = selectedUnits;
+    if (selected.isEmpty) return;
+    final first = selected.first;
+    inspectorSpeed = first.speed;
+    inspectorR = first.colorR;
+    inspectorG = first.colorG;
+    inspectorB = first.colorB;
+  }
+
+  /// Marks the scene as needing a repaint. Called by every action that changes
+  /// something visible while paused.
+  /// Marks the scene as needing a repaint. Called by every command that changes
+  /// something visible while paused.
+  void invalidateScene({bool map = false}) {
+    _sceneDirty = true;
+    _statusStale = true;
+    if (map) _mapDirty = true;
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    _running = false;
+    _disposed = true;
+    surface.dispose();
+    project.dispose();
+    frame.dispose();
+    super.dispose();
+  }
+}
+
+/// Transient confirmation marker for an accepted order.
+class OrderPing {
+  const OrderPing(this.x, this.y, this.bornAt);
+
+  final double x;
+  final double y;
+  final DateTime bornAt;
+
+  /// Markers live for just over a second: long enough to be seen across the
+  /// battlefield, short enough not to clutter it.
+  static const Duration lifetime = Duration(milliseconds: 1200);
+
+  /// 1.0 at birth, fading to 0.
+  double opacityAt(DateTime now) {
+    final elapsed = now.difference(bornAt);
+    if (elapsed >= lifetime) return 0;
+    return 1.0 - (elapsed.inMilliseconds / lifetime.inMilliseconds);
+  }
+
+  bool isExpired(DateTime now) => now.difference(bornAt) >= lifetime;
+}
+
+/// Two-dimensional point, kept local so the controller has no Flutter geometry
+/// dependency.
+class Offset2D {
+  const Offset2D(this.dx, this.dy);
+  final double dx;
+  final double dy;
+}
+
+/// Minimal clock helper so the log timestamp does not pull in `package:flutter`.
+class TimeOfDayNow {
+  TimeOfDayNow() : _d = DateTime.now();
+  final DateTime _d;
+  int get hour => _d.hour;
+  int get minute => _d.minute;
+  int get second => _d.second;
+}

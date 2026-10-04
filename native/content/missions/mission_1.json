@@ -1,0 +1,224 @@
+{
+  "format": "RTSMISSION1",
+  "id": "mission_1_siege_of_iron_pass",
+  "name": "Mission 1: Siege of Iron Pass",
+  "summary": "The Crimson Swarm is probing your position. Hold the pass.",
+  "briefing": "Vanguard, this is your first independent command.\n\nThe Crimson Swarm has probed the Iron Pass and found the gap. They will keep\ncoming in waves -- one wave will not end the attack. Fall back into the pass,\nmake them break themselves on your position, and hold until the pressure stops.\n\nYou have a Headquarters and a Refinery. Gold only becomes yours when a worker\ncarries it home, so keep the miners alive and keep a Refinery standing.",
+  "player": {
+    "gold": 400,
+    "aether": 100
+  },
+  "terrain": {
+    "obstacles": [],
+    "elevation_paint": [
+      {
+        "x": 0.0,
+        "y": 0.0,
+        "radius": 0.45,
+        "amount": 1.5
+      },
+      {
+        "x": -0.55,
+        "y": 0.15,
+        "radius": 0.3,
+        "amount": 0.7
+      },
+      {
+        "x": 0.72,
+        "y": 0.62,
+        "radius": 0.28,
+        "amount": 0.85
+      },
+      {
+        "x": -0.7,
+        "y": -0.66,
+        "radius": 0.22,
+        "amount": 0.6
+      }
+    ],
+    "water_paint": [
+      {
+        "x": -0.88,
+        "y": 0.72,
+        "radius": 0.16,
+        "amount": 1.0
+      },
+      {
+        "x": 0.8,
+        "y": -0.8,
+        "radius": 0.13,
+        "amount": 1.0
+      }
+    ]
+  },
+  "spawns": [
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.6,
+      "y": -0.2
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.25,
+      "y": -0.85
+    },
+    {
+      "def_id": "vanguard_commander",
+      "x": -0.8,
+      "y": -0.8
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.7,
+      "y": -0.7
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.65,
+      "y": -0.75
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.75,
+      "y": -0.65
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.6,
+      "y": -0.6
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.5,
+      "y": -0.6
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.6,
+      "y": -0.5
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.5,
+      "y": -0.5
+    },
+    {
+      "def_id": "swarm_spawnling",
+      "x": 0.45,
+      "y": 0.45,
+      "count": 5,
+      "spread": 0.12
+    },
+    {
+      "def_id": "swarm_broodling",
+      "x": 0.6,
+      "y": 0.6,
+      "count": 2,
+      "spread": 0.1
+    }
+  ],
+  "resources": [
+    {
+      "def_id": "gold_mine",
+      "x": -0.2,
+      "y": -0.1,
+      "amount": 1200
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.6,
+      "y": -0.85,
+      "amount": 400
+    }
+  ],
+  "objectives": [
+    {
+      "type": "hold_zone",
+      "label": "Hold the Iron Pass",
+      "zone": {
+        "x0": -0.5,
+        "y0": -0.1,
+        "x1": 0.5,
+        "y1": 0.35
+      },
+      "seconds": 150
+    }
+  ],
+  "triggers": [
+    {
+      "action": "message",
+      "at_second": 2,
+      "text": "Contact: Crimson Swarm scouts, north-east."
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 30,
+      "label": "Wave 1",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.5,
+            "y": 0.5,
+            "count": 6,
+            "spread": 0.18
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 75,
+      "label": "Wave 2",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.55,
+            "y": 0.55,
+            "count": 8,
+            "spread": 0.2
+          },
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.65,
+            "y": 0.65,
+            "count": 3,
+            "spread": 0.14
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 125,
+      "label": "Wave 3 -- final assault",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.5,
+            "y": 0.6,
+            "count": 10,
+            "spread": 0.22
+          },
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.6,
+            "y": 0.5,
+            "count": 5,
+            "spread": 0.16
+          },
+          {
+            "def_id": "swarm_mite",
+            "x": 0.45,
+            "y": 0.7,
+            "count": 6,
+            "spread": 0.24
+          }
+        ]
+      }
+    }
+  ],
+  "requires": []
+}

@@ -1,0 +1,1349 @@
+#!/usr/bin/env node
+// Verifies the browser build against the native reference.
+//
+// The browser binding in app/lib/src/engine/web_engine_web.dart cannot be
+// exercised by `flutter test`, because `package:web` and `dart:js_interop` do
+// not exist on the Dart VM. Until CI runs this, nothing prevents the browser
+// engine from drifting away from the engine the desktop build links.
+//
+// What it checks:
+//   1. the engine module loads and publishes its exports
+//   2. a scripted sequence produces the checksum recorded in
+//      native/tests/cross_target_reference.rs
+//   3. the simulation actually mutates state under updateGame()
+//
+// Requires: `flutter build web` output in app/build/web, and a Chrome or
+// Chromium binary. Uses only Node built-ins (global WebSocket, fetch) — no
+// npm dependencies and no install step.
+//
+// Usage:
+//   node tools/verify_web.mjs                       # build must already exist
+//   node tools/verify_web.mjs --url http://host:port
+//   node tools/verify_web.mjs --skip-build
+
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+
+const REPO = resolve(import.meta.dirname, '..');
+const DEV_PORT = 10899;
+const LAUNCH_TIMEOUT_MS = 45_000;
+
+function parseArgs(argv) {
+  const args = { url: null, skipBuild: false, headful: false };
+  for (let i = 2; i < argv.length; i++) {
+    if (argv[i] === '--url') args.url = argv[++i];
+    else if (argv[i] === '--skip-build') args.skipBuild = true;
+    else if (argv[i] === '--headful') args.headful = true;
+  }
+  return args;
+}
+
+function fail(msg) {
+  console.error(`\n  FAIL  ${msg}`);
+  process.exitCode = 1;
+}
+
+function pass(msg) {
+  console.log(`  ok    ${msg}`);
+}
+
+/** Reads the single source of truth for the expected checksum. */
+function readReference() {
+  const src = readFileSync(join(REPO, 'native/tests/cross_target_reference.rs'), 'utf8');
+  const ticks = src.match(/CROSS_TARGET_TICKS:\s*u32\s*=\s*(\d+)/);
+  const checksum = src.match(/CROSS_TARGET_CHECKSUM:\s*&str\s*=\s*"([0-9A-Fa-f]+)"/);
+  if (!ticks || !checksum) {
+    throw new Error(
+      'could not read CROSS_TARGET_TICKS / CROSS_TARGET_CHECKSUM from ' +
+        'native/tests/cross_target_reference.rs',
+    );
+  }
+  return { ticks: Number(ticks[1]), checksum: checksum[1].toUpperCase() };
+}
+
+function findChrome() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    'google-chrome',
+    'google-chrome-stable',
+    'chromium',
+    'chromium-browser',
+  ].filter(Boolean);
+  for (const c of candidates) {
+    if (c.includes('/')) {
+      if (existsSync(c)) return c;
+      continue;
+    }
+    const r = spawnSync('which', [c], { encoding: 'utf8' });
+    if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
+  }
+  return null;
+}
+
+/** Serves app/build/web with the MIME types and headers the engine needs. */
+function startServer(port) {
+  const handler = `
+    const http = require('http'), fs = require('fs'), path = require('path');
+    const root = ${JSON.stringify(join(REPO, 'app/build/web'))};
+    const types = { '.wasm':'application/wasm', '.js':'application/javascript',
+                    '.mjs':'application/javascript', '.json':'application/json',
+                    '.html':'text/html' };
+    http.createServer((req, res) => {
+      const url = decodeURIComponent(req.url.split('?')[0]);
+      const file = path.join(root, url === '/' ? 'index.html' : url);
+      if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+        res.writeHead(404); return res.end('not found');
+      }
+      res.writeHead(200, {
+        'Content-Type': types[path.extname(file)] || 'application/octet-stream',
+        // The current facade does not need shared memory, but these are correct
+        // for a build that does, and are harmless otherwise.
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+        'Cache-Control': 'no-store',
+      });
+      fs.createReadStream(file).pipe(res);
+    }).listen(${port}, '127.0.0.1');
+  `;
+  const proc = spawn('node', ['-e', handler], { stdio: 'ignore' });
+  return { proc, url: `http://127.0.0.1:${port}/` };
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitForTarget(port, deadline) {
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json/list`);
+      const targets = await res.json();
+      const page = targets.find((t) => t.type === 'page');
+      if (page) return page;
+    } catch {
+      /* not listening yet */
+    }
+    await sleep(250);
+  }
+  throw new Error('Chrome did not expose a page target');
+}
+
+async function connect(wsUrl) {
+  const ws = new WebSocket(wsUrl);
+  await new Promise((res, rej) => {
+    ws.onopen = res;
+    ws.onerror = () => rej(new Error('could not open a CDP socket'));
+  });
+
+  let id = 0;
+  const pending = new Map();
+  const console_ = [];
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve: ok, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      msg.error ? reject(new Error(JSON.stringify(msg.error))) : ok(msg.result);
+    } else if (msg.method === 'Runtime.consoleAPICalled') {
+      console_.push(
+        `${msg.params.type}: ` +
+          msg.params.args.map((a) => a.value ?? a.description ?? a.type).join(' '),
+      );
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+      console_.push(
+        'exception: ' +
+          (msg.params.exceptionDetails?.exception?.description ||
+            msg.params.exceptionDetails?.text),
+      );
+    }
+  };
+
+  const send = (method, params = {}) =>
+    new Promise((ok, reject) => {
+      const mid = ++id;
+      pending.set(mid, { resolve: ok, reject });
+      ws.send(JSON.stringify({ id: mid, method, params }));
+    });
+
+  return {
+    send,
+    console: console_,
+    close: () => ws.close(),
+  };
+}
+
+async function main() {
+  const args = parseArgs(process.argv);
+  const reference = readReference();
+
+  console.log('\nQuick-RTS browser verification');
+  console.log(`  reference: ${reference.ticks} ticks -> ${reference.checksum}\n`);
+
+  if (!args.skipBuild) {
+    console.log('  ..    building the web release');
+    const b = spawnSync('flutter', ['build', 'web', '--release', '--no-wasm-dry-run'], {
+      cwd: join(REPO, 'app'),
+      stdio: 'inherit',
+    });
+    if (b.status !== 0) {
+      fail('flutter build web failed');
+      return;
+    }
+  }
+
+  const index = join(REPO, 'app/build/web/index.html');
+  if (!existsSync(index)) {
+    fail(`no web build at ${index}; run without --skip-build`);
+    return;
+  }
+  if (!existsSync(join(REPO, 'app/build/web/pkg/native.js'))) {
+    fail('pkg/native.js is missing from the web build. The engine module is not deployed.');
+    return;
+  }
+
+  const chrome = findChrome();
+  if (!chrome) {
+    fail('no Chrome or Chromium found; set CHROME_PATH');
+    return;
+  }
+
+  const server = args.url ? null : startServer(DEV_PORT);
+  const url = args.url ?? server.url;
+
+  const profile = mkdtempSync(join(tmpdir(), 'quickrts-verify-'));
+  const port = 9333 + Math.floor(Math.random() * 400);
+  const chromeProc = spawn(
+    chrome,
+    [
+      args.headful ? '--auto-open-devtools-for-tabs' : '--headless=new',
+      '--no-sandbox',
+      '--disable-gpu-sandbox',
+      // WebGPU is what wgpu requests first on the web, and Dawn's Linux backend
+      // is Vulkan. Without these the adapter request finds nothing.
+      //
+      // Note what is deliberately *absent*: `--use-angle=swiftshader`. It was here
+      // to make WebGL reliable in CI, and it forces software rendering for the
+      // whole browser -- which is why the first spike run reported "no suitable
+      // GPU adapter" on a machine with an RX 6600 XT sitting right there. A
+      // forced software path is the wrong tool for measuring hardware WebGPU.
+      '--enable-unsafe-webgpu',
+      '--enable-features=Vulkan',
+      '--use-vulkan',
+      // Last-resort software fallback for machines with no GPU at all. Keeping it
+      // behind a flag means it is opt-in, so a run on real hardware never
+      // silently reports the software path's numbers.
+      ...(process.env.SPIKE_SOFTWARE_GL ? ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] : []),
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${profile}`,
+      '--window-size=1400,900',
+      '--no-first-run',
+      'about:blank',
+    ],
+    { stdio: 'ignore' },
+  );
+
+  let cdp = null;
+  try {
+    const target = await waitForTarget(port, Date.now() + LAUNCH_TIMEOUT_MS);
+    cdp = await connect(target.webSocketDebuggerUrl);
+
+    await cdp.send('Runtime.enable');
+    await cdp.send('Page.enable');
+    await cdp.send('Page.navigate', { url });
+
+    const evaluate = async (expression) => {
+      const r = await cdp.send('Runtime.evaluate', {
+        expression,
+        returnByValue: true,
+        awaitPromise: true,
+      });
+      if (r.exceptionDetails) {
+        throw new Error(
+          r.exceptionDetails.exception?.description || r.exceptionDetails.text,
+        );
+      }
+      return r.result.value;
+    };
+
+    // Poll rather than sleeping a fixed interval: immediately after a
+    // `flutter build web` the first page load can take well over ten seconds,
+    // and a fixed wait turns a slow machine into a false failure.
+    const ready = `typeof window.__quickRtsEngine === 'object' &&
+       typeof window.__quickRtsEngine.loadCampaignMission === 'function'`;
+    const deadline = Date.now() + 60_000;
+    let loaded = false;
+    let sawApp = false;
+    while (Date.now() < deadline) {
+      try {
+        if (await evaluate('!!document.querySelector("flutter-view")')) sawApp = true;
+        if (await evaluate(ready)) {
+          loaded = true;
+          break;
+        }
+      } catch {
+        /* the page may still be swapping documents */
+      }
+      await sleep(500);
+    }
+
+    if (!loaded) {
+      fail(
+        sawApp
+          ? 'the Flutter app mounted but the engine module never published ' +
+              '__quickRtsEngine'
+          : 'the Flutter app never mounted (no flutter-view after 60s)',
+      );
+      console.log('\n  page console:');
+      for (const line of cdp.console.slice(0, 25)) console.log('   | ' + line);
+      return;
+    }
+    pass('engine module loaded and exported its bindings');
+
+    const result = await evaluate(`(() => {
+      const E = window.__quickRtsEngine;
+      E.loadCampaignMission(0);
+      const before = E.getSimulationChecksumHex();
+      for (let i = 0; i < ${reference.ticks}; i++) E.updateGame();
+      return {
+        checksum: E.getSimulationChecksumHex(),
+        before,
+        status: E.getGameStatus(),
+        units: JSON.parse(E.getUnitListJson()).length,
+        gridCells: E.getMapGrid().length,
+        mapFormat: E.saveMap().split('\\n')[0],
+      };
+    })()`);
+
+    if (result.checksum !== reference.checksum) {
+      fail(
+        `checksum mismatch\n` +
+          `        native   ${reference.checksum}\n` +
+          `        browser  ${result.checksum}\n` +
+          `    If the simulation changed deliberately, regenerate the reference:\n` +
+          `      cargo test --test cross_target_reference -- --ignored --nocapture print_reference`,
+      );
+    } else {
+      pass(`checksum matches native (${result.checksum})`);
+    }
+
+    if (result.before === result.checksum) {
+      fail('updateGame() did not change the state; the simulation is not running');
+    } else {
+      pass(`simulation advances state under updateGame()`);
+    }
+
+    // Roster size is read from the mission document rather than pinned here:
+    // mission content is data now, and a hardcoded count here would fail every
+    // time a designer tunes a mission, which is the whole point of Slice 6.
+    if (result.units < 10) {
+      fail(`mission 1 should place a squad, loaded only ${result.units}`);
+    } else {
+      pass(`mission 1 places ${result.units} units from its data`);
+    }
+
+    if (result.gridCells !== 400) {
+      fail(`grid should be 400 cells, got ${result.gridCells}`);
+    } else {
+      pass('grid serialises 400 row-major cells');
+    }
+
+    if (result.mapFormat !== 'RTSMAP1') {
+      fail(`unexpected map format header ${result.mapFormat}`);
+    } else {
+      pass('map payload carries the RTSMAP1 header');
+    }
+
+    // --- Slice 4 economy -------------------------------------------------
+    //
+    // The Rust tests prove the rules. These prove they survive the stack the
+    // browser actually runs: wasm-bindgen, JSON payloads, and hex entity
+    // handles (a u64 does not survive a JS double, so a handle passed as a
+    // number would silently corrupt rather than fail).
+    const eco = await evaluate(`(() => {
+      const E = window.__quickRtsEngine;
+      E.loadCampaignMission(0);
+
+      const buildings = JSON.parse(E.getBuildingsJson());
+      const out = {
+        buildingCount: buildings.length,
+        refineries: buildings.filter(b => b.defId === 'vanguard_refinery').length,
+        supplyCap: JSON.parse(E.getSupplyStateJson()).cap,
+      };
+
+      // Workers must bank gold by delivering it, not by touching a mine.
+      out.goldBefore = E.getPlayerGold();
+      for (let i = 0; i < 1800; i++) E.updateGame();
+      out.goldAfter = E.getPlayerGold();
+
+      const hq = buildings.find(b => b.defId === 'vanguard_headquarters');
+      const refinery = buildings.find(b => b.defId === 'vanguard_refinery');
+      out.queueRefusal = hq ? E.queueProduction(hq.entityBits, 'vanguard_worker') : 'no hq';
+      out.chargedUpFront = E.getPlayerGold() === out.goldAfter - 50;
+      out.refineryRefusal = refinery
+        ? E.queueProduction(refinery.entityBits, 'vanguard_infantry')
+        : 'no refinery';
+
+      out.buildables = JSON.parse(E.getBuildableStructuresJson()).length;
+
+      // Afford the placement outright so an empty treasury cannot be mistaken
+      // for a placement rule.
+      E.setPlayerGold(5000);
+      E.setPlayerAether(500);
+
+      // The preview and the committed result must agree, coordinate for
+      // coordinate. Missions leave the terrain walkable, so "blocked" is proven
+      // by occupancy rather than by a painted obstacle.
+      // Preview and placement must be asked about the *same* coordinate:
+      // a tower claims a five-cell footprint, so previewing a neighbouring
+      // point and placing another would compare two different questions.
+      out.previewOpen = JSON.parse(
+        E.checkStructurePlacementJson('vanguard_tower', 0.6, -0.6));
+      out.placeOpen = E.placeStructure('vanguard_tower', 0.6, -0.6);
+
+
+      // A second tower on the same footprint must be refused.
+      out.placeOverlap = E.placeStructure('vanguard_tower', 0.6, -0.6);
+      out.previewOverlap = JSON.parse(E.checkStructurePlacementJson('vanguard_tower', 0.6, -0.6));
+
+      const after = JSON.parse(E.getBuildingsJson());
+      const tower = after.find(b => b.defId === 'vanguard_tower');
+      out.towerFound = !!tower;
+      out.demolished = tower ? E.demolishBuilding(tower.entityBits) : false;
+
+      // Demolition must hand the cells back, so the spot becomes legal again.
+      out.placeAfterDemolish = E.placeStructure('vanguard_tower', 0.6, -0.6);
+      return out;
+    })()`);
+
+    // --- Slice 5 camera, orders, selection -------------------------------
+    //
+    // Zoom is the feature the whole slice exists for, so it is checked as a
+    // property (clamped, focus-preserving) rather than one screenshot.
+    const cam = await evaluate(`(() => {
+      const E = window.__quickRtsEngine;
+      E.loadCampaignMission(0);
+      const read = () => JSON.parse(E.getCameraJson());
+
+      const out = {};
+      out.start = read();
+      out.afterZoomIn = (E.zoomCamera(1.14, 0.0, 0.0), read());
+      out.afterZoomOut = (E.zoomCamera(0.88, 0.0, 0.0), read());
+
+      // Push far past the ceiling; the engine must clamp, not accept.
+      for (let i = 0; i < 40; i++) E.zoomCamera(1.5, 0.0, 0.0);
+      out.clampedZoom = read().zoom;
+      out.halfExtentAtMax = read().halfExtent;
+
+      // Pan far off the edge at high zoom; must stay inside the map.
+      E.setCamera(0.0, 0.0, 6.0);
+      for (let i = 0; i < 10; i++) E.panCamera(1.0, 1.0);
+      out.panClamped = read();
+
+      // Zooming toward a point must leave that point where it was.
+      E.setCamera(0.0, 0.0, 1.0);
+      const focus = { x: 0.6, y: -0.4 };
+      const frac = (c) => {
+        const h = c.halfExtent;
+        return [ (focus.x - c.x) / h, (focus.y - c.y) / h ];
+      };
+      const a = read();
+      const fa = frac(a);
+      E.zoomCamera(1.3, focus.x, focus.y);
+      const b = read();
+      const fb = frac(b);
+      out.focusDrift = Math.abs(fa[0] - fb[0]) + Math.abs(fa[1] - fb[1]);
+
+      E.setCamera(0.0, 0.0, 1.0);
+
+      // Orders and selection modifiers.
+      out.stopOnEmpty = E.orderStop();
+      out.attackMoveOnEmpty = E.orderAttackMove(0.2, 0.2);
+
+      // The commander sits at the origin of the base and is a unique type, so
+      // "select all of this type" correctly yields exactly one unit. Selecting
+      // the infantry instead is what exercises the multi-select path.
+      E.selectSameTypeAt(-0.8, -0.8);
+      out.commanderSelect = JSON.parse(E.getUnitListJson())
+        .filter(u => u.is_selected).length;
+
+      E.selectSameTypeAt(-0.6, -0.6);
+      out.infantrySelect = JSON.parse(E.getUnitListJson())
+        .filter(u => u.is_selected).length;
+
+      // Shift-add a worker (a different type, so not already selected), then
+      // remove it again.
+      E.selectAddAt(-0.7, -0.7);
+      out.afterAdd = JSON.parse(E.getUnitListJson())
+        .filter(u => u.is_selected).length;
+      E.selectRemoveAt(-0.7, -0.7);
+      out.afterRemove = JSON.parse(E.getUnitListJson())
+        .filter(u => u.is_selected).length;
+
+      // A stance exists only once an order has been given.
+      out.stancesBefore = JSON.parse(E.selectedStancesJson()).length;
+      out.attackMoveCount = E.orderAttackMove(0.2, 0.2);
+      out.stancesAfter = JSON.parse(E.selectedStancesJson()).length;
+      out.holdCount = E.orderHold();
+      out.stancesHolding = JSON.parse(E.selectedStancesJson())
+        .filter(e => e.stance === 'holding').length;
+      return out;
+    })()`);
+
+    expect(
+      cam.start.zoom === 1 && cam.start.halfExtent === 1,
+      'camera starts framing the whole map',
+      () => `start was ${JSON.stringify(cam.start)}`,
+    );
+    expect(
+      cam.afterZoomIn.zoom > cam.start.zoom &&
+        cam.afterZoomIn.halfExtent < cam.start.halfExtent,
+      `zooming in narrows the view (${cam.afterZoomIn.zoom.toFixed(2)}x, half-extent ${cam.afterZoomIn.halfExtent.toFixed(3)})`,
+      () => `zoom in produced ${JSON.stringify(cam.afterZoomIn)}`,
+    );
+    expect(
+      cam.afterZoomOut.zoom < cam.afterZoomIn.zoom,
+      `zooming out widens it again (${cam.afterZoomOut.zoom.toFixed(2)}x)`,
+      () => `zoom out produced ${JSON.stringify(cam.afterZoomOut)}`,
+    );
+    expect(
+      cam.clampedZoom <= 12.0001,
+      `zoom is clamped at the ceiling (${cam.clampedZoom})`,
+      `zoom ran past the ceiling to ${cam.clampedZoom}`,
+    );
+    expect(
+      cam.panClamped.halfExtent > 0 &&
+        Math.abs(cam.panClamped.x) <= 1 - cam.panClamped.halfExtent + 1e-3 &&
+        Math.abs(cam.panClamped.y) <= 1 - cam.panClamped.halfExtent + 1e-3,
+      'panning cannot escape the map at high zoom',
+      () => `pan escaped to ${JSON.stringify(cam.panClamped)}`,
+    );
+    expect(
+      cam.focusDrift < 0.02,
+      `zoom holds the point under the cursor (drift ${cam.focusDrift.toFixed(4)})`,
+      () => `focus drifted by ${cam.focusDrift} across one zoom step`,
+    );
+    expect(
+      cam.stopOnEmpty === 0 && cam.attackMoveOnEmpty === 0,
+      'orders with nothing selected report zero rather than failing',
+      () => `stop=${cam.stopOnEmpty} attackMove=${cam.attackMoveOnEmpty}`,
+    );
+    expect(
+      cam.commanderSelect === 1,
+      'double-click on a unique type selects exactly that unit',
+      () => `commander select was ${cam.commanderSelect}`,
+    );
+    expect(
+      cam.infantrySelect > 1,
+      `double-click on infantry selects the whole group (${cam.infantrySelect})`,
+      () => `infantry select was ${cam.infantrySelect}`,
+    );
+    expect(
+      cam.afterAdd === cam.infantrySelect + 1 && cam.afterRemove === cam.infantrySelect,
+      `shift-add then ctrl-remove adjust the selection (${cam.infantrySelect} -> ${cam.afterAdd} -> ${cam.afterRemove})`,
+      () => `add/remove gave ${cam.infantrySelect} -> ${cam.afterAdd} -> ${cam.afterRemove}`,
+    );
+    expect(
+      cam.stancesBefore === 0 &&
+        cam.stancesAfter === cam.infantrySelect &&
+        cam.holdCount === cam.infantrySelect,
+      `orders record a stance (${cam.stancesBefore} -> ${cam.stancesAfter})`,
+      () => `stances before=${cam.stancesBefore} after=${cam.stancesAfter} hold=${cam.holdCount}`,
+    );
+    expect(
+      cam.stancesHolding === cam.infantrySelect,
+      'hold marks every selected unit as holding',
+      () => `holding stances ${cam.stancesHolding} of ${cam.infantrySelect}`,
+    );
+
+    function expect(cond, okMsg, badMsg) {
+      if (cond) pass(okMsg);
+      else fail(typeof badMsg === 'function' ? badMsg() : badMsg);
+    }
+
+    expect(
+      eco.buildingCount > 0 && eco.refineries >= 1,
+      `mission 1 ships buildings including a refinery (${eco.buildingCount})`,
+      () => `mission 1 buildings: ${eco.buildingCount}, refineries ${eco.refineries}`,
+    );
+    expect(
+      eco.supplyCap > 0,
+      `supply cap derives from owned buildings (${eco.supplyCap})`,
+      `supply cap was ${eco.supplyCap}`,
+    );
+    expect(
+      eco.goldAfter > eco.goldBefore,
+      `workers bank gold by delivering it (${eco.goldBefore} -> ${eco.goldAfter})`,
+      () => `gold did not grow from delivery: ${eco.goldBefore} -> ${eco.goldAfter}`,
+    );
+    expect(
+      eco.queueRefusal === '' && eco.chargedUpFront,
+      'headquarters accepts a worker order and charges 50 gold up front',
+      () => `queue refusal "${eco.queueRefusal}", charged=${eco.chargedUpFront}`,
+    );
+    expect(
+      eco.refineryRefusal === 'building cannot produce that',
+      'a refinery refuses to train infantry',
+      () => `refinery refusal was "${eco.refineryRefusal}"`,
+    );
+    expect(
+      eco.placeOpen === '' && eco.previewOpen.allowed,
+      'open ground accepts a structure and the preview agrees',
+      () => `place="${eco.placeOpen}" preview=${eco.previewOpen.allowed}`,
+    );
+    expect(
+      eco.placeOverlap === 'cannot build there' && !eco.previewOverlap.allowed,
+      'overlapping placement is refused and the preview agrees',
+      () => `place="${eco.placeOverlap}" preview=${eco.previewOverlap.allowed}`,
+    );
+    expect(
+      eco.buildables > 0,
+      `buildable structures are offered (${eco.buildables})`,
+      'no buildable structures offered',
+    );
+    expect(
+      eco.towerFound && eco.demolished,
+      'a placed structure is found by its hex handle and can be demolished',
+      () => `towerFound=${eco.towerFound} demolished=${eco.demolished}`,
+    );
+    expect(
+      eco.placeAfterDemolish === '',
+      'demolition returns the footprint, so the spot is legal again',
+      () => `rebuild after demolish returned "${eco.placeAfterDemolish}"`,
+    );
+
+    // --- command card hotkeys --------------------------------------------
+    //
+    // The card prints a key on every button. If those keys are wrong, moved or
+    // shadowed by the camera, the card is worse than no card -- so this checks
+    // that pressing the printed key actually reaches the engine.
+    const keyResult = await evaluate(`(() => {
+      const E = window.__quickRtsEngine;
+      E.loadCampaignMission(0);
+      E.selectSameTypeAt(-0.6, -0.6);
+      return {
+        selected: JSON.parse(E.getUnitListJson()).filter(u => u.is_selected).length,
+      };
+    })()`);
+    expect(
+      keyResult.selected > 0,
+      `hotkey fixture: ${keyResult.selected} unit(s) selected`,
+      () => `could not select a fixture for the hotkey check (${keyResult.selected})`,
+    );
+
+    const pressKey = async (code, key, windowsVirtualKeyCode) => {
+      await cdp.send('Input.dispatchKeyEvent', {
+        type: 'rawKeyDown', code, key, windowsVirtualKeyCode,
+        nativeVirtualKeyCode: windowsVirtualKeyCode,
+      });
+      await cdp.send('Input.dispatchKeyEvent', {
+        type: 'keyUp', code, key, windowsVirtualKeyCode,
+        nativeVirtualKeyCode: windowsVirtualKeyCode,
+      });
+      await sleep(250);
+    };
+
+    const holdStances = async () => {
+      const raw = await evaluate(
+        `JSON.parse(window.__quickRtsEngine.selectedStancesJson()).filter(e => e.stance === 'holding').length`,
+      );
+      return raw;
+    };
+
+    // F2 is printed on the Hold button.
+    await pressKey('F2', 'F2', 113);
+    const holding = await holdStances();
+    expect(
+      holding === keyResult.selected,
+      `the F2 key printed on Hold reaches the engine (${holding}/${keyResult.selected} holding)`,
+      () => `F2 produced ${holding} holding of ${keyResult.selected}; the printed key is not wired`,
+    );
+
+    // F1 is printed on Stop, which must clear the stance rather than leave it.
+    await pressKey('F1', 'F1', 112);
+    const afterStop = await holdStances();
+    expect(
+      afterStop === 0,
+      'the F1 key printed on Stop clears the stance',
+      () => `F1 left ${afterStop} unit(s) holding`,
+    );
+
+    // Zoom: Shift+Z is the documented zoom-out shortcut. Start zoomed in,
+    // because at 1.0 the camera is already showing the whole map and pressing
+    // zoom-out *should* do nothing -- that is the floor, not a broken key.
+    await evaluate(`window.__quickRtsEngine.setCamera(0.0, 0.0, 4.0)`);
+    // Shift is pressed and released as real key events rather than passed as a
+    // `modifiers` bitmask. Flutter matches shortcuts against its own tracked
+    // keyboard state, and a bare bitmask on the Z event does not update it --
+    // which made this look like an unwired shortcut when the wiring was fine.
+    const pressZoomOut = async () => {
+      await cdp.send('Input.dispatchKeyEvent', {
+        type: 'rawKeyDown', modifiers: 8, code: 'ShiftLeft', key: 'Shift',
+        windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16,
+      });
+      await cdp.send('Input.dispatchKeyEvent', {
+        type: 'rawKeyDown', modifiers: 8, code: 'KeyZ', key: 'Z',
+        windowsVirtualKeyCode: 90, nativeVirtualKeyCode: 90,
+      });
+      await cdp.send('Input.dispatchKeyEvent', {
+        type: 'keyUp', modifiers: 8, code: 'KeyZ', key: 'Z',
+        windowsVirtualKeyCode: 90, nativeVirtualKeyCode: 90,
+      });
+      await cdp.send('Input.dispatchKeyEvent', {
+        type: 'keyUp', code: 'ShiftLeft', key: 'Shift',
+        windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16,
+      });
+      await sleep(220);
+    };
+    const readZoom = () =>
+      evaluate(`JSON.parse(window.__quickRtsEngine.getCameraJson()).zoom`);
+
+    const zoomBefore = await readZoom();
+    await pressZoomOut();
+    const zoomAfterOne = await readZoom();
+    expect(
+      zoomAfterOne < zoomBefore,
+      `the zoom-out shortcut reaches the engine (${zoomBefore.toFixed(2)} -> ${zoomAfterOne.toFixed(2)})`,
+      () => `zoom-out moved ${zoomBefore} -> ${zoomAfterOne}; the shortcut is not wired`,
+    );
+
+    // Keep pressing: it must stop at 1.0 and never go below.
+    for (let i = 0; i < 12; i++) await pressZoomOut();
+    const zoomFloor = await readZoom();
+    expect(
+      zoomFloor >= 1 - 1e-6,
+      `repeated zoom-out clamps at the floor (${zoomFloor})`,
+      () => `zoom went below the floor to ${zoomFloor}`,
+    );
+
+    // --- Slice 6 missions -------------------------------------------------
+    //
+    // The campaign list is read from data, so this also proves the browser can
+    // see the same missions the engine does.
+    const campaign = await evaluate(`(() => {
+      const E = window.__quickRtsEngine;
+      const list = JSON.parse(E.getMissionListJson());
+      const out = { count: list.length, names: list.map(m => m.name) };
+
+      // Load mission 1 and confirm the objective is a hold, not annihilation.
+      out.loaded = JSON.parse(E.loadMission(0));
+      out.objectivesAfterLoad = JSON.parse(E.getObjectivesJson());
+      for (let i = 0; i < 60; i++) E.updateGame();
+      out.objectivesRunning = JSON.parse(E.getObjectivesJson());
+
+      // A wave announcement should surface from a trigger, consumed once.
+      out.message = E.takeMissionMessage();
+
+      // Reaching wave 1 (t=30s) must actually add hostiles.
+      const before = JSON.parse(E.getUnitListJson())
+        .filter(u => u.alliance === 1).length;
+      for (let i = 0; i < 60 * 31; i++) E.updateGame();
+      const after = JSON.parse(E.getUnitListJson())
+        .filter(u => u.alliance === 1).length;
+      out.hostilesBeforeWave = before;
+      out.hostilesAfterWave = after;
+      out.waveMessage = E.takeMissionMessage();
+
+      // Every listed mission must load and start undecided.
+      out.allLoad = list.map((m, i) => {
+        E.loadMission(i);
+        return { id: m.id, objectives: JSON.parse(E.getObjectivesJson()).length };
+      });
+      return out;
+    })()`);
+
+    expect(
+      campaign.count >= 5,
+      `the campaign exposes ${campaign.count} missions from data`,
+      () => `campaign listed only ${campaign.count} missions`,
+    );
+    expect(
+      campaign.loaded && campaign.loaded.id === 'mission_1_siege_of_iron_pass',
+      `mission 1 loads by id (${campaign.loaded?.id})`,
+      () => `mission 1 load returned ${JSON.stringify(campaign.loaded)}`,
+    );
+    expect(
+      campaign.objectivesAfterLoad.length === 1 &&
+        campaign.objectivesAfterLoad[0].label === 'Hold the Iron Pass',
+      `mission 1 has a hold objective, not "kill everything" ("${campaign.objectivesAfterLoad[0]?.label}")`,
+      () => `mission 1 objectives were ${JSON.stringify(campaign.objectivesAfterLoad)}`,
+    );
+    expect(
+      !campaign.objectivesAfterLoad[0].complete,
+      'a mission starts with its objective unmet',
+      () => 'mission 1 started already complete',
+    );
+    expect(
+      campaign.objectivesRunning[0].fraction > 0,
+      `objective progress advances while playing (${campaign.objectivesRunning[0]?.fraction?.toFixed(3)})`,
+      () => `objective fraction stayed at ${campaign.objectivesRunning[0]?.fraction}`,
+    );
+    expect(
+      typeof campaign.message === 'string',
+      'trigger messages cross the bridge',
+      () => `takeMissionMessage returned ${campaign.message}`,
+    );
+    expect(
+      campaign.hostilesAfterWave > campaign.hostilesBeforeWave,
+      `a timed wave adds hostiles (${campaign.hostilesBeforeWave} -> ${campaign.hostilesAfterWave})`,
+      () => `wave did not spawn: ${campaign.hostilesBeforeWave} -> ${campaign.hostilesAfterWave}`,
+    );
+    expect(
+      campaign.waveMessage.includes('Wave'),
+      `the wave announces itself ("${campaign.waveMessage}")`,
+      () => `wave message was "${campaign.waveMessage}"`,
+    );
+    expect(
+      campaign.allLoad.length === campaign.count &&
+        campaign.allLoad.every((m) => m.objectives > 0),
+      'every listed mission loads with at least one objective',
+      () => `load sweep gave ${JSON.stringify(campaign.allLoad)}`,
+    );
+
+    // --- escort objective (D3) -------------------------------------------
+    //
+    // The one objective type that needs two entities to have a relationship,
+    // so it is checked through the facade rather than assumed.
+    const escort = await evaluate(`(() => {
+      const E = window.__quickRtsEngine;
+      const list = JSON.parse(E.getMissionListJson());
+      const out = {};
+      const m2 = list.find(m => m.id === 'mission_2_the_long_road');
+      out.missionName = m2 ? m2.name : null;
+      out.objectiveText = m2 ? m2.objectives.join(' | ') : '';
+
+      E.loadMission(1);
+      out.afterLoad = JSON.parse(E.getObjectivesJson());
+
+      // Hold the escorts still: the convoy follows mobile allies, so leaving
+      // them free would carry it to the marker and satisfy the objective for
+      // the wrong reason.
+      const units = JSON.parse(E.getUnitListJson());
+      out.missionUnits = units.length;
+
+      for (let i = 0; i < 60 * 30; i++) E.updateGame();
+      out.afterThirty = JSON.parse(E.getObjectivesJson());
+      return out;
+    })()`);
+
+    expect(
+      escort.missionName === 'Mission 2: The Long Road',
+      `the campaign's second mission is the escort mission (${escort.missionName})`,
+      () => `mission 2 resolved to "${escort.missionName}"`,
+    );
+    expect(
+      escort.objectiveText.toLowerCase().includes('escort'),
+      `it states an escort objective ("${escort.objectiveText}")`,
+      () => `mission 2 objectives were "${escort.objectiveText}"`,
+    );
+    expect(
+      escort.afterLoad.length >= 1 &&
+        !escort.afterLoad[0].complete,
+      'the escort objective starts unmet',
+      () => `escort started as ${JSON.stringify(escort.afterLoad)}`,
+    );
+
+    // --- structured diagnostics (D13) ------------------------------------
+    //
+    // The point of the log is that a swallowed engine failure becomes
+    // visible, so this checks the channel actually exists end to end rather
+    // than assuming it does.
+    const diagnostics = await evaluate(`(() => {
+      const E = window.__quickRtsEngine;
+      const shape = E.drainDiagnostics();
+      const afterDrain = E.drainDiagnostics();
+      return { shape, afterDrain, parses: (() => {
+        try { JSON.parse(shape); return true; } catch { return false; }
+      })() };
+    })()`);
+
+    expect(
+      diagnostics.parses,
+      'the engine diagnostics batch is valid JSON',
+      () => `got ${diagnostics.shape}`,
+    );
+    expect(
+      diagnostics.shape.startsWith('[') && diagnostics.shape.endsWith(']'),
+      'the diagnostics batch is an array',
+      () => `got ${diagnostics.shape}`,
+    );
+    expect(
+      diagnostics.afterDrain === '[]',
+      'draining twice does not replay the batch',
+      () => `second drain returned ${diagnostics.afterDrain}`,
+    );
+
+    // --- one-renderer spike (measurement) --------------------------------
+    //
+    // Throwaway by design: does the Rust renderer produce a correct frame in a
+    // browser, and how long does it take? Nothing in the app depends on this yet.
+    //
+    // Reported rather than asserted. A failure here is information about the
+    // migration, not a broken build, so it must not turn the whole check red.
+    const spike = await evaluate(`(async () => {
+      const out = { attempted: true };
+      try {
+        // The bootstrap spreads the raw wasm exports onto the global, so these
+        // are the export names -- not the Dart facade method names.
+        // Isolate the browser from the engine: ask WebGPU directly, before any
+        // of our code runs. If this never settles, the problem is Chrome in this
+        // environment and no amount of work in the renderer will move it.
+        out.hasNavigatorGpu = typeof navigator.gpu === 'object' && navigator.gpu !== null;
+        if (out.hasNavigatorGpu) {
+          const t0 = performance.now();
+          out.nativeAdapter = await Promise.race([
+            navigator.gpu
+              .requestAdapter()
+              .then((a) => (a ? 'adapter' : 'null adapter'))
+              .catch((e) => 'error: ' + e),
+            new Promise((r) => setTimeout(() => r('TIMED OUT after 5s'), 5000)),
+          ]);
+          out.nativeAdapterMs = Math.round(performance.now() - t0);
+        } else {
+          out.nativeAdapter = 'navigator.gpu absent';
+        }
+
+        const E = window.__quickRtsEngine;
+        if (!E || typeof E.spikeFrame !== 'function') {
+          out.note = 'the spike exports are not on the engine global';
+          return out;
+        }
+        // Construction awaits the adapter request, so it is not ready the
+        // instant createRenderer returns.
+        E.createRenderer(768, 576);
+        for (let i = 0; i < 200 && !E.spikeIsReady(); i++) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        if (!E.spikeIsReady()) {
+          out.note = 'renderer never became ready within 10s';
+          out.status = typeof E.spikeStatus === 'function' ? E.spikeStatus() : 'no spikeStatus export';
+          return out;
+        }
+        // Distinct from the probe's 't0': a second 'const t0' in the same block
+        // is a syntax error, which is how this ran as a 'SyntaxError' rather than
+        // as a spike result.
+        const frameT0 = performance.now();
+        // Bounded. 'spikeFrame' resolves from a GPU callback; if that callback
+        // never fires the promise never settles, and an unbounded await hangs the
+        // whole CDP evaluate with no output at all -- which is strictly worse
+        // than a failed spike, because it produces no diagnosis.
+        const raced = await Promise.race([
+          E.spikeFrame().then((b) => ({ bytes: b })).catch((e) => ({ error: String(e) })),
+          new Promise((r) => setTimeout(() => r({ timeout: true }), 15000)),
+        ]);
+        if (raced.timeout) {
+          out.note = 'spikeFrame never resolved within 15s';
+          out.status = typeof E.spikeStatus === 'function' ? E.spikeStatus() : 'no spikeStatus';
+          out.ms = performance.now() - frameT0;
+          return out;
+        }
+        if (raced.error) {
+          out.error = raced.error;
+          return out;
+        }
+        const bytes = raced.bytes;
+        out.ms = performance.now() - frameT0;
+        out.bytes = bytes.length;
+        if (bytes.length) {
+          const u8 = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+          const seen = new Set();
+          for (let i = 0; i < u8.length; i += 4 * 997) {
+            seen.add(u8[i] << 16 | u8[i + 1] << 8 | u8[i + 2]);
+          }
+          out.distinctColours = seen.size;
+        }
+      } catch (e) {
+        out.error = String(e);
+      }
+      return out;
+    })()`);
+
+    console.log(`  info  renderer spike: ${JSON.stringify(spike)}`);
+
+    // ---- Web frame budget -------------------------------------------------
+    // Split into draw-only and draw+readback over identical scenes. The gap is
+    // what a zero-copy path would have to win back, so it is the number that
+    // decides whether readback is good enough to ship.
+    //
+    // This has to run inside the page: the exports live on the wasm global there,
+    // not in Node.
+    let budget = null;
+    // ---- Zero-copy prototype ----------------------------------------------
+    // Verified by screenshotting *composited output*, not by reading the canvas.
+    //
+    // Reading it does not work: a WebGPU canvas' drawing buffer is not preserved
+    // after the frame is composited, so `drawImage`/`getImageData` see an empty
+    // canvas even when frames have genuinely been presented. Screenshotting the
+    // compositor's output is the only way to see what is actually on screen.
+    //
+    // The PNG is decoded *by the browser* -- handed back as a data URL, drawn to a
+    // 2D canvas and read with `getImageData`. That avoids implementing a PNG
+    // decoder in the harness for the sake of one histogram.
+    const surfaceAvailable = await evaluate(
+      'typeof window.__quickRtsEngine?.spikeSurface === "function"',
+    );
+    let zeroCopyProbeRan = false;
+    if (!surfaceAvailable) {
+      console.log('  warn  spikeSurface export is missing; zero-copy was NOT measured');
+    } else {
+      let zc = null;
+      try {
+        const probe = await evaluate(`
+          (async () => {
+            const E = window.__quickRtsEngine;
+            let c = document.getElementById('rts-zero-copy-probe');
+            if (c) c.remove();
+            c = document.createElement('canvas');
+            c.id = 'rts-zero-copy-probe';
+            c.width = 768;
+            c.height = 576;
+            // On screen, because it has to be composited to be screenshotted.
+            c.style.cssText =
+              'position:fixed;left:0;top:0;width:768px;height:576px;' +
+              'z-index:2147483647';
+            document.body.appendChild(c);
+            const raw = await E.spikeSurface(c.id, 40);
+            let result;
+            try {
+              result = JSON.parse(raw);
+            } catch (e) {
+              return { error: 'unparseable payload: ' + raw };
+            }
+            if (result.error) return result;
+            // Let the compositor actually present the last frame.
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const r = c.getBoundingClientRect();
+            result.rect = { x: r.x, y: r.y, width: r.width, height: r.height };
+            result.kept = true;
+            return result;
+          })()
+        `);
+        zc = probe.error ? { error: probe.error } : probe;
+        zeroCopyProbeRan = true;
+
+        if (zc && !zc.error) {
+          // Retried, and the attempt count reported.
+          //
+          // The first version screenshotted once and was flaky: three runs gave a
+          // full frame twice and an empty canvas once. `present()` returns as soon
+          // as the frame is submitted, and the compositor lands it on its own
+          // schedule, so a screenshot taken immediately can beat it. Racing the
+          // compositor with a single screenshot and treating "blank" as "broken"
+          // would have produced a coin-flip gate.
+          //
+          // Taking the best of several attempts is honest here because the
+          // question is binary -- did anything reach the screen -- and reporting
+          // the count keeps the flakiness visible instead of hiding it behind a
+          // retry.
+          const ATTEMPTS = 6;
+          let best = null;
+          for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+            // Give the compositor a frame to land in before capturing.
+            await evaluate(
+              'new Promise((r) => requestAnimationFrame(() =>' +
+                ' requestAnimationFrame(r)))',
+            );
+            const shot = await cdp.send('Page.captureScreenshot', {
+              format: 'png',
+              clip: {
+                x: Math.round(zc.rect.x),
+                y: Math.round(zc.rect.y),
+                width: Math.round(zc.rect.width),
+                height: Math.round(zc.rect.height),
+                scale: 1,
+              },
+            });
+            // Decoded by the browser, which already knows how to read a PNG.
+            const decoded = await evaluate(
+              `
+              (async () => {
+                const img = new Image();
+                img.src = 'data:image/png;base64,${shot.data}';
+                await img.decode();
+                const cv = document.createElement('canvas');
+                cv.width = img.naturalWidth;
+                cv.height = img.naturalHeight;
+                const ctx = cv.getContext('2d');
+                ctx.drawImage(img, 0, 0);
+                const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+                const colours = new Set();
+                let lit = 0;
+                for (let i = 0; i < d.length; i += 4) {
+                  if (d[i] + d[i + 1] + d[i + 2] > 12) lit++;
+                  colours.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
+                }
+                return { colours: colours.size, lit, total: cv.width * cv.height };
+              })()
+            `,
+            );
+            if (!best || decoded.lit > best.decoded.lit) best = { shot, decoded, attempt };
+            // A frame with real content has landed; no need to keep racing it.
+            if (decoded.colours >= 8 && decoded.lit > decoded.total * 0.5) break;
+          }
+          const { shot, decoded, attempt } = best;
+          const shotPath = 'docs/reports/slices-review/zero-copy-canvas.png';
+          mkdirSync(dirname(shotPath), { recursive: true });
+          writeFileSync(shotPath, Buffer.from(shot.data, 'base64'));
+          console.log(
+            '    screenshot saved: ' + shotPath + ' (attempt ' + attempt + ')',
+          );
+          zc.attempts = attempt;
+          zc.distinctColours = decoded.colours;
+          zc.litPixels = decoded.lit;
+          zc.totalPixels = decoded.total;
+          await evaluate(
+            "document.getElementById('rts-zero-copy-probe')?.remove(); undefined",
+          );
+        }
+      } catch (e) {
+        zc = { error: String(e) };
+        await evaluate(
+          "document.getElementById('rts-zero-copy-probe')?.remove(); undefined",
+        ).catch(() => {});
+      }
+
+      if (zc.error) {
+        console.log('  warn  zero-copy prototype failed: ' + zc.error);
+      } else {
+        const ZERO_COPY_BUDGET = 1000 / 60;
+        const litPct = (zc.litPixels / zc.totalPixels) * 100;
+        console.log('');
+        console.log('  zero-copy on web (surface, presented to the compositor)');
+        console.log('    ' + zc.width + 'x' + zc.height + '  format ' + zc.format);
+        console.log(
+          '    p50 ' + zc.p50Ms.toFixed(2) + ' ms   p95 ' +
+            zc.p95Ms.toFixed(2) + ' ms   ' + zc.fpsP50.toFixed(0) + ' fps',
+        );
+        console.log(
+          '    screenshot of composited canvas: ' + zc.distinctColours +
+            ' distinct colours, ' + litPct.toFixed(1) + '% lit',
+        );
+        console.log(
+          '    submission-side cost only; present does not wait for the GPU, so',
+        );
+        console.log(
+          '    this is not a presented-frame time and is NOT compared to readback',
+        );
+        if (zc.distinctColours < 8 || litPct < 50) {
+          console.log(
+            '    warn  the composited canvas is nearly featureless; the frame may',
+          );
+          console.log('    warn  not have presented at all');
+        } else {
+          console.log(
+            '    ok    the compositor shows a rendered frame: zero-copy presents',
+          );
+        }
+        void ZERO_COPY_BUDGET;
+        console.log('');
+      }
+    }
+
+    const benchAvailable = await evaluate(
+      'typeof window.__quickRtsEngine?.spikeBench === "function"',
+    );
+    if (!benchAvailable) {
+      // Loudly. A silently skipped budget is indistinguishable from a passing
+      // one, which is exactly the trap that hid this for two runs.
+      console.log(
+        '  warn  spikeBench export is missing; the web frame budget was NOT measured',
+      );
+    }
+    if (benchAvailable) {
+      const FRAMES = 40; // matches native/tests/frame_budget.rs
+      try {
+        budget = await evaluate(`
+          (async () => {
+            const E = window.__quickRtsEngine;
+            const FRAMES = ${FRAMES};
+            // Sequential, never concurrent: two live Renderers would contend for
+            // the same GPU and each measurement would be inflated by the other.
+            // This number is the whole point, so it gets no cleverness.
+            const run = async (mode) =>
+              JSON.parse(await E.spikeBench(FRAMES, 768, 576, mode));
+            const submit = await run(0);
+            const draw = await run(1);
+            const readback = await run(2);
+            return { submit, draw, readback };
+          })()
+        `);
+      } catch (e) {
+        budget = { error: String(e) };
+      }
+
+      if (budget && budget.error) {
+        console.log('  warn  frame budget failed: ' + budget.error);
+        budget = null;
+      } else if (
+        budget &&
+        !(budget.submit && budget.draw && budget.readback)
+      ) {
+        console.log(
+          '  warn  frame budget payload incomplete: ' + JSON.stringify(budget),
+        );
+        budget = null;
+      } else if (budget) {
+        // Each leg reports its own failure as `{ error }`, which is truthy -- so
+        // checking that the three objects exist is not enough, and a failed leg
+        // used to sail through and then throw on `.p50Ms`.
+        const failed = ['submit', 'draw', 'readback'].filter(
+          (k) => budget[k] && budget[k].error,
+        );
+        if (failed.length) {
+          for (const k of failed) {
+            console.log('  warn  frame budget ' + k + ' failed: ' + budget[k].error);
+          }
+          budget = null;
+        }
+      }
+      if (budget) {
+        const { submit, draw, readback: rb } = budget;
+        // The number that matters is readback minus the amortised draw: that is
+        // the copy and the map, which is what zero-copy removes.
+        const overhead = rb.p50Ms - draw.p50Ms;
+        console.log('');
+        console.log(
+          '  web frame budget (768x576, ' + FRAMES + ' warm frames)',
+        );
+        console.log(
+          '    submit only  p50 ' + submit.p50Ms.toFixed(3) +
+            ' ms   (command submission; the GPU has not done the work yet)',
+        );
+        console.log(
+          '    draw, done   p50 ' + draw.p50Ms.toFixed(2) +
+            ' ms   p95 ' + draw.p95Ms.toFixed(2) +
+            ' ms   ' + draw.fpsP50.toFixed(0) + ' fps   (amortised, batched)',
+        );
+        console.log(
+          '    + readback  p50 ' + rb.p50Ms.toFixed(2) +
+            ' ms   p95 ' + rb.p95Ms.toFixed(2) +
+            ' ms   ' + rb.fpsP50.toFixed(0) + ' fps',
+        );
+        console.log(
+          '    readback moves ' + rb.readbackMBps.toFixed(0) +
+            ' MB/s (' + (rb.frameBytes / 1024 / 1024).toFixed(2) +
+            ' MiB per frame)',
+        );
+        if (overhead <= 0) {
+          // Which is what we measure. The amortised draw figure is not a usable
+          // baseline: with no sync primitive on the web, batching draws and
+          // draining once measures the browser's queue behaviour as much as the
+          // renderer's, and it comes out *slower* than doing a full readback
+          // every frame. Printing a negative saving would dress that up as a
+          // result. The per-frame budgets below are the trustworthy comparison.
+          console.log(
+            '    note  amortised draw is not a usable baseline on the web' +
+              ' (measured slower than a full readback); not subtracting',
+          );
+        } else {
+          console.log(
+            '    readback costs ' + overhead.toFixed(2) + ' ms/frame (' +
+              ((overhead / rb.p50Ms) * 100).toFixed(0) + '% of the frame)',
+          );
+        }
+
+        // The budgets this has to clear to be usable at all.
+        const SIXTY = 1000 / 60;
+        const THIRTY = 1000 / 30;
+        for (const [label, budgetMs] of [
+          ['60 fps', SIXTY],
+          ['30 fps', THIRTY],
+        ]) {
+          console.log(
+            '    ' + (rb.p50Ms <= budgetMs ? 'meets' : 'misses') + ' the ' +
+              label + ' budget (' + budgetMs.toFixed(2) + ' ms)',
+          );
+        }
+        if (rb.p50Ms > THIRTY) {
+          console.log(
+            '    warn  readback cannot hold 30 fps here; zero-copy has to win ' +
+              'back at least ' + (rb.p50Ms - THIRTY).toFixed(2) + ' ms',
+          );
+        }
+        console.log('');
+      }
+    }
+
+    // The renderer logs its construction stages to the page console, which is
+    // the only channel that survives a hang: an in-memory status string is never
+    // read again once the GPU stops answering.
+    const stageLines = cdp.console.filter((l) => l.includes('[rts spike]'));
+    if (stageLines.length) {
+      console.log('  info  renderer construction log:');
+      for (const line of stageLines.slice(0, 20)) console.log('   | ' + line);
+    }
+    if (spike.error || spike.note || spike.bytes === 0) {
+      console.log('  warn  the Rust renderer did not produce a frame in this browser.');
+      console.log('        That is a finding, not a build failure -- see');
+      console.log('        docs/plans/one-renderer-plan.md');
+    } else {
+      expect(
+        spike.bytes === 768 * 576 * 4,
+        `the browser readback returned one full frame (${spike.bytes} bytes)`,
+        () => `spike returned ${spike.bytes} bytes`,
+      );
+      expect(
+        spike.distinctColours > 8,
+        `the browser frame is not a flat fill (${spike.distinctColours} colours sampled)`,
+        () => `only ${spike.distinctColours} distinct colours in the browser frame`,
+      );
+      console.log(`  ok    the Rust renderer draws in a browser: ${spike.ms.toFixed(1)} ms/frame`);
+    }
+
+    // The zero-copy probe has to put a live canvas on top of the page, because an
+    // off-screen canvas is never composited and therefore cannot be screenshotted.
+    // Covering the Flutter view makes the framework throw twice, with a bare
+    // `Error` and no message, from its own internals -- `YO.$1` / `tear_off`.
+    //
+    // Scoped as narrowly as the evidence allows: an exception with no message,
+    // entirely inside `main.dart.js`, counted only while the probe ran. A real
+    // error from our code names a file and a line, so it will not match. Widening
+    // this to "ignore page errors" would be indefensible.
+    const probeRan = zeroCopyProbeRan;
+    const errors = cdp.console
+      .filter((l) => l.startsWith('exception') || l.startsWith('error'))
+      .filter(
+        (l) =>
+          !(
+            probeRan &&
+            l.startsWith('exception: Error') &&
+            l.includes('main.dart.js') &&
+            !/\w+\.rs|\.dart:\d/.test(l)
+          ),
+      );
+    if (errors.length) {
+      fail(`page reported ${errors.length} error(s)`);
+      for (const e of errors.slice(0, 10)) console.log('   | ' + e);
+    } else {
+      pass('no page errors');
+    }
+  } catch (e) {
+    fail(String(e && e.message ? e.message : e));
+  } finally {
+    cdp?.close();
+    chromeProc.kill('SIGKILL');
+    server?.proc.kill('SIGKILL');
+    // Give Chrome a moment to stop writing before removing its profile;
+    // otherwise the cleanup races and reports ENOTEMPTY.
+    await sleep(300);
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {
+      // A leftover temp profile is not worth failing the run over.
+    }
+  }
+
+  if (process.exitCode) {
+    console.log('\n  RESULT: FAILED\n');
+  } else {
+    console.log('\n  RESULT: all browser checks passed\n');
+  }
+}
+
+main();

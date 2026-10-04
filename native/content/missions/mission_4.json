@@ -1,0 +1,153 @@
+{
+  "format": "RTSMISSION1",
+  "id": "mission_4_obsidian_spire",
+  "name": "Mission 4: Obsidian Spire",
+  "summary": "Destroy the Guardian and everything it commands.",
+  "briefing": "Vanguard, the Obsidian Order has built a spire on the plateau. Its Guardian\nwill not stop spawning defenders.\n\nTake the Guardian down. Everything it commands dies with it.",
+  "player": {
+    "gold": 600,
+    "aether": 250
+  },
+  "terrain": {
+    "obstacles": [],
+    "elevation_paint": [
+      {
+        "x": 0.0,
+        "y": 0.0,
+        "radius": 0.5,
+        "amount": 1.6
+      },
+      {
+        "x": -0.5,
+        "y": 0.4,
+        "radius": 0.3,
+        "amount": 0.9
+      },
+      {
+        "x": -0.74,
+        "y": 0.7,
+        "radius": 0.26,
+        "amount": 0.9
+      },
+      {
+        "x": 0.7,
+        "y": -0.7,
+        "radius": 0.22,
+        "amount": 0.65
+      }
+    ],
+    "water_paint": [
+      {
+        "x": 0.82,
+        "y": 0.78,
+        "radius": 0.15,
+        "amount": 1.0
+      },
+      {
+        "x": -0.8,
+        "y": 0.7,
+        "radius": 0.12,
+        "amount": 1.0
+      }
+    ]
+  },
+  "spawns": [
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.75,
+      "y": -0.55
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.9,
+      "y": -0.3
+    },
+    {
+      "def_id": "vanguard_commander",
+      "x": -0.8,
+      "y": -0.7
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.65,
+      "y": -0.65,
+      "count": 5,
+      "spread": 0.12
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.85,
+      "y": -0.5,
+      "count": 2,
+      "spread": 0.08
+    },
+    {
+      "def_id": "obsidian_tower",
+      "x": 0.65,
+      "y": 0.65,
+      "count": 2,
+      "spread": 0.18
+    },
+    {
+      "def_id": "obsidian_sentinel",
+      "x": 0.5,
+      "y": 0.4,
+      "count": 4,
+      "spread": 0.15
+    }
+  ],
+  "resources": [
+    {
+      "def_id": "gold_mine",
+      "x": -0.3,
+      "y": -0.15,
+      "amount": 1400
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.45,
+      "y": -0.85,
+      "amount": 400
+    }
+  ],
+  "objectives": [
+    {
+      "type": "eliminate",
+      "label": "Destroy the Obsidian Guardian",
+      "alliances": [
+        2
+      ]
+    }
+  ],
+  "triggers": [
+    {
+      "action": "message",
+      "at_second": 2,
+      "text": "Guardian online."
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 40,
+      "label": "Spire garrison",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.2,
+            "y": 0.1,
+            "count": 4,
+            "spread": 0.15
+          },
+          {
+            "def_id": "obsidian_tower",
+            "x": 0.6,
+            "y": 0.6
+          }
+        ]
+      }
+    }
+  ],
+  "requires": [
+    "mission_3_hold_the_line"
+  ]
+}

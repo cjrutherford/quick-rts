@@ -1,0 +1,49 @@
+{
+  "generated": "2026-10-04T01:36:48.553Z",
+  "viewport": {
+    "width": 1680,
+    "height": 1050
+  },
+  "shots": [
+    {
+      "file": "01-editor-whole-map.png",
+      "caption": "Editor — whole map at 1.0x",
+      "note": "Left rail, canvas, inspector, status bar. Camera framing the entire 20x20 map."
+    },
+    {
+      "file": "02-zoomed-in.png",
+      "caption": "Zoomed to 1.5x on the player's base",
+      "note": "Wheel zoom toward the pointer. Units are individually legible; this is the capability the slice exists for."
+    },
+    {
+      "file": "04-panned-via-minimap.png",
+      "caption": "Panned by clicking the minimap",
+      "note": "The minimap always shows the whole map, so it navigates regardless of zoom. The white rectangle is the camera frustum."
+    },
+    {
+      "file": "05-selection-command-card.png",
+      "caption": "Selection and an attack-move order",
+      "note": "Two clicks built a selection; F3 (printed on the card) armed attack-move and the next click issued it at that point."
+    },
+    {
+      "file": "06-production-panel.png",
+      "caption": "Production panel — supply, build list, queues",
+      "note": "Right rail on PRODUCTION. Supply is derived from the owned buildings, and each lists what it can train."
+    },
+    {
+      "file": "07-placement-ghost.png",
+      "caption": "Build placement — engine-validated ghost",
+      "note": "Green means the engine accepts this footprint, red means it does not. The verdict comes from the engine, so the preview cannot promise what the build refuses."
+    },
+    {
+      "file": "08-briefing.png",
+      "caption": "Mission briefing — the objective, stated before the fight",
+      "note": "Missions come from content/missions/*.json, so this list is data. Naming the objective here is why \"hold the pass\" means anything to the player."
+    },
+    {
+      "file": "09-objectives-live.png",
+      "caption": "Mission 1 in play — objective progress and a wave announcement",
+      "note": "The hold objective with its progress bar. This is the difference between a mission and an elimination map."
+    }
+  ]
+}

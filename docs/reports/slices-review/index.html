@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick-RTS — Slices 5–8 review</title>
+<style>
+  :root{
+    --bg:#0f0f11; --panel:#141416; --panel-alt:#1a1a1e; --surface:#18181c;
+    --border:#2d2d38; --text:#e5e7eb; --muted:#9ca3af;
+    --violet:#8b5cf6; --violet-soft:#a78bfa; --violet-wash:#1e1b4b;
+    --teal:#06b6d4; --emerald:#34d399; --amber:#fbbf24; --crimson:#ef4444;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  a{color:var(--violet-soft)}
+  code{background:var(--panel-alt);padding:1px 5px;border-radius:3px;font-size:13px}
+  header{padding:26px 30px 18px;border-bottom:1px solid var(--border)}
+  h1{margin:0 0 6px;font-size:23px;letter-spacing:-.2px}
+  .sub{color:var(--muted);font-size:13px}
+  .verdict{display:inline-block;margin:12px 0 0;padding:7px 13px;border-radius:5px;
+    background:var(--violet-wash);border:1px solid var(--violet);font-size:13px}
+  main{padding:22px 30px 60px;max-width:1180px}
+  h2{font-size:12px;letter-spacing:.9px;text-transform:uppercase;
+    color:var(--teal);margin:32px 0 10px;font-weight:700}
+  h3{font-size:15px;margin:18px 0 6px}
+  p{margin:8px 0}
+  table{border-collapse:collapse;width:100%;font-size:13.5px}
+  th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--border);
+    vertical-align:top}
+  th{color:var(--teal);font-size:11px;letter-spacing:.7px;text-transform:uppercase}
+  .wrap{overflow-x:auto}
+  .ok{color:var(--emerald);font-weight:600}
+  .no{color:var(--amber);font-weight:600}
+  .bad{color:var(--crimson);font-weight:600}
+  [role=tablist]{display:flex;gap:4px;border-bottom:1px solid var(--border);margin:18px 0 0;
+    flex-wrap:wrap}
+  [role=tab]{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);
+    padding:10px 15px;cursor:pointer;font-size:13px;font-weight:600}
+  [role=tab][aria-selected=true]{color:var(--text);border-bottom-color:var(--violet)}
+  [role=tab]:focus-visible{outline:2px solid var(--teal);outline-offset:-2px}
+  [role=tabpanel]{padding-top:18px}
+  figure{margin:0 0 26px}
+  img{width:100%;border:1px solid var(--border);border-radius:6px;background:#000;display:block}
+  figcaption{margin-top:8px;font-size:13px;color:var(--muted)}
+  figcaption b{color:var(--text);font-size:14px;display:block;margin-bottom:2px}
+  .anchor{scroll-margin-top:16px}
+  ul,ol{padding-left:20px;margin:8px 0}
+  li{margin:4px 0}
+  .note{background:var(--panel);border:1px solid var(--border);border-left:3px solid var(--amber);
+    border-radius:4px;padding:11px 14px;margin:12px 0;font-size:13.5px}
+  .note.ok{border-left-color:var(--emerald)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:12px 0}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:12px}
+  .card .n{font-size:23px;font-weight:700;color:var(--violet-soft);line-height:1.15}
+  .card .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin-top:3px}
+  footer{padding:20px 30px;border-top:1px solid var(--border);color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Quick-RTS — Slices 5–8: the game can be finished, shipped, started and measured</h1>
+  <p class="sub">Generated <span id="stamp"></span> · screenshots captured from the release web build in headless Chrome, 1680×1050, driven through real input</p>
+  <p class="verdict">Slice 5 delivered except <code>MAP_SIZE</code> (deliberately deferred). Slices 6, 7 and 8 delivered in full. <b>15 of 17</b> register items are DONE. Two remain, and neither is a code task: <code>MAP_SIZE</code> is deferred on purpose, and one item needs a person rather than a machine.</p>
+</header>
+
+<main>
+  <h2 id="outcome">Outcome first</h2>
+  <p>Three slices, one through-line: <b>make the thing that exists the thing
+  that works.</b></p>
+  <p><b>Slice 5</b> started from a battlefield with no zoom anywhere — a fixed
+  <code>[-1,&nbsp;1]</code> orthographic over a 20×20 grid, so the whole field
+  was always visible at ~38&nbsp;px per unit and the camera could not move in
+  game mode. It also added real orders, a minimap, and a command card.</p>
+  <p><b>Slice 6</b> made the campaign content rather than hardcoded: five
+  missions, six objective types, unlock rules and progression that survive a
+  restart.</p>
+  <p><b>Slice 7</b> made it shippable — and immediately found that the Linux
+  build <em>would not start on an ordinary machine</em>, because it had been
+  linked against glibc 2.43. That single finding is the reason this report
+  exists in its current form.</p>
+  <div class="grid">
+    <div class="card"><div class="n">144</div><div class="l">Rust tests</div></div>
+    <div class="card"><div class="n">36</div><div class="l">Flutter tests</div></div>
+    <div class="card"><div class="n">48</div><div class="l">Browser checks</div></div>
+    <div class="card"><div class="n">283k</div><div class="l">Bytes alloc / frame</div></div>
+    <div class="card"><div class="n">1.2&times;</div><div class="l">Cost scaling 1000/100</div></div>
+    <div class="card"><div class="n">0.0000</div><div class="l">Zoom focus drift</div></div>
+    <div class="card"><div class="n">0</div><div class="l">Clippy errors</div></div>
+  </div>
+
+  <h2 id="tabs">Slice tabs</h2>
+    <h3>What these screenshots do and do not show</h3>
+    <p>Every image here is captured from the <b>browser</b> build, driven through
+    real input in headless Chrome. That build has no GPU path, so it is drawn by
+    the Flutter 2D painter — which means these screenshots show the
+    <b>tilt</b>, the HUD, the campaign and the objectives, but they do
+    <b>not</b> show the procedural unit meshes, the biome palette, the animated
+    water or the ground mottling. Those live in the WGPU renderer, which is the
+    desktop path.</p>
+    <p>That is a real limitation of the screenshot set rather than a cosmetic one:
+    the most visible art changes cannot be seen in it. Showing them would mean
+    either capturing the desktop build under X, or porting the meshes and palette
+    into the 2D painter. Neither has been done.</p>
+
+  <div role="tablist" aria-label="Slice detail">
+    <button role="tab" id="t-shots" aria-controls="p-shots" aria-selected="true">Screenshots</button>
+    <button role="tab" id="t-camera" aria-controls="p-camera" aria-selected="false">Camera</button>
+    <button role="tab" id="t-orders" aria-controls="p-orders" aria-selected="false">Orders &amp; selection</button>
+    <button role="tab" id="t-ui" aria-controls="p-ui" aria-selected="false">Minimap, card, hotkeys</button>
+    <button role="tab" id="t-open" aria-controls="p-open" aria-selected="false">Still open</button>
+    <button role="tab" id="t-bugs" aria-controls="p-bugs" aria-selected="false">Bugs found</button>
+    <button role="tab" id="t-missions" aria-controls="p-missions" aria-selected="false">Missions</button>
+    <button role="tab" id="t-ship" aria-controls="p-ship" aria-selected="false">Shipping (Slice 7)</button>
+    <button role="tab" id="t-perf" aria-controls="p-perf" aria-selected="false">Performance &amp; CI</button>
+    <button role="tab" id="t-repro" aria-controls="p-repro" aria-selected="false">Reproduce</button>
+  </div>
+
+  <section role="tabpanel" id="p-shots" aria-labelledby="t-shots">
+    <h3>Screenshots</h3>
+    <p>Each shot is the running application. Camera state is read back from the
+    engine at capture time and printed in the caption where it matters.</p>
+    <div id="shots"></div>
+  </section>
+
+  <section role="tabpanel" id="p-camera" aria-labelledby="t-camera" hidden>
+    <h3>Camera — one source of truth in Rust</h3>
+    <p><code>Camera { pos, zoom }</code> lives in <code>GameState</code>.
+    <code>set_camera</code> is the only mutator, and it keeps the legacy
+    <code>camera_pos</code> in step rather than leaving two hand-synced copies.
+    Dart holds a <code>CameraMirror</code> that only ever adopts the value the
+    engine returned, so the mirror cannot drift.</p>
+    <p>Everything derives from <code>Camera::half_extent()</code> — projection,
+    hit-testing and the minimap rectangle all read that one number. A camera
+    that computed those three separately is a camera that eventually disagrees
+    with itself.</p>
+    <div class="wrap"><table>
+      <tr><th>Property</th><th>Behaviour</th><th>Evidence</th></tr>
+      <tr><td>Zoom toward cursor</td><td>holds the point under the pointer</td>
+        <td class="ok">drift 0.0000, measured in-browser</td></tr>
+      <tr><td>Zoom clamp</td><td><code>[1, 12]</code></td>
+        <td class="ok">40 notches past the ceiling return exactly 12</td></tr>
+      <tr><td>Pan clamp</td><td>never leaves the map; at zoom 1 there is no slack so it centres</td>
+        <td class="ok">10 full-width pans at 6x stay in bounds</td></tr>
+      <tr><td>Scene round-trip</td><td>camera persists; pre-camera scenes load at zoom 1</td>
+        <td class="ok">Rust test</td></tr>
+    </table></div>
+    <div class="note ok"><b>Derivation.</b> Zoom keeps the focus point still by
+    <code>f = (focus − pos) / h_before</code> then
+    <code>pos' = focus − f · h_after</code>. My first attempt scaled the
+    <em>offset</em> by the ratio of extents instead, which moved the focus point
+    because the origin is not the focus — the browser check caught it as
+    non-zero drift.</div>
+  </section>
+
+  <section role="tabpanel" id="p-orders" aria-labelledby="t-orders" hidden>
+    <h3>Orders and selection</h3>
+    <div class="wrap"><table>
+      <tr><th>Action</th><th>Binding</th><th>Notes</th></tr>
+      <tr><td>Stop</td><td><code>F1</code></td><td>Clears path, flow target, gatherer and cargo</td></tr>
+      <tr><td>Hold</td><td><code>F2</code></td><td>Will not move, will still shoot</td></tr>
+      <tr><td>Attack-move</td><td><code>F3</code></td><td>Arms, then the next click is the destination</td></tr>
+      <tr><td>Centre camera</td><td><code>F4</code></td><td></td></tr>
+      <tr><td>Whole map / working zoom</td><td><code>F5</code></td><td></td></tr>
+      <tr><td>Zoom out</td><td><code>Shift+Z</code></td><td>Clamps at the floor</td></tr>
+      <tr><td>Pan</td><td><code>WASD</code> / arrows</td><td>Held, with repeat; released on focus loss</td></tr>
+      <tr><td>Zoom</td><td>wheel</td><td>Toward the pointer</td></tr>
+      <tr><td>Pan</td><td>middle-drag</td><td>Anchored to the grab point</td></tr>
+      <tr><td>Add / remove selection</td><td><code>Shift</code> / <code>Ctrl</code> + click</td><td>Modifiers sampled live from the keyboard</td></tr>
+      <tr><td>Select all of type</td><td>double-click</td><td><b>Replaces</b> the selection</td></tr>
+    </table></div>
+    <p>Attack-move records an <code>Aggressive</code> stance and halts when a
+    hostile enters weapon range — that is the only thing separating it from a
+    plain move. Neutral mines never trigger it, so walking through one does not
+    start a fight.</p>
+    <div class="note ok">Refusals are counted, not swallowed: every order
+    reports how many units it reached, and an order with nothing selected
+    reports zero rather than silently doing nothing.</div>
+  </section>
+
+  <section role="tabpanel" id="p-ui" aria-labelledby="t-ui" hidden>
+    <h3>Minimap, command card, hotkeys</h3>
+    <p>The minimap always shows the <em>whole</em> map regardless of zoom — that
+    is the only reason it can navigate. It carries terrain, unit dots coloured by
+    alliance, and the camera frustum. Left-drag centres; right-click issues an
+    attack-move.</p>
+    <p>The command card sits along the bottom edge with the hotkey printed on
+    every button, a selection count, and a zoom readout showing both the factor
+    and the visible fraction of the map.</p>
+    <div class="note"><b>The hotkeys are F1–F5 because letters collided.</b> The
+    first pass put Stop on <code>S</code> and Attack-move on <code>A</code>,
+    which are also camera-pan keys — and Stop was really bound to
+    <code>C</code>. A screenshot of the card showed three keys that either moved
+    the camera or did nothing. The function row removes the collision, and two
+    browser checks now press the printed key and confirm it reaches the
+    engine.</div>
+  </section>
+
+  <section role="tabpanel" id="p-open" aria-labelledby="t-open" hidden>
+    <h3>What Slice 5 did not finish</h3>
+    <div class="wrap"><table>
+      <tr><th>Item</th><th>Status</th><th>Why</th></tr>
+      <tr><td><code>MAP_SIZE</code> 20 → 64</td><td class="no">Deferred, deliberately</td>
+        <td>A compile-time constant threaded through the grid, both flow fields,
+        A*, the scene format and the Dart <code>MapGrid</code>. Raising it
+        changes the on-disk format and invalidates the pinned 400-cell contract.
+        Zoom delivers the perceptual goal — units are individually legible —
+        without touching the format, so the bigger grid is its own change with
+        its own migration.</td></tr>
+      <tr><td>"Complete Mission 1 by keyboard and mouse alone"</td>
+        <td class="no">Open — needs a person</td>
+        <td>Every binding is exercised by an automated check, not by a human
+        playing through. Automated coverage is not the same claim and is not
+        offered as one.</td></tr>
+      <tr><td><code>MAP_SIZE</code> 20 → 64</td><td class="no">Deferred, deliberately</td>
+        <td>A compile-time constant threaded through the grid, both flow fields,
+        A*, the scene format and the Dart <code>MapGrid</code>. Zoom delivers the
+        perceptual goal without touching the format, so the bigger grid is its own
+        change with its own migration — now that <code>./rts migrate</code> exists
+        to do it properly.</td></tr>
+      <tr><td>"Complete Mission 1 by keyboard and mouse alone"</td>
+        <td class="no">Open — needs a person</td>
+        <td>Every binding is exercised by an automated check, not by a human
+        playing through. Automated coverage is not the same claim and is not
+        offered as one. This is the last item that a machine cannot close.</td></tr>
+      <tr><td>Placement ghost under automation</td><td class="no">Not captured</td>
+        <td>Placement mode demonstrably arms (see shot 7) but synthetic pointer
+        hover never reached the overlay, so the ghost is not in the
+        screenshot. Reported rather than papered over with a duplicate frame.</td></tr>
+    </table></div>
+  </section>
+
+  <section role="tabpanel" id="p-bugs" aria-labelledby="t-bugs" hidden>
+    <h3>Bugs this slice found</h3>
+    <div class="wrap"><table>
+      <tr><th>Bug</th><th>Severity</th><th>Found by</th></tr>
+      <tr><td>At high zoom the battlefield bled across the panels and toolbar, hiding them —
+        <code>CustomPaint</code> does not clip</td><td class="bad">High</td>
+        <td>Screenshot review</td></tr>
+      <tr><td>Command card printed keys that were shadowed by camera pan or bound elsewhere</td>
+        <td class="bad">High</td><td>Screenshot review</td></tr>
+      <tr><td>Zoom held the focus point with the wrong formula, drifting on every step</td>
+        <td class="no">Medium</td><td>Camera contract test</td></tr>
+      <tr><td>Engine-side camera changes never repainted a paused studio — the status poll is
+        gated on <code>isPlaying</code></td><td class="no">Medium</td>
+        <td>Screenshot capture (shots came back byte-identical)</td></tr>
+      <tr><td>Double-click <em>added</em> to the selection, so "select all infantry" was not idempotent</td>
+        <td class="no">Medium</td><td>Browser check</td></tr>
+      <tr><td>Wheel over the canvas also scrolled the chrome out of view</td><td class="no">Low</td>
+        <td>Screenshot review</td></tr>
+      <tr><td>Scene save silently dropped every unit lacking an <code>Archetype</code></td>
+        <td class="bad">High</td><td>Carried in from Slice 4</td></tr>
+    </table></div>
+    <p>Three of these were only ever going to be found by looking at the running
+    application. No unit test asserts that the UI still renders, and none of them
+    would have.</p>
+  </section>
+
+  <section role="tabpanel" id="p-missions" aria-labelledby="t-missions" hidden>
+    <h3>Missions are documents</h3>
+    <p><code>native/content/missions/*.json</code>, format <code>RTSMISSION1</code>,
+    embedded at build time. The 111-line <code>match mission_index</code> it
+    replaced is gone. Five missions ship: hold the pass, escort, survive,
+    destroy the Guardian, last stand.</p>
+    <div class="wrap"><table>
+      <tr><th>Piece</th><th>What it does</th></tr>
+      <tr><td>Objectives</td><td><code>eliminate</code>, <code>hold_zone</code>,
+        <code>survive</code>, <code>reach</code>. Victory is what the mission
+        says, not "kill everything".</td></tr>
+      <tr><td>Triggers</td><td>Timed <code>spawn_wave</code> and
+        <code>message</code>, recorded in a fired-set so a wave cannot
+        double-spawn when several ticks land on one instant.</td></tr>
+      <tr><td>Briefing</td><td>Objective named before the fight, plus a
+        Start button. Locked missions are shown with their requirements rather
+        than hidden. Live progress and wave announcements draw over the field.</td></tr>
+      <tr><td><code>Spend</code></td><td>Missions can demand gold be committed,
+        which is what stops the treasury climbing without bound and what makes
+        a mission require production.</td></tr>
+    </table></div>
+    <div class="note ok"><b>The acceptance test is a test.</b>
+    <code>a_mission_authored_by_hand_needs_no_rust</code> writes a mission
+    document from a string inside the test binary, registers it, and plays it to
+    victory through the ordinary load path. No enum variant, no match arm, no
+    recompile &mdash; which is what the data-driven tenet actually claims.</div>
+    <div class="note"><b>Two content bugs the validator caught on first load:</b>
+    mission 1 referenced <code>swarm_mite</code>, a unit removed in Slice 4, and
+    an eliminate objective with no alliance list would have been satisfied the
+    instant the world loaded. Both are now impossible to ship silently.</div>
+    <p class="sub">Since this report was first published: <code>Spend</code>
+    objectives give gold a sink (D6), a scripted three-mission playthrough now
+    wins <em>using production</em> and even has to build Barracks to escape the
+    supply cap (D7), missions declare <code>requires</code> with cycle checking
+    (D4), and victory shows a summary with a gated route onward (D5).</p>
+    <div class="note"><b>Not built: <code>escort</code> objectives.</b> They need
+    a follower relationship between two entities, which is a different kind of
+    rule from the other four. Left out rather than faked with a <code>reach</code>
+    that pretends to be one.</div>
+  </section>
+
+  <section role="tabpanel" id="p-ship" aria-labelledby="t-ship" hidden>
+    <h3>Slice 7: the game can be migrated, launched and released</h3>
+    <p>Slice 6 left a game that could be played. It could not be
+    <em>shipped</em>: data files had no migration path, a save could destroy a
+    scene silently, there was no changelog, and the Linux build had never been
+    started on a machine other than the one that produced it.</p>
+
+    <h3>What the clean-room check found</h3>
+    <p>The headline finding of the whole programme. The bundle was linked on a
+    modern workstation and required <code>GLIBC_2.43</code> and
+    <code>GLIBCXX_3.4.32</code>. Debian&nbsp;12 ships glibc&nbsp;2.36. So the
+    “Linux x86-64” build did not start on an ordinary machine — and nothing on
+    the build host could have shown that, because the build host is the machine
+    that <em>defines</em> those requirements.</p>
+    <div class="wrap"><table>
+      <tr><th>Requirement</th><th>Comes from</th><th>Before</th><th>Now</th></tr>
+      <tr><td>glibc</td><td>The Rust engine</td><td class="no">GLIBC_2.43</td>
+        <td class="yes">GLIBC_2.34</td></tr>
+      <tr><td>libstdc++</td><td>Flutter's Linux runner, linked by
+        <code>flutter build linux</code> on the build machine</td>
+        <td class="no">GLIBCXX_3.4.32</td>
+        <td class="no">GLIBCXX_3.4.32 — GCC 13, immovable from the Rust side</td></tr>
+    </table></div>
+    <p>So the honest declared floor is <b>Ubuntu 24.04</b>, and the README now
+    says exactly that rather than claiming generic “Linux”. Debian 12 is
+    <em>not</em> supported and the bundle will not start there.</p>
+    <p><code>tools/cleanroom_check.sh</code> installs only runtime libraries into
+    a bare container, asserts no toolchain is present, checks that every library
+    <code>ldd</code> reports resolves from the image, and confirms the app
+    starts. It separates two failures that look identical: a library the image
+    <em>lacks</em> (install a package) and symbol versions the image is
+    <em>too old for</em> (installing cannot help).</p>
+    <p>Verified: <b>76 shared objects</b> resolved from the image alone, no Rust,
+    no Flutter, no compiler, and the app logging
+    <code>Rust renderer ready</code> and <code>Loaded scenario: Mission 1</code>.</p>
+
+    <h3>A check that caught itself lying</h3>
+    <p>The first version of the clean-room script ran <code>docker run</code>
+    without <code>-i</code>. Docker did not attach stdin, the inner script was
+    never delivered, <code>bash -s</code> read EOF, and the check printed a
+    green tick having verified absolutely nothing. It is worth recording because
+    the failure mode is not “broken” — it is <em>passing</em>. A check that
+    cannot fail is worse than no check, because it gets trusted.</p>
+    <p>An earlier revision derived the required-library list from the
+    <em>host</em>, which was newer than the image, so it demanded
+    <code>libglycin-2</code> — a 2025 package absent from the target's GTK&nbsp;3.
+    Requirements are now measured against the target distro, which is the
+    question actually being asked.</p>
+
+    <h3>Silent scene loss</h3>
+    <p><code>save_scene</code> and <code>save_snapshot</code> both ended in
+    <code>unwrap_or_default()</code>. On a serialisation failure that returns an
+    <em>empty string</em>, which Dart wrote to disk as a valid scene and then
+    reported as a successful save. A save bug that destroys the file it was
+    saving.</p>
+    <p>Both now raise typed failures
+    (<code>EnginePayloadException</code>, <code>StudioIoException</code>,
+    <code>UnsupportedPlatformException</code>) so ignoring one is a compile error
+    rather than a deleted scene. The real reason is recorded in a bounded
+    structured log — severity, category and <em>simulation frame</em> rather
+    than a timestamp, so a log line can be lined up with a replay — and drained
+    into the in-app studio log on the existing 5&nbsp;Hz status pull, costing no
+    extra round trip per frame.</p>
+    <p>The drain is itself guarded. A diagnostics path that can throw stalls the
+    status pull and takes the frame loop with it, which is exactly the failure
+    this work exists to surface. There is a test for that.</p>
+
+    <h3>Migrations</h3>
+    <p><code>./rts migrate</code> upgrades <code>.rtsmap</code> and
+    <code>.rtsmission</code> files in place, checking every file before changing
+    any — a half-migrated project is worse than an unmigrated one, because it
+    <em>looks</em> migrated. The rules live in Rust and are reached through a
+    helper binary, so there is one implementation of them; a Go reimplementation
+    would drift from the loader, and drift there means rewriting files the game
+    can no longer read.</p>
+    <p>A pre-header map upgrades to a byte-identical current file, and a second
+    run is a no-op.</p>
+
+    <h3>Versioning, honestly</h3>
+    <p><code>app/pubspec.yaml</code> claimed <b>1.0.0</b> while
+    <code>Cargo.toml</code> said <b>0.1.0</b> — on software whose own plan lists
+    an unplayed playthrough as outstanding. The release gate caught the
+    contradiction by reading both. Both are now <code>0.1.0</code>, and
+    <code>./rts release</code> refuses to run on a dirty tree, on disagreeing
+    versions, or without a CHANGELOG entry for the version being released —
+    all before compiling anything, so a refusal costs seconds.</p>
+    <p>It stages SHA-256 digests per artifact plus a tree digest that covers
+    paths as well as bytes, and stamps <code>status = "alpha"</code>. It does
+    not tag or publish: that is a human decision.</p>
+
+    <h3>Bugs the tests caught</h3>
+    <div class="wrap"><table>
+      <tr><th>Bug</th><th>Severity</th><th>Found by</th></tr>
+      <tr><td>The migration validator assumed space-separated elevation; the
+        writer emits <b>comma</b>-separated. It would have rejected every map
+        the game itself writes.</td><td class="no">Would break every
+        <code>.rtsmap</code></td>
+        <td>A round-trip test against <code>save_map</code> — the hand-written
+        unit fixture used spaces and passed happily</td></tr>
+      <tr><td>The validator counted lines before discarding trailing blanks, so
+        any file ending in a newline was refused.</td>
+        <td class="no">Migration fails on ordinary files</td>
+        <td>The CRLF/trailing-newline test</td></tr>
+      <tr><td>Diagnostics tests raced on a process-global buffer; counts differed
+        between runs.</td><td class="yes">Flaky suite</td>
+        <td>Running the suite repeatedly and noticing the totals move</td></tr>
+      <tr><td>The convoy's nearest ally was <em>itself</em>, parking it
+        permanently in its own footprint.</td>
+        <td class="yes">Escort unusable</td>
+        <td>A printed position per tick; the assertion alone only said
+        “did not follow”</td></tr>
+      <tr><td>The convoy followed buildings, so it walked back to its own
+        Refinery while the player marched away.</td>
+        <td class="yes">Escort inverted</td>
+        <td>A test failing for a plausible-looking reason</td></tr>
+    </table></div>
+  </section>
+
+  <section role="tabpanel" id="p-perf" aria-labelledby="t-perf" hidden>
+    <h3>Slice 8: CI, observability, and budgets that cannot blame the runner</h3>
+    <p>The renderer shipped two total defects — a framebuffer containing exactly
+    one colour — while the suite was green, because nothing in that suite
+    rendered a pixel. Slice 8 closes that, and the two gates it added are the
+    part worth arguing about.</p>
+
+    <h3>Six CI jobs</h3>
+    <p>Rust, render golden, Flutter, CLI, web, clean-room. Split so a failure
+    names itself. Every command has been run locally and passes.</p>
+    <p><b>It cannot run yet: this repository has no git remote.</b> The workflow
+    is authored and correct, and adding a remote plus a commit is an owner's
+    decision.</p>
+
+    <h3>A skipped test and a passing test look identical</h3>
+    <p>The render tests <em>skip</em> when no GPU adapter is present. GitHub
+    runners have no GPU — so all of them would skip and the job would go green
+    having rendered nothing. That is the same hole one level up. CI installs
+    Mesa's lavapipe, a CPU Vulkan driver, and <code>QUICK_RTS_REQUIRE_GPU=1</code>
+    turns the skip into a failure.</p>
+
+    <h3>The render suite had lost its teeth</h3>
+    <p><code>no_defect_b_collapsed_instances</code> existed to catch the historical
+    "every draw collapsed onto one transform" defect. It did not. Three attempts,
+    all instructive:</p>
+    <div class="wrap"><table>
+      <tr><th>Attempt</th><th>Why it failed</th></tr>
+      <tr><td>Count distinct colours on the midline</td>
+        <td>Terrain banding supplies three or more by itself</td></tr>
+      <tr><td>Count "faction-coloured" pixels</td>
+        <td>The default terrain is green, so one commander measured 199908 such
+        pixels out of 442368 — 45% of the frame. A colour threshold cannot
+        separate a unit from grass.</td></tr>
+      <tr><td><b>Compare against the same scene with units removed</b></td>
+        <td><span class="yes">Works.</span> Every pixel that <em>changes</em> is
+        unit geometry, by construction.</td></tr>
+    </table></div>
+    <p>None of this was visible from a green suite. The only reason it surfaced is
+    that Slice 8 asks for "a deliberately reintroduced rendering defect fails CI",
+    so <code>tools/verify_render_gate.sh</code> now does that on every push — and
+    <b>fails if the mutated run passes</b>.</p>
+
+    <h3>The blocking readback, and what it changed</h3>
+    <p><code>render_to_bytes</code> called <code>device.poll(Maintain::Wait)</code>
+    and blocked on a channel until the GPU finished, every frame. Checking the
+    premise first turned up something worse than planned: the desktop app
+    registers a native texture and then never paints with it, so the CPU readback
+    was the <em>only</em> live path.</p>
+    <p>Now a two-slot pool using <code>Maintain::Poll</code>. The contract changed:
+    the first call returns nothing, and a frame is skipped when both buffers are
+    in flight. A display loop already treats empty as "keep the previous image",
+    but code that assumes request/response now shows a one-frame-old picture.</p>
+    <p>Three things that bit along the way, all of which looked like something
+    else:</p>
+    <div class="wrap"><table>
+      <tr><th>Symptom</th><th>Actual cause</th></tr>
+      <tr><td>Golden tests failed ~1 run in 3 with a signature like a rendering
+        defect</td>
+        <td>Async frames are <b>stale, not just late</b>. The tests used the display
+        path for comparisons. An A/A comparison passes even when every read is
+        stale, so the fix was a dedicated <code>capture()</code> on a slot no
+        display frame can occupy, plus an A/B/A test.</td></tr>
+      <tr><td><code>capture</code> failed intermittently</td>
+        <td>The timeout was bounded at 64 <em>polls</em>. <code>Maintain::Poll</code>
+        returns immediately, so 64 iterations finish in microseconds — before the
+        GPU has done anything. Now bounded by wall-clock deadline.</td></tr>
+      <tr><td>Stack overflow in the test helper</td>
+        <td>A find-and-replace rewrote the helper's own body as well as its call
+        sites, so it called itself.</td></tr>
+    </table></div>
+
+    <h3>Budgets in bytes and ratios, never milliseconds</h3>
+    <p>"Frame time under 16 ms" is the obvious budget and it would be noise: CI
+    runners are shared, a busy one fails it, and a gate that fails for reasons
+    outside the code gets muted within a week — at which point it protects nothing
+    while still looking like protection. So:</p>
+    <div class="wrap"><table>
+      <tr><th>Budget</th><th>Ceiling</th><th>Why it holds on any machine</th></tr>
+      <tr><td>Allocation per frame</td><td>786,432 B</td>
+        <td>Exact byte count from a counting allocator</td></tr>
+      <tr><td>Readback per frame</td><td>exactly 1,769,472 B</td>
+        <td>One RGBA frame; more means the copy path changed</td></tr>
+      <tr><td>Scaling 1000/100</td><td>25×</td>
+        <td>Linear predicts ~10×, quadratic ~100×; a slow machine scales both
+        sides equally</td></tr>
+      <tr><td>Frame time</td><td>20,000 µs</td>
+        <td>Tripwire only — milliseconds mean the CPU is blocking again</td></tr>
+    </table></div>
+    <p>Measured on Mesa lavapipe, a <b>software</b> rasteriser, so pessimistic
+    and comparative rather than representative of real hardware. Published as a
+    table in the CI log so a regression is a number, not just a red cross.</p>
+    <div class="wrap"><table>
+      <tr><th>Units</th><th>Frame time</th><th>Alloc / frame</th><th>Readback / frame</th></tr>
+      <tr><td>100</td><td>~780 µs</td><td>~283,500 B</td><td>1,769,472 B</td></tr>
+      <tr><td>400</td><td>~900 µs</td><td>~283,600 B</td><td>1,769,472 B</td></tr>
+      <tr><td>1000</td><td>~960 µs</td><td>~283,700 B</td><td>1,769,472 B</td></tr>
+    </table></div>
+
+    <h3>Building the budget found a live regression</h3>
+    <p>The first measurement was <b>2,052,580 B/frame</b>. The readback pool was
+    allocating a fresh 1.77 MB frame buffer every frame — 106 MB/s of allocator
+    traffic at 60 fps. It now writes into the slot's existing buffer, so a
+    steady-state frame allocates nothing: a 7× reduction. This is the kind of
+    thing that shows up as jitter long before it shows up as a slow frame.</p>
+
+    <h3>Five budget tests, five wrong numbers</h3>
+    <p>The obvious structure is one test per budget. Rust runs tests on parallel
+    threads, and five tests each rendering 120 frames on one software device
+    inflate one another's numbers: <b>372 KB/frame measured alone, 1.05 MB/frame
+    measured beside its siblings</b>. A budget has to be measured under the same
+    conditions every time, so it is one test that measures once and checks
+    everything — and reports every failure before asserting, so a red run shows
+    the whole picture.</p>
+
+    <h3>Both gates prove they can fail</h3>
+    <p><code>tools/verify_perf_gate.sh</code> reintroduces the churn and requires
+    the budget to go red. Verified: it reports 2,052,580 B/frame against the
+    786,432 B ceiling, listing all three unit counts before asserting.</p>
+
+    <h3>One cost recorded rather than hidden</h3>
+    <p>The bridge hands a <code>Vec</code> across FFI and Dart receives a fresh
+    <code>Uint8List</code> every call, so one frame-sized allocation per call
+    cannot be removed without changing the bridge signature. Everything
+    <em>inside</em> the renderer is allocation-free in steady state. Closing the
+    remaining one is catalogued as its own change.</p>
+
+    <h3>Determinism, property-tested</h3>
+    <p>Five properties over generated unit counts, positions and order sequences.
+    The pinned 600-tick checksum catches drift but exercises exactly one starting
+    position; float-ordering bugs live in cases nobody chose — a unit on a cell
+    boundary, two units on the same coordinate, a target on a flow-field seam.</p>
+    <p>Positions are generated deliberately awkwardly, and every intermediate tick
+    is compared, not just the final state.</p>
+    <p>One property was wrong twice before it was right: it asserted that issuing
+    an order changes the checksum immediately. Proptest shrank the failure to two
+    workers at the same point and an attack-move — where the order legitimately
+    changes nothing, because orders take effect next tick. The fix was a better
+    property, not a looser assertion.</p>
+  </section>
+
+  <section role="tabpanel" id="p-repro" aria-labelledby="t-repro" hidden>
+    <h3>Reproduce</h3>
+    <div class="wrap"><table>
+      <tr><th>Command</th><th>What it proves</th></tr>
+      <tr><td><code>./rts verify all</code></td><td>Native build matches the bundled library;
+        48 browser checks: camera, economy, hotkeys, the campaign, escort objectives
+        and the diagnostics channel</td></tr>
+      <tr><td><code>cargo test --manifest-path native/Cargo.toml</code></td><td>144 Rust tests</td></tr>
+      <tr><td><code>cd app &amp;&amp; flutter analyze &amp;&amp; flutter test</code></td><td>Clean analysis, 36 tests</td></tr>
+      <tr><td><code>cd tools/rts-cli &amp;&amp; go test ./...</code></td><td>Release-gate tests</td></tr>
+      <tr><td><code>./rts migrate &lt;path&gt;</code></td><td>Upgrades <code>.rtsmap</code> / <code>.rtsmission</code> files in place</td></tr>
+      <tr><td><code>./tools/build_portable_engine.sh</code></td><td>Rebuilds the engine against the oldest supported glibc</td></tr>
+      <tr><td><code>./tools/cleanroom_check.sh</code></td><td>Proves the bundle starts in a container with only runtime libraries</td></tr>
+      <tr><td><code>./rts release</code></td><td>Stages a versioned, checksummed release — refuses on a dirty tree or a version mismatch</td></tr>
+      <tr><td><code>./tools/verify_render_gate.sh</code></td><td>Reintroduces a render defect and requires the suite to reject it</td></tr>
+      <tr><td><code>./tools/verify_perf_gate.sh</code></td><td>Reintroduces per-frame allocation churn and requires the budget to reject it</td></tr>
+      <tr><td><code>node tools/capture_screenshots.mjs</code></td><td>Regenerates these images</td></tr>
+    </table></div>
+    <p class="sub">Cross-target determinism holds: the browser and the native
+    engine produce the same 600-tick checksum,
+    <code>51BC5664655799C5</code>.</p>
+  </section>
+</main>
+
+<footer>Quick-RTS production-readiness programme · Slices 5–8 · v0.1.0 alpha · 15 of 17 register items DONE</footer>
+
+<script>
+  const tabs = [...document.querySelectorAll('[role=tab]')];
+  const panels = tabs.map(t => document.getElementById(t.getAttribute('aria-controls')));
+  const select = i => {
+    tabs.forEach((t, j) => t.setAttribute('aria-selected', String(i === j)));
+    panels.forEach((p, j) => { p.hidden = i !== j; });
+    tabs[i].focus();
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => select(i));
+    t.addEventListener('keydown', e => {
+      const k = e.key;
+      if (k === 'ArrowRight') { e.preventDefault(); select((i + 1) % tabs.length); }
+      else if (k === 'ArrowLeft') { e.preventDefault(); select((i - 1 + tabs.length) % tabs.length); }
+      else if (k === 'Home') { e.preventDefault(); select(0); }
+      else if (k === 'End') { e.preventDefault(); select(tabs.length - 1); }
+    });
+  });
+
+  fetch('manifest.json')
+    .then(r => r.json())
+    .then(m => {
+      document.getElementById('stamp').textContent =
+        new Date(m.generated).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+      document.getElementById('shots').innerHTML = m.shots.map(s => `
+        <figure id="${s.file.replace(/\.png$/, '')}" class="anchor">
+          <img src="${s.file}" alt="${s.caption}" loading="lazy">
+          <figcaption><b>${s.caption}</b>${s.note}</figcaption>
+        </figure>`).join('');
+    })
+    .catch(() => {
+      document.getElementById('shots').innerHTML =
+        '<div class="note">Screenshot manifest unavailable — run <code>node tools/capture_screenshots.mjs</code>.</div>';
+    });
+</script>
+</body>
+</html>

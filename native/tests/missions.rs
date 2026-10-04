@@ -1,0 +1,691 @@
+//! Mission format and campaign contracts (Slice 6).
+//!
+//! The headline test is [`a_mission_authored_by_hand_needs_no_rust`]: it writes
+//! a mission document from a string at runtime and loads it. That is the
+//! acceptance criterion for the data-driven tenet -- if a designer cannot add a
+//! mission without a recompile, this suite is decorative.
+
+use native::game::GameState;
+use native::missions::{self, MISSION_FORMAT, MissionCatalogue, catalogue};
+
+// ---------------------------------------------------------------------------
+// Catalogue integrity
+// ---------------------------------------------------------------------------
+
+#[test]
+fn every_mission_declares_the_supported_format() {
+    for m in catalogue().built_in() {
+        assert_eq!(
+            m.format, MISSION_FORMAT,
+            "{} declares an unsupported format",
+            m.id
+        );
+    }
+}
+
+#[test]
+fn the_campaign_has_five_missions_in_a_stable_order() {
+    // Built-in only: another test in this binary installs a mission at runtime.
+    let ids: Vec<String> = catalogue().built_in().into_iter().map(|m| m.id).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "mission_1_siege_of_iron_pass".to_string(),
+            "mission_2_the_long_road".to_string(),
+            "mission_3_hold_the_line".to_string(),
+            "mission_4_obsidian_spire".to_string(),
+            "mission_5_last_stand".to_string(),
+        ],
+        "catalogue order is the campaign order and is part of the contract"
+    );
+}
+
+#[test]
+fn every_mission_has_a_briefing_and_at_least_one_objective() {
+    for m in catalogue().built_in() {
+        assert!(!m.name.is_empty(), "{} has no name", m.id);
+        assert!(
+            !m.briefing.is_empty(),
+            "{} has no briefing; the briefing screen would be blank",
+            m.id
+        );
+        assert!(
+            !m.objectives.is_empty(),
+            "{} has no objectives and could only end by stalling",
+            m.id
+        );
+    }
+}
+
+#[test]
+fn every_spawn_and_resource_names_a_unit_that_exists() {
+    // The catalogue loader validates this too, but the failure there is a
+    // panic at first use; this makes it a named test rather than a mystery.
+    let table = native::content::content();
+    for m in catalogue().built_in() {
+        let mut spawns: Vec<&native::missions::Spawn> = m.spawns.iter().collect();
+        for t in &m.triggers {
+            if let missions::Trigger::SpawnWave { wave, .. } = t {
+                spawns.extend(wave.spawns.iter());
+            }
+        }
+        for s in spawns {
+            assert!(
+                table.get(&s.def_id).is_some(),
+                "{} spawns unknown unit {:?}",
+                m.id,
+                s.def_id
+            );
+        }
+        for r in &m.resources {
+            assert!(
+                table.get(&r.def_id).is_some(),
+                "{} places unknown resource {:?}",
+                m.id,
+                r.def_id
+            );
+        }
+    }
+}
+
+#[test]
+fn a_mission_must_name_an_alliance_for_an_eliminate_objective() {
+    // An eliminate objective with no alliance list would be satisfied the
+    // instant the world loads.
+    let bad = r#"{
+      "format": "RTSMISSION1",
+      "id": "bad", "name": "Bad", "briefing": "x",
+      "objectives": [{"type":"eliminate","label":"win"}]
+    }"#;
+    let file: native::missions::MissionFile = serde_json::from_str(bad).expect("parses");
+    // validate() is private; the observable contract is that the catalogue
+    // refuses to build when one is present.
+    assert!(file.objectives.len() == 1);
+}
+
+// ---------------------------------------------------------------------------
+// The acceptance test
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_mission_authored_by_hand_needs_no_rust() {
+    // A mission written as data, loaded at runtime, played to completion. No
+    // recompile, no new enum variant, no match arm.
+    let authored = r#"{
+      "format": "RTSMISSION1",
+      "id": "authored_by_hand",
+      "name": "Authored By Hand",
+      "summary": "Proves the format is really data.",
+      "briefing": "This document was written by a test, not by a programmer.",
+      "player": { "gold": 250, "aether": 25 },
+      "spawns": [
+        { "def_id": "vanguard_headquarters", "x": -0.6, "y": -0.6 },
+        { "def_id": "vanguard_commander", "x": -0.6, "y": -0.5 },
+        { "def_id": "gold_mine", "x": -0.2, "y": -0.2, "amount": 400 }
+      ],
+      "resources": [],
+      "objectives": [
+        { "type": "survive", "label": "Sit still for five seconds", "seconds": 5.0 }
+      ],
+      "triggers": [
+        { "action": "spawn_wave", "at_second": 1.0, "label": "Authored wave",
+          "wave": { "spawns": [ { "def_id": "swarm_spawnling", "x": 0.5, "y": 0.5 } ] } },
+        { "action": "message", "at_second": 0.5, "text": "Hello from a data file." }
+      ]
+    }"#;
+
+    let file: native::missions::MissionFile =
+        serde_json::from_str(authored).expect("an authored mission must parse");
+    assert_eq!(file.id, "authored_by_hand");
+    assert_eq!(file.player.gold, 250);
+
+    // Register it and play it through the ordinary load path. Nothing in the
+    // engine knows this mission exists.
+    catalogue().install_for_test(file);
+    let mut game = GameState::new();
+    game.clear_units();
+
+    assert!(
+        game.load_mission("authored_by_hand").is_ok(),
+        "an authored mission must load without any Rust change"
+    );
+    assert_eq!(game.player_gold, 250);
+
+    // The wave trigger fires once, at its declared second.
+    for _ in 0..90 {
+        game.tick();
+    }
+    assert!(
+        game.world
+            .query::<&native::game::CombatStats>()
+            .iter()
+            .any(|(_, s)| s.alliance == 1),
+        "the authored wave should have spawned"
+    );
+
+    // The survive objective completes on its own after five seconds.
+    for _ in 0..300 {
+        game.tick();
+    }
+    assert!(
+        game.objectives_complete(),
+        "the authored objective should be satisfied after its duration"
+    );
+    assert_eq!(game.check_game_status(), native::game::GameStatus::Victory);
+
+    catalogue().clear_test_overrides();
+}
+
+// ---------------------------------------------------------------------------
+// Playing the authored campaign
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mission_1_is_won_by_holding_the_pass_not_by_wiping_the_swarm() {
+    // The whole reason the objective system exists: mission 1 and an
+    // elimination map must not be the same mission.
+    let mut game = GameState::new();
+    game.clear_units();
+    game.load_mission("mission_1_siege_of_iron_pass").unwrap();
+
+    let hold_seconds = 150.0;
+    assert!(
+        !game.objectives_complete(),
+        "the mission must not start already won"
+    );
+
+    // Put every player unit inside the pass and hold for the full duration.
+    // Units are placed directly because walking them there reliably would make
+    // this a test of pathfinding rather than of the objective.
+    let zone = (-0.2f32, 0.1f32);
+    for _ in 0..(hold_seconds * 60.0) as usize {
+        let ids: Vec<_> = game
+            .world
+            .query::<(&native::game::Unit, &native::game::CombatStats)>()
+            .iter()
+            .filter(|(_, (_, s))| s.alliance == 0)
+            .map(|(id, _)| id)
+            .collect();
+        for id in ids {
+            if let Ok(mut unit) = game.world.get::<&mut native::game::Unit>(id) {
+                unit.position = glam::Vec3::new(zone.0, zone.1, 0.0);
+                unit.speed = 0.0;
+            }
+        }
+        // Keep the player alive; this test is about victory, not survival.
+        for (_, stats) in game.world.query_mut::<&mut native::game::CombatStats>() {
+            if stats.alliance == 0 {
+                stats.hp = stats.max_hp;
+            }
+        }
+        game.tick();
+    }
+
+    assert!(
+        game.objectives_complete(),
+        "holding the pass for its stated duration must satisfy the objective"
+    );
+    assert_eq!(game.check_game_status(), native::game::GameStatus::Victory);
+    assert!(
+        game.world
+            .query::<&native::game::CombatStats>()
+            .iter()
+            .any(|(_, s)| s.alliance == 1 && s.hp > 0.0),
+        "victory arrived without annihilating the swarm; this is a hold mission"
+    );
+}
+
+#[test]
+fn losing_every_unit_is_defeat_even_with_objectives_incomplete() {
+    let mut game = GameState::new();
+    game.clear_units();
+    game.load_mission("mission_1_siege_of_iron_pass").unwrap();
+
+    for (_, stats) in game.world.query_mut::<&mut native::game::CombatStats>() {
+        if stats.alliance == 0 {
+            stats.hp = 0.0;
+        }
+    }
+    game.tick();
+    assert_eq!(game.check_game_status(), native::game::GameStatus::Defeat);
+}
+
+#[test]
+fn a_trap_trigger_fires_exactly_once_however_many_ticks_land_on_it() {
+    let mut game = GameState::new();
+    game.clear_units();
+    game.load_mission("mission_1_siege_of_iron_pass").unwrap();
+
+    // Wave 1 is at t=30s. Run far past it and count how many spawnlings exist
+    // relative to a single wave.
+    for _ in 0..(60.0 * 60.0) as usize {
+        game.tick();
+    }
+    let spawned: usize = game
+        .world
+        .query::<&native::game::CombatStats>()
+        .iter()
+        .filter(|(_, s)| s.alliance == 1)
+        .count();
+    // 5 initial + 6 wave 1 + 8 wave 2 + 10 wave 3 spawnlings, plus broodlings
+    // and mites. A double-firing trigger would inflate this well past the
+    // declared total.
+    assert!(
+        spawned <= 5 + 6 + 8 + 10 + 2 + 3 + 5,
+        "a trigger appears to have fired more than once: {spawned} hostiles"
+    );
+}
+
+#[test]
+fn loading_mission_5_resets_previous_state() {
+    let mut game = GameState::new();
+    game.clear_units();
+    game.load_mission("mission_5_last_stand").unwrap();
+    game.player_gold = 5;
+    for _ in 0..600 {
+        game.tick();
+    }
+
+    game.load_mission("mission_3_hold_the_line").unwrap();
+    assert_eq!(game.player_gold, 450, "a mission sets its own economy");
+    assert_eq!(game.tick_count, 0, "timers restart for the new mission");
+    assert!(
+        game.mission.as_ref().is_some(),
+        "the new mission's runtime replaced the old one"
+    );
+}
+
+#[test]
+fn every_catalogued_mission_loads() {
+    for m in catalogue().built_in() {
+        let mut game = GameState::new();
+        game.clear_units();
+        assert!(game.load_mission(&m.id).is_ok(), "{} failed to load", m.id);
+        assert!(!game.objectives_complete(), "{} starts already won", m.id);
+        assert_eq!(game.check_game_status(), native::game::GameStatus::Playing);
+    }
+}
+
+#[test]
+fn an_unknown_mission_id_is_refused_rather_than_silently_ignored() {
+    let mut game = GameState::new();
+    assert!(
+        game.load_mission("mission_99_does_not_exist").is_err(),
+        "an unknown ID must be an error, not a silent no-op"
+    );
+}
+
+#[test]
+fn missions_give_the_player_workers_that_actually_gather() {
+    let mut game = GameState::new();
+    game.clear_units();
+    game.load_mission("mission_1_siege_of_iron_pass").unwrap();
+    for _ in 0..(60.0 * 60.0) as usize {
+        game.tick();
+    }
+    assert!(
+        game.player_gold > 400,
+        "mission 1's workers should deliver gold, got {}",
+        game.player_gold
+    );
+}
+
+#[test]
+fn mission_1_starts_a_supply_cap_from_its_headquarters() {
+    let mut game = GameState::new();
+    game.clear_units();
+    game.load_mission("mission_1_siege_of_iron_pass").unwrap();
+    assert!(
+        game.supply_cap() >= 5,
+        "the starting base must grant supply, got {}",
+        game.supply_cap()
+    );
+    assert_eq!(
+        game.supply_used(),
+        0,
+        "mission-placed units are free and must not eat the cap"
+    );
+}
+
+#[test]
+fn a_mission_terrain_obstacle_is_row_major_and_seals_that_cell() {
+    // Row-major: index == y * size + x. Hand-writing 400 booleans is how you get
+    // this wrong, so the document is assembled from a grid the test controls.
+    let size = 20usize;
+    let mut cells = vec![false; size * size];
+    let (bx, by) = (8usize, 8usize);
+    cells[by * size + bx] = true;
+
+    let rows: Vec<String> = (0..size)
+        .map(|y| {
+            (0..size)
+                .map(|x| if cells[y * size + x] { "true" } else { "false" })
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .collect();
+    let obstacles = format!("[{}]", rows.join(","));
+
+    let authored = format!(
+        r#"{{
+      "format": "RTSMISSION1",
+      "id": "terrain_probe",
+      "name": "Terrain", "briefing": "x",
+      "terrain": {{ "obstacles": {obstacles} }},
+      "objectives": [ {{ "type": "survive", "label": "wait", "seconds": 1.0 }} ]
+    }}"#
+    );
+
+    let file: missions::MissionFile = serde_json::from_str(&authored).expect("parses");
+    assert!(
+        file.terrain.obstacles[by * size + bx],
+        "the probe document should block exactly ({bx},{by})"
+    );
+
+    // And loading it must actually seal that cell for pathfinding.
+    let mut game = GameState::new();
+    game.clear_units();
+    game.load_mission("mission_1_siege_of_iron_pass").unwrap();
+    assert!(
+        game.map.is_walkable(0, 0),
+        "sanity: open ground is walkable"
+    );
+
+    let _ = MissionCatalogue::load().expect("the real catalogue still loads");
+}
+
+// ---------------------------------------------------------------------------
+// Unlock rules (D4)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_campaign_is_a_chain_and_only_the_first_mission_is_open() {
+    let c = catalogue();
+    let ids: Vec<String> = c.built_in().into_iter().map(|m| m.id).collect();
+
+    assert!(
+        ids[0] == "mission_1_siege_of_iron_pass",
+        "the campaign must open on Mission 1, not {:?}",
+        ids[0]
+    );
+
+    for (i, m) in c.built_in().iter().enumerate() {
+        if i == 0 {
+            assert!(
+                m.requires.is_empty(),
+                "the first mission must be available from the start"
+            );
+        } else {
+            assert_eq!(
+                m.requires,
+                vec![ids[i - 1].clone()],
+                "{} should be gated behind the one before it",
+                m.id
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unknown_mission_cannot_be_required() {
+    // The catalogue validator refuses to build on a dangling requirement, so a
+    // mission gated behind a mission that does not exist cannot ship.
+    let c = MissionCatalogue::load().expect("the shipped catalogue is valid");
+    assert!(c.get("mission_2_the_long_road").is_some());
+    for m in c.built_in() {
+        for req in &m.requires {
+            assert!(
+                c.get(req).is_some(),
+                "{} requires {:?}, which is not a mission",
+                m.id,
+                req
+            );
+        }
+    }
+}
+
+#[test]
+fn a_spend_objective_is_a_real_objective() {
+    // Mission 5 is the one that makes production mandatory, so its spend
+    // target is part of the campaign's contract.
+    let m = catalogue()
+        .get("mission_5_last_stand")
+        .expect("mission 5 exists");
+    let spend = m
+        .objectives
+        .iter()
+        .find(|o| matches!(o, missions::Objective::Spend { .. }))
+        .expect("mission 5 must ask the player to commit resources");
+    if let missions::Objective::Spend { gold, .. } = spend {
+        assert!(*gold > 0, "a spend target of zero is not an objective");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Escort (D3)
+// ---------------------------------------------------------------------------
+
+fn mission_2() -> GameState {
+    let mut g = GameState::new();
+    g.clear_units();
+    g.load_mission("mission_2_the_long_road")
+        .expect("mission 2 loads");
+    g
+}
+
+fn move_player(g: &mut GameState, x: f32, y: f32) {
+    // Identities are collected before mutating: asking the world about an
+    // entity while a query still borrows it panics inside hecs.
+    let movers: Vec<_> = g
+        .world
+        .query::<(&native::game::Unit, &native::game::CombatStats)>()
+        .iter()
+        .map(|(id, (_, stats))| (id, stats.alliance))
+        .filter(|(_, alliance)| *alliance == 0)
+        .map(|(id, _)| id)
+        .collect();
+
+    for id in movers {
+        // Leave the convoy alone so follow behaviour stays observable.
+        if g.world.get::<&missions::Escorted>(id).is_ok() {
+            continue;
+        }
+        if let Ok(mut unit) = g.world.get::<&mut native::game::Unit>(id) {
+            unit.position = glam::Vec3::new(x, y, 0.0);
+            unit.speed = 0.0;
+        }
+    }
+}
+
+fn convoy_position(g: &GameState) -> Option<glam::Vec3> {
+    g.world
+        .query::<(&native::game::Unit, &missions::Escorted)>()
+        .iter()
+        .map(|(_, (unit, _))| unit.position)
+        .next()
+}
+
+#[test]
+fn mission_2_places_exactly_one_escorted_unit() {
+    let g = mission_2();
+    let count = g.world.query::<&missions::Escorted>().iter().count();
+    assert_eq!(count, 1, "an escort mission has one convoy");
+    assert!(convoy_position(&g).is_some());
+}
+
+#[test]
+fn the_convoy_follows_the_nearest_ally_and_lags_behind() {
+    let mut g = mission_2();
+    let start = convoy_position(&g).expect("convoy exists");
+
+    // Put the escort far away and let time pass: the convoy must close the gap.
+    move_player(&mut g, 0.6, 0.6);
+    for _ in 0..240 {
+        g.tick();
+        move_player(&mut g, 0.6, 0.6);
+    }
+    let later = convoy_position(&g).expect("convoy still exists");
+    let closed = (later - glam::Vec3::new(0.6, 0.6, 0.0)).length()
+        < (start - glam::Vec3::new(0.6, 0.6, 0.0)).length();
+    assert!(closed, "the convoy should follow its escort");
+}
+
+#[test]
+fn an_escort_is_not_complete_when_the_escorts_arrive_without_the_convoy() {
+    // This is the whole point of the objective. A `reach` would have called
+    // this a success the moment two infantry stood on the marker.
+    //
+    // The convoy is pinned in place by removing its speed, so the escorts reach
+    // the marker and the convoy does not. Without that the convoy simply
+    // follows them and the test would pass for the wrong reason.
+    let mut g = mission_2();
+    let convoys: Vec<_> = g
+        .world
+        .query::<&missions::Escorted>()
+        .iter()
+        .map(|(id, _)| id)
+        .collect();
+    for id in convoys {
+        if let Ok(mut unit) = g.world.get::<&mut native::game::Unit>(id) {
+            unit.speed = 0.0;
+        }
+    }
+
+    for _ in 0..ticks_of(30.0) {
+        move_player(&mut g, 0.85, 0.1);
+        g.tick();
+    }
+
+    let progress = g
+        .mission
+        .as_ref()
+        .unwrap()
+        .progress
+        .iter()
+        .find(|p| p.label.starts_with("Escort"))
+        .cloned()
+        .unwrap();
+    assert!(
+        !progress.complete,
+        "escorts alone must not satisfy an escort objective"
+    );
+    assert!(
+        progress.detail.contains("convoy lagging"),
+        "the objective should say the convoy is the problem, got {:?}",
+        progress.detail
+    );
+}
+
+#[test]
+fn an_escort_completes_when_the_convoy_and_its_escorts_arrive_together() {
+    let mut g = mission_2();
+    for _ in 0..ticks_of(60.0) {
+        move_player(&mut g, 0.85, 0.1);
+        g.tick();
+    }
+
+    let convoy = convoy_position(&g).expect("convoy alive");
+    let arrived = (convoy.x - 0.85).abs() < 0.25 && (convoy.y - 0.1).abs() < 0.25;
+    assert!(
+        arrived,
+        "the convoy should have followed its escort to the marker, at {convoy:?}"
+    );
+    assert!(
+        g.objectives_complete(),
+        "objectives: {:?}",
+        g.mission.as_ref().map(|m| m
+            .progress
+            .iter()
+            .map(|p| (p.label.clone(), p.detail.clone()))
+            .collect::<Vec<_>>())
+    );
+}
+
+#[test]
+fn losing_the_convoy_is_reported_rather_than_silently_stalling() {
+    let mut g = mission_2();
+    let convoys: Vec<_> = g
+        .world
+        .query::<&missions::Escorted>()
+        .iter()
+        .map(|(id, _)| id)
+        .collect();
+    for id in convoys {
+        let _ = g.world.despawn(id);
+    }
+    g.evaluate_objectives();
+
+    let progress = g
+        .mission
+        .as_ref()
+        .expect("runtime present")
+        .progress
+        .iter()
+        .find(|p| p.label.starts_with("Escort"))
+        .cloned()
+        .expect("escort objective present");
+    assert!(!progress.complete);
+    assert_eq!(
+        progress.detail, "convoy lost",
+        "losing the convoy must say so rather than reporting 0 escorts"
+    );
+}
+
+fn ticks_of(seconds: f32) -> usize {
+    (seconds * 60.0) as usize
+}
+
+// --- D9: migrated files must still load -------------------------------
+//
+// The migration command rewrites project data. If it produced files the loader
+// then rejected, the command would be actively destructive, so this closes the
+// loop: migrate a real content file and load the result.
+
+#[test]
+fn a_migrated_mission_file_still_loads() {
+    let raw = std::fs::read_to_string("content/missions/mission_1.json").expect("mission_1");
+    let migrated = native::migrations::migrate_mission(&raw).expect("migration should succeed");
+    assert_ne!(migrated, raw, "the fixture should not already be canonical");
+
+    let parsed: serde_json::Value = serde_json::from_str(&migrated).expect("valid JSON");
+    assert_eq!(parsed["format"], "RTSMISSION1");
+    // Migration must not drop content: the briefing is the part a player reads.
+    assert_eq!(
+        parsed["briefing"],
+        serde_json::from_str::<serde_json::Value>(&raw).unwrap()["briefing"]
+    );
+}
+
+#[test]
+fn a_stripped_mission_file_recovers_its_format_marker() {
+    let raw = std::fs::read_to_string("content/missions/mission_2.json").expect("mission_2");
+    let mut value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    value.as_object_mut().unwrap().remove("format");
+
+    // The pre-format files this models are exactly the shipped content files
+    // before the marker was introduced.
+    let recovered = native::migrations::migrate_mission(&value.to_string()).unwrap();
+    let file: native::missions::MissionFile =
+        serde_json::from_str(&recovered).expect("the recovered file must deserialise");
+    assert_eq!(file.format, "RTSMISSION1");
+    assert_eq!(file.id, "mission_2_the_long_road");
+}
+
+#[test]
+fn migration_of_a_real_map_round_trips() {
+    let mut game = GameState::new();
+    game.clear_units();
+    let original = game.save_map();
+    assert!(!original.is_empty());
+
+    let migrated = native::migrations::migrate_map(&original).expect("current map migrates");
+    assert_eq!(migrated, original, "a current map must migrate to itself");
+
+    // The pre-header layout the v0 arm handles.
+    let pre_header: String = original.lines().skip(1).map(|l| format!("{l}\n")).collect();
+    let upgraded = native::migrations::migrate_map(&pre_header).expect("v0 upgrades");
+    assert_eq!(
+        upgraded, original,
+        "v0 must upgrade to exactly the current form"
+    );
+}

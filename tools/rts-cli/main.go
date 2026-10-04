@@ -33,6 +33,16 @@ func main() {
 			mode = os.Args[3]
 		}
 		dev(target, mode)
+	case "verify":
+		target := "all"
+		if len(os.Args) > 2 {
+			target = os.Args[2]
+		}
+		verify(target)
+	case "migrate":
+		migrate(os.Args[2:])
+	case "release":
+		release()
 	case "package":
 		if len(os.Args) < 3 {
 			fmt.Println("Usage: rts package [editor|game] [linux|web]")
@@ -56,8 +66,11 @@ func printHelp() {
 	fmt.Println("  rts check             - Run diagnostics (Rust check, bridge gen, Flutter analyze)")
 	fmt.Println("  rts test              - Run all test suites (Rust unit tests & Flutter integration tests)")
 	fmt.Println("  rts gen               - Generate Rust/Dart bridge code")
-	fmt.Println("  rts dev [linux|web]   - Run in development mode")
+	fmt.Println("  rts verify [linux|web|all] - Run the browser/desktop parity checks")
+	fmt.Println("  rts dev [linux|web] [editor|game] - Run in development mode")
 	fmt.Println("  rts package [editor|game] [linux|web] - Package for distribution")
+	fmt.Println("  rts migrate <path>... - Upgrade .rtsmap/.rtsmission files to the current format")
+	fmt.Println("  rts release          - Stage a versioned, checksummed release")
 }
 
 func testAll() {
@@ -97,8 +110,15 @@ func run(name string, args ...string) error {
 			name = flutterPath + "/flutter"
 		}
 	}
-	
+
 	// Ensure specific tools are found
+	if name == "wasm-pack" {
+		home, _ := os.UserHomeDir()
+		p := home + "/.cargo/bin/wasm-pack"
+		if _, err := os.Stat(p); err == nil {
+			name = p
+		}
+	}
 	if name == "flutter_rust_bridge_codegen" {
 		home, _ := os.UserHomeDir()
 		paths := []string{home + "/.cargo/bin/flutter_rust_bridge_codegen", "/usr/local/bin/flutter_rust_bridge_codegen"}
@@ -109,16 +129,8 @@ func run(name string, args ...string) error {
 			}
 		}
 	}
-	if name == "wasm-pack" {
-		home, _ := os.UserHomeDir()
-		wasmPath := home + "/.cargo/bin/wasm-pack"
-		if _, err := os.Stat(wasmPath); err == nil {
-			name = wasmPath
-		}
-	}
-
 	cmd := exec.Command(name, args...)
-	
+
 	// Ensure flutter is in PATH for tools that need it
 	newPath := flutterPath + ":" + os.Getenv("PATH")
 	cmd.Env = append(os.Environ(), "PATH="+newPath)
@@ -131,7 +143,7 @@ func run(name string, args ...string) error {
 
 func setup() {
 	fmt.Println("Checking prerequisites...")
-	
+
 	checks := [][]string{
 		{"flutter", "--version"},
 		{"rustc", "--version"},
@@ -158,15 +170,190 @@ func generate() {
 	}
 }
 
-func dev(target, mode string) {
-	generate()
-	if target == "web" {
-		fmt.Println("Building WASM for web...")
-		os.Chdir("native")
-		run("wasm-pack", "build", "--target", "web")
-		os.Chdir("..")
+// wasmBuildCommand builds the browser engine module.
+//
+// --no-default-features drops the flutter_rust_bridge bridge, which
+// unconditionally starts a Web Worker pool on wasm and needs a
+// SharedArrayBuffer-backed memory (nightly + -Z build-std). The browser uses the
+// hand-written wasm-bindgen facade in native/src/web_api.rs instead, which also
+// cuts the module from ~2.6 MB to ~330 KB.
+//
+// --target web (ES module) is correct: the Dart side dynamic-imports it and
+// awaits the default init function.
+func wasmBuildCommand(release bool) []string {
+	args := []string{
+		"build",
+		"--target", "web",
+		"--out-dir", "pkg",
+		"--out-name", "native",
+		"--no-default-features",
 	}
-	
+	if release {
+		args = append(args, "--release")
+	}
+	return args
+}
+
+// stageWasm copies the built module where `flutter build web` picks it up.
+func stageWasm() error {
+	os.Chdir("native")
+	defer os.Chdir("..")
+
+	for _, f := range []string{"native.js", "native_bg.wasm", "package.json"} {
+		data, err := os.ReadFile("pkg/" + f)
+		if err != nil {
+			return fmt.Errorf("reading pkg/%s: %w", f, err)
+		}
+		dst := "../app/web/pkg/" + f
+		if err := os.WriteFile(dst, data, 0o644); err != nil {
+			return fmt.Errorf("writing %s: %w", dst, err)
+		}
+	}
+	return nil
+}
+
+// buildAndInstallEngine compiles the Rust engine and copies the shared library
+// into the Flutter bundle.
+//
+// This step is mandatory and easy to forget: `flutter build linux` does NOT
+// compile the Rust crate and does NOT copy the result. It leaves whatever
+// libnative.so happens to be in the bundle directory, so an app can silently
+// ship a months-old engine. flutter_rust_bridge's content-hash check is what
+// catches that, and it fails with a message that does not mention build
+// staleness at all.
+func buildAndInstallEngine(mode string) bool {
+	if err := os.Chdir("native"); err != nil {
+		fmt.Printf("Error: %v\n", err)
+		return false
+	}
+	if err := run("cargo", "build", "--release"); err != nil {
+		os.Chdir("..")
+		fmt.Printf("Error: cargo build failed: %v\n", err)
+		return false
+	}
+
+	src := "target/release/libnative.so"
+	data, err := os.ReadFile(src)
+	if err != nil {
+		os.Chdir("..")
+		fmt.Printf("Error: reading %s: %v\n", src, err)
+		return false
+	}
+
+	dst := "../app/build/linux/x64/release/bundle/lib/libnative.so"
+	if err := os.WriteFile(dst, data, 0o755); err != nil {
+		os.Chdir("..")
+		fmt.Printf("Error: installing engine: %v\n", err)
+		return false
+	}
+	os.Chdir("..")
+	fmt.Printf("Installed Rust engine -> %s (%d bytes)\n", dst, len(data))
+	return true
+}
+
+func buildWasm(release bool) bool {
+	os.Chdir("native")
+	err := run("wasm-pack", wasmBuildCommand(release)...)
+	os.Chdir("..")
+	if err != nil {
+		fmt.Printf("Error: wasm build failed: %v\n", err)
+		return false
+	}
+	if err := stageWasm(); err != nil {
+		fmt.Printf("Error: staging wasm: %v\n", err)
+		return false
+	}
+	return true
+}
+
+// verify runs the checks that ordinary unit tests cannot reach.
+//
+// The browser engine is wasm, and `flutter test` runs on the Dart VM where
+// package:web and dart:js_interop do not exist. Without this, nothing enforces
+// that the browser build still agrees with the engine the desktop build links.
+func verify(target string) {
+	fmt.Println("=== Quick-RTS Verification ===")
+
+	ran := 0
+	failed := 0
+
+	if target == "all" || target == "linux" {
+		ran++
+		fmt.Println("\n[1/2] Desktop bundle ships the current Rust engine...")
+		if !buildAndInstallEngine("editor") {
+			failed++
+		} else if err := verifyBundleEngine(); err != nil {
+			fmt.Printf("❌ %v\n", err)
+			failed++
+		} else {
+			fmt.Println("✅ Bundle engine matches the freshly built library.")
+		}
+	}
+
+	if target == "all" || target == "web" {
+		ran++
+		fmt.Println("\n[2/2] Browser engine parity...")
+		// The harness builds the Flutter bundle but not the engine module, so
+		// stage it here or the bundle ships without a wasm engine.
+		if !buildWasm(true) {
+			failed++
+		} else if err := run("node", "tools/verify_web.mjs"); err != nil {
+			fmt.Printf("❌ browser verification failed: %v\n", err)
+			failed++
+		} else {
+			fmt.Println("✅ Browser checks passed.")
+		}
+	}
+
+	if failed > 0 {
+		fmt.Printf("\n=== Verification FAILED (%d of %d checks) ===\n", failed, ran)
+		os.Exit(1)
+	}
+	fmt.Printf("\n=== Verification passed (%d checks) ===\n", ran)
+}
+
+// verifyBundleEngine confirms the shipped libnative.so is byte-identical to what
+// cargo just produced.
+//
+// `flutter build linux` neither compiles the Rust crate nor refreshes the
+// library in the bundle, so an app can silently ship a months-old engine. This
+// is the check that would have caught it.
+func verifyBundleEngine() error {
+	built, err := os.ReadFile("native/target/release/libnative.so")
+	if err != nil {
+		return fmt.Errorf("reading freshly built engine: %w", err)
+	}
+	shipped, err := os.ReadFile("app/build/linux/x64/release/bundle/lib/libnative.so")
+	if err != nil {
+		return fmt.Errorf("reading bundled engine: %w", err)
+	}
+	if len(built) != len(shipped) {
+		return fmt.Errorf("bundled engine is %d bytes, freshly built is %d",
+			len(shipped), len(built))
+	}
+	if string(built) != string(shipped) {
+		return fmt.Errorf("bundled engine differs from the freshly built library")
+	}
+	return nil
+}
+
+func dev(target, mode string) {
+	if target != "linux" && target != "web" {
+		fmt.Printf("Unsupported target %q. Supported: linux, web.\n", target)
+		return
+	}
+
+	generate()
+
+	if target == "web" {
+		fmt.Println("Building browser engine module (wasm-bindgen facade)...")
+		if !buildWasm(false) {
+			return
+		}
+	} else if !buildAndInstallEngine(mode) {
+		return
+	}
+
 	fmt.Printf("Running Flutter on %s (Mode: %s)...\n", target, mode)
 	os.Chdir("app")
 	run("flutter", "run", "-d", target, "--dart-define=MODE="+mode)
@@ -204,22 +391,38 @@ func check() {
 }
 
 func pkg(mode, target string) {
+	if target != "linux" && target != "web" {
+		fmt.Printf("Unsupported target %q. Supported: linux, web.\n", target)
+		return
+	}
+
 	fmt.Printf("Packaging %s for %s...\n", mode, target)
-	
+
 	if target == "web" {
-		os.Chdir("native")
-		run("wasm-pack", "build", "--target", "web", "--release")
-		os.Chdir("..")
-		os.Chdir("app")
-		run("flutter", "build", "web", "--release", "--no-wasm-dry-run", "--dart-define=MODE="+mode)
-	} else {
-		fmt.Println("Building release native Rust library...")
-		if err := os.Chdir("native"); err == nil {
-			run("cargo", "build", "--release")
-			os.Chdir("..")
+		if !buildWasm(true) {
+			return
 		}
 		os.Chdir("app")
-		run("flutter", "build", "linux", "--release", "--dart-define=MODE="+mode)
-		fmt.Println("\nPackaging complete. Artifacts in app/build/linux/x64/release/bundle/")
+		run("flutter", "build", "web", "--release", "--no-wasm-dry-run", "--dart-define=MODE="+mode)
+		fmt.Println("\nPackaging complete. Artifacts in app/build/web/")
+		return
 	}
+
+	// Must run before `flutter build`, which overwrites the bundle directory.
+	if !buildAndInstallEngine(mode) {
+		return
+	}
+	os.Chdir("app")
+	run("flutter", "build", "linux", "--release", "--dart-define=MODE="+mode)
+
+	// `flutter build` leaves unknown files in the bundle but does not refresh a
+	// stale engine, so install again and verify what actually shipped.
+	if err := os.Chdir(".."); err == nil {
+		if !buildAndInstallEngine(mode) {
+			return
+		}
+	} else {
+		return
+	}
+	fmt.Println("\nPackaging complete. Artifacts in app/build/linux/x64/release/bundle/")
 }

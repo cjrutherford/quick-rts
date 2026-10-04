@@ -30,10 +30,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  double dco_decode_box_autoadd_f_32(dynamic raw);
+
+  @protected
+  BuildingState dco_decode_building_state(dynamic raw);
+
+  @protected
+  CameraState dco_decode_camera_state(dynamic raw);
+
+  @protected
   double dco_decode_f_32(dynamic raw);
 
   @protected
   List<bool> dco_decode_list_bool(dynamic raw);
+
+  @protected
+  List<BuildingState> dco_decode_list_building_state(dynamic raw);
 
   @protected
   Float32List dco_decode_list_prim_f_32_strict(dynamic raw);
@@ -45,7 +57,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<ProductionOption> dco_decode_list_production_option(dynamic raw);
+
+  @protected
+  List<QueueEntry> dco_decode_list_queue_entry(dynamic raw);
+
+  @protected
   List<UnitBridge> dco_decode_list_unit_bridge(dynamic raw);
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_32(dynamic raw);
+
+  @protected
+  Placeability dco_decode_placeability(dynamic raw);
+
+  @protected
+  ProductionOption dco_decode_production_option(dynamic raw);
+
+  @protected
+  QueueEntry dco_decode_queue_entry(dynamic raw);
+
+  @protected
+  SupplyState dco_decode_supply_state(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -63,6 +96,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   UnitBridge dco_decode_unit_bridge(dynamic raw);
 
   @protected
+  BigInt dco_decode_usize(dynamic raw);
+
+  @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
@@ -72,10 +108,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  double sse_decode_box_autoadd_f_32(SseDeserializer deserializer);
+
+  @protected
+  BuildingState sse_decode_building_state(SseDeserializer deserializer);
+
+  @protected
+  CameraState sse_decode_camera_state(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
   List<bool> sse_decode_list_bool(SseDeserializer deserializer);
+
+  @protected
+  List<BuildingState> sse_decode_list_building_state(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer);
@@ -87,7 +137,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<ProductionOption> sse_decode_list_production_option(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<QueueEntry> sse_decode_list_queue_entry(SseDeserializer deserializer);
+
+  @protected
   List<UnitBridge> sse_decode_list_unit_bridge(SseDeserializer deserializer);
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer);
+
+  @protected
+  Placeability sse_decode_placeability(SseDeserializer deserializer);
+
+  @protected
+  ProductionOption sse_decode_production_option(SseDeserializer deserializer);
+
+  @protected
+  QueueEntry sse_decode_queue_entry(SseDeserializer deserializer);
+
+  @protected
+  SupplyState sse_decode_supply_state(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -105,6 +178,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   UnitBridge sse_decode_unit_bridge(SseDeserializer deserializer);
 
   @protected
+  BigInt sse_decode_usize(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -120,10 +196,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_building_state(BuildingState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_camera_state(CameraState self, SseSerializer serializer);
+
+  @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_bool(List<bool> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_building_state(
+    List<BuildingState> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_prim_f_32_strict(
@@ -141,10 +232,40 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_production_option(
+    List<ProductionOption> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_queue_entry(
+    List<QueueEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_unit_bridge(
     List<UnitBridge> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_placeability(Placeability self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_production_option(
+    ProductionOption self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_queue_entry(QueueEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_supply_state(SupplyState self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);
@@ -160,6 +281,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit_bridge(UnitBridge self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_usize(BigInt self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);

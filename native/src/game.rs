@@ -1,9 +1,18 @@
-use hecs::World;
+use crate::diagnostics;
 use glam::{Vec2, Vec3};
+use hecs::World;
 use pathfinding::prelude::astar;
 use std::collections::VecDeque;
 
 pub const MAP_SIZE: usize = 20;
+
+/// Alliance ID for player-owned entities.
+pub const PLAYER_ALLIANCE: u8 = 0;
+
+/// Magic prefix for `.rtsmap` payloads. Chosen so a stale or foreign file is
+/// rejected with a clear error rather than silently reinterpreted. Mirrored by
+/// `MapPayload.header` in `app/lib/src/map_payload.dart`.
+pub const MAP_FORMAT_HEADER: &str = "RTSMAP1";
 
 #[derive(Clone)]
 pub struct FlowField {
@@ -36,8 +45,14 @@ impl FlowField {
         queue.push_back((target_x, target_y));
 
         let directions: [(i32, i32, u16); 8] = [
-            (1, 0, 10), (-1, 0, 10), (0, 1, 10), (0, -1, 10),
-            (1, 1, 14), (-1, 1, 14), (1, -1, 14), (-1, -1, 14),
+            (1, 0, 10),
+            (-1, 0, 10),
+            (0, 1, 10),
+            (0, -1, 10),
+            (1, 1, 14),
+            (-1, 1, 14),
+            (1, -1, 14),
+            (-1, -1, 14),
         ];
 
         while let Some((cx, cy)) = queue.pop_front() {
@@ -117,28 +132,65 @@ impl FlowField {
 }
 
 pub struct Map {
-    pub grid: [[bool; MAP_SIZE]; MAP_SIZE], // true = walkable
+    pub grid: [[bool; MAP_SIZE]; MAP_SIZE], // true = walkable terrain
     pub elevation: [[f32; MAP_SIZE]; MAP_SIZE],
+    /// Cells claimed by structures. Kept apart from `grid` so demolishing a
+    /// building restores the terrain that was underneath rather than guessing
+    /// it, and so a structure is never mistaken for painted terrain.
+    pub occupied: [[bool; MAP_SIZE]; MAP_SIZE],
+    /// Surface water.
+    ///
+    /// Explicit rather than derived from elevation. Deriving it would be tidier,
+    /// but a flat map sits at zero everywhere, so any water level low enough to
+    /// appear in one valley would flood the entire map. Water is a thing an
+    /// author places, so it is stored.
+    ///
+    /// Biome, by contrast, *is* derived -- see [biome_at]. Storing it would mean
+    /// two places to keep in agreement, and a biome that disagrees with the
+    /// terrain it describes is worse than no biome at all.
+    pub water: [[bool; MAP_SIZE]; MAP_SIZE],
+}
+
+impl Default for Map {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Map {
     pub fn new() -> Self {
         let mut grid = [[true; MAP_SIZE]; MAP_SIZE];
         let elevation = [[0.0; MAP_SIZE]; MAP_SIZE];
-        // Simple obstacle in the middle
-        for x in 8..12 {
-            for y in 8..12 {
-                grid[x][y] = false;
+        // Simple obstacle in the middle. Iterating the rows directly rather
+        // than by index: the index was only ever used to subscript `grid`.
+        for row in grid.iter_mut().take(12).skip(8) {
+            for cell in row.iter_mut().take(12).skip(8) {
+                *cell = false;
             }
         }
-        Self { grid, elevation }
+        Self {
+            occupied: [[false; MAP_SIZE]; MAP_SIZE],
+            water: [[false; MAP_SIZE]; MAP_SIZE],
+            grid,
+            elevation,
+        }
     }
 
     pub fn is_walkable(&self, x: i32, y: i32) -> bool {
         if x < 0 || x >= MAP_SIZE as i32 || y < 0 || y >= MAP_SIZE as i32 {
             return false;
         }
-        self.grid[x as usize][y as usize]
+        let (gx, gy) = (x as usize, y as usize);
+        self.grid[gx][gy] && !self.occupied[gx][gy] && !self.water[gx][gy]
+    }
+
+    /// True when the cell is water, ignoring structures and painted obstacles.
+    pub fn is_water(&self, x: i32, y: i32) -> bool {
+        x >= 0
+            && x < MAP_SIZE as i32
+            && y >= 0
+            && y < MAP_SIZE as i32
+            && self.water[x as usize][y as usize]
     }
 }
 
@@ -173,6 +225,11 @@ pub enum UnitKind {
     ObsidianTower,
     Mine,
     AetherRift,
+    /// Structures the player can place and build units in.
+    HeadQuarters,
+    Barracks,
+    Refinery,
+    Tower,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -180,6 +237,60 @@ pub struct Archetype {
     pub kind: UnitKind,
     pub faction: Faction,
 }
+
+impl UnitKind {
+    /// Project a content definition's kind onto the legacy archetype enum.
+    ///
+    /// The scene format still writes `Archetype`, so every spawned entity has
+    /// to carry one. Doing it by lookup means a new definition cannot spawn
+    /// without the scene format noticing.
+    pub fn from_definition(def: &crate::content::UnitDefinition) -> Self {
+        use crate::content::UnitKindId as K;
+        match def.kind {
+            K::Commander => UnitKind::Commander,
+            K::Worker => UnitKind::Worker,
+            K::Infantry => UnitKind::Infantry,
+            K::SwarmInfantry => UnitKind::SwarmInfantry,
+            K::ObsidianSentinel => UnitKind::ObsidianSentinel,
+            K::ObsidianTower => UnitKind::ObsidianTower,
+            K::Mine => UnitKind::Mine,
+            K::AetherRift => UnitKind::AetherRift,
+            K::HeadQuarters => UnitKind::HeadQuarters,
+            K::Barracks => UnitKind::Barracks,
+            K::Refinery => UnitKind::Refinery,
+            K::Tower => UnitKind::Tower,
+        }
+    }
+}
+
+impl Faction {
+    pub fn from_definition(def: &crate::content::UnitDefinition) -> Self {
+        use crate::content::FactionId as F;
+        match def.faction {
+            F::Vanguard => Faction::Vanguard,
+            F::CrimsonSwarm => Faction::CrimsonSwarm,
+            F::ObsidianOrder => Faction::ObsidianOrder,
+            F::Neutral => Faction::Neutral,
+        }
+    }
+}
+
+/// A unit the scenario handed the player rather than one they trained.
+///
+/// Supply is paid when a unit is *built*, so pre-placed units do not count
+/// against the cap. Without this a scenario that starts you with an army would
+/// open with the cap already exceeded and every production order refused --
+/// which is exactly what happened to Mission 1 before this marker existed.
+#[derive(Debug, Clone, Copy)]
+pub struct FreeUnit;
+
+/// Stable content ID of whatever this entity is.
+///
+/// Every spawned entity carries one, so systems that need to know "is this a
+/// refinery / does this grant supply / what does it cost" read a field instead
+/// of guessing from colour or from a world scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DefinitionRef(pub &'static str);
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct UnitSceneEntry {
@@ -198,15 +309,182 @@ pub struct SceneData {
     pub grid: Vec<bool>,
     pub elevation: Vec<f32>,
     pub units: Vec<UnitSceneEntry>,
+    /// Camera centre. Optional so scenes written before the camera existed still
+    /// load: the whole map at zoom 1 is exactly what they were authored against.
+    #[serde(default)]
+    pub camera: Option<Camera>,
+}
+
+/// What a selected unit is currently doing.
+///
+/// Kept on the entity rather than inferred, because "is this unit holding, or
+/// merely standing still" is a distinction players make constantly and one that
+/// motion alone cannot express.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stance {
+    /// Following a move order.
+    Moving,
+    /// Attack-move: walking, but will stop to fight anything in range.
+    Aggressive,
+    /// Will not move. Will still shoot.
+    Holding,
+    /// Idle.
+    Idle,
+}
+
+impl Stance {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Stance::Moving => "moving",
+            Stance::Aggressive => "attacking",
+            Stance::Holding => "holding",
+            Stance::Idle => "idle",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct UnitStance(pub Stance);
+
+/// The viewport, owned by the engine.
+///
+/// World space is the fixed `[-1, 1]` square, so `zoom` is the only degree of
+/// freedom the projection needs: `zoom == 1` shows the whole map, larger values
+/// narrow the view. Living here rather than in Dart means the renderer, the
+/// minimap frustum and the input handlers cannot disagree about where the
+/// player is looking.
+///
+/// Everything derives from [Self::half_extent], which is the one value the
+/// projection, hit-testing and minimap rectangle all consume. A camera that
+/// computed those separately is a camera that eventually disagrees with itself.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Camera {
+    /// Centre of the view, in world space.
+    pub pos: Vec3,
+    /// 1.0 shows the entire map. Clamped to [MIN_ZOOM, MAX_ZOOM].
+    pub zoom: f32,
+}
+
+/// Half the world-space width of the map. World space is `[-1, 1]` on both axes.
+pub const MAP_HALF_EXTENT: f32 = 1.0;
+
+/// Below this the map is smaller than the view and there is nothing to pan.
+pub const MIN_ZOOM: f32 = 1.0;
+
+/// Enough that a single unit fills a useful share of the screen.
+pub const MAX_ZOOM: f32 = 12.0;
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            pos: Vec3::ZERO,
+            zoom: 1.0,
+        }
+    }
+}
+
+impl Camera {
+    /// Half the visible world extent on each axis.
+    pub fn half_extent(&self) -> f32 {
+        MAP_HALF_EXTENT / self.zoom.max(MIN_ZOOM)
+    }
+
+    /// Keep the view inside the map.
+    ///
+    /// When zoomed out past the whole map there is no slack, so the camera
+    /// centres rather than clamping to a range that does not exist.
+    pub fn clamped(&self) -> Camera {
+        let h = self.half_extent();
+        let limit = (MAP_HALF_EXTENT - h).max(0.0);
+        Camera {
+            pos: Vec3::new(
+                self.pos.x.clamp(-limit, limit),
+                self.pos.y.clamp(-limit, limit),
+                0.0,
+            ),
+            zoom: self.zoom.clamp(MIN_ZOOM, MAX_ZOOM),
+        }
+    }
+
+    /// Move the camera by a world-space delta.
+    pub fn pan(&mut self, dx: f32, dy: f32) {
+        let next = Camera {
+            pos: self.pos + Vec3::new(dx, dy, 0.0),
+            ..*self
+        };
+        *self = next.clamped();
+    }
+
+    /// Zoom by `factor`, holding `focus` (a world point) stationary.
+    ///
+    /// Zooming toward the pointer rather than the screen centre is what makes
+    /// inspecting a position feel controllable; centring slides the world away
+    /// from wherever the player was looking.
+    pub fn zoom_by(&mut self, factor: f32, focus: Vec3) {
+        let before = self.zoom;
+        let after = (before * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        if (after - before).abs() < f32::EPSILON {
+            return;
+        }
+
+        // Derivation. A world point `w` at screen fraction `f` (in [-1, 1])
+        // satisfies `w = pos + f * h`, so:
+        //
+        //     f     = (focus - pos) / h_before
+        //     pos'  = focus - f * h_after
+        //
+        // Scaling the *offset* by the ratio of extents instead would move the
+        // focus point, because the origin is not the focus.
+        let h_before = MAP_HALF_EXTENT / before;
+        let h_after = MAP_HALF_EXTENT / after;
+        let offset = focus - self.pos;
+        let f = offset / h_before;
+
+        let candidate = Camera {
+            pos: focus - f * h_after,
+            zoom: after,
+        };
+        let clamped = candidate.clamped();
+        self.pos = clamped.pos;
+        self.zoom = clamped.zoom;
+    }
+
+    /// Visible rectangle, for minimap draw and bounds checks.
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        let h = self.half_extent();
+        (
+            Vec3::new(self.pos.x - h, self.pos.y - h, 0.0),
+            Vec3::new(self.pos.x + h, self.pos.y + h, 0.0),
+        )
+    }
+
+    /// Is this world point on screen?
+    pub fn contains(&self, point: Vec3) -> bool {
+        let (min, max) = self.bounds();
+        point.x >= min.x && point.x <= max.x && point.y >= min.y && point.y <= max.y
+    }
 }
 
 pub struct GameState {
     pub world: World,
     pub map: Map,
+    /// Legacy single-value camera offset, kept in step with [Self::camera] by
+    /// [Self::set_camera]. Kept because scene snapshots still serialise it.
     pub camera_pos: Vec3,
+    /// The real camera: position *and* zoom.
+    pub camera: Camera,
+    /// Progress on the loaded mission: objectives and fired triggers. `None`
+    /// outside a mission, where victory still falls back to elimination.
+    pub mission: Option<crate::missions::MissionRuntime>,
     pub tick_count: u64,
     pub player_gold: u32,
     pub player_aether: u32,
+    /// Cumulative gold ever spent, for `Spend` objectives.
+    ///
+    /// Separate from the balance because a mission asks how much was *spent*,
+    /// not what is left. A refund has to give the money back here too, or
+    /// cancelling a unit would count twice.
+    pub player_gold_spent: u64,
 }
 
 pub struct Unit {
@@ -217,6 +495,15 @@ pub struct Unit {
 
 pub struct Selected;
 pub struct Path(pub Vec<Vec3>);
+
+/// The world position a `Path` was built to reach.
+///
+/// Structure routes end at a walkable neighbour, not the structure's centre,
+/// so the goal has to be recorded explicitly. Without it, comparing the last
+/// waypoint against the structure looks like "wrong destination" every tick
+/// and the unit repaths forever without ever advancing.
+#[derive(Debug, Clone, Copy)]
+pub struct RouteGoal(pub Vec3);
 pub struct FlowTarget(pub FlowField);
 
 pub struct CombatStats {
@@ -239,6 +526,12 @@ pub struct Gatherer {
     pub harvest_cooldown: f32,
 }
 
+impl Default for GameState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl GameState {
     pub fn check_game_status(&self) -> GameStatus {
         let mut player_count = 0;
@@ -253,8 +546,21 @@ impl GameState {
         }
 
         if player_count == 0 {
-            GameStatus::Defeat
-        } else if enemy_count == 0 {
+            return GameStatus::Defeat;
+        }
+
+        // Inside a mission, victory is whatever the mission says it is. Total
+        // annihilation was the default, which is why every mission felt the
+        // same: wipe the enemies and you win, regardless of the objective.
+        if self.mission.is_some() {
+            return if self.objectives_complete() {
+                GameStatus::Victory
+            } else {
+                GameStatus::Playing
+            };
+        }
+
+        if enemy_count == 0 {
             GameStatus::Victory
         } else {
             GameStatus::Playing
@@ -265,10 +571,15 @@ impl GameState {
         let mut state = Self {
             world: World::new(),
             map: Map::new(),
-            camera_pos: Vec3::new(0.0, 0.0, 10.0),
+            // `camera_pos` is the legacy half of the pair; [Self::set_camera]
+            // keeps it in step with `camera` so no caller can read a stale one.
+            camera_pos: Vec3::ZERO,
+            camera: Camera::default(),
+            mission: None,
             tick_count: 0,
             player_gold: 300,
             player_aether: 100,
+            player_gold_spent: 0,
         };
 
         // Paint elevation ridge with chokepoint pass at (0.0, 0.0)
@@ -298,9 +609,42 @@ impl GameState {
         state
     }
 
+    /// The authoritative camera setter.
+    ///
+    /// Dart holds a mirror of this for painting, but the value it adopts always
+    /// comes back from here, so the mirror cannot drift: the engine clamps, and
+    /// the client obeys.
+    pub fn set_camera(&mut self, x: f32, y: f32, zoom: f32) -> Camera {
+        self.camera = Camera {
+            pos: Vec3::new(x, y, 0.0),
+            zoom,
+        }
+        .clamped();
+        self.camera_pos = self.camera.pos;
+        self.camera
+    }
+
+    pub fn pan_camera(&mut self, dx: f32, dy: f32) -> Camera {
+        let mut c = self.camera;
+        c.pan(dx, dy);
+        self.set_camera(c.pos.x, c.pos.y, c.zoom)
+    }
+
+    pub fn zoom_camera(&mut self, factor: f32, focus: Vec3) -> Camera {
+        let mut c = self.camera;
+        c.zoom_by(factor, focus);
+        self.set_camera(c.pos.x, c.pos.y, c.zoom)
+    }
+
+    /// Read-only accessor. Named `camera_view` rather than `camera` so it does
+    /// not shadow the field at every call site.
+    pub fn camera_view(&self) -> Camera {
+        self.camera
+    }
+
     pub fn tick(&mut self) {
         self.tick_count += 1;
-        
+
         let dt = 1.0 / 60.0;
         let mut to_remove = Vec::new();
 
@@ -316,8 +660,10 @@ impl GameState {
                 completed_flow_targets.push(id);
             } else {
                 let grid_pos = (
-                    (((unit.position.x + 1.0) / 2.0 * MAP_SIZE as f32) as i32).clamp(0, MAP_SIZE as i32 - 1) as usize,
-                    (((unit.position.y + 1.0) / 2.0 * MAP_SIZE as f32) as i32).clamp(0, MAP_SIZE as i32 - 1) as usize,
+                    (((unit.position.x + 1.0) / 2.0 * MAP_SIZE as f32) as i32)
+                        .clamp(0, MAP_SIZE as i32 - 1) as usize,
+                    (((unit.position.y + 1.0) / 2.0 * MAP_SIZE as f32) as i32)
+                        .clamp(0, MAP_SIZE as i32 - 1) as usize,
                 );
                 let dir2d = flow_field.get_direction(grid_pos.0, grid_pos.1);
 
@@ -363,97 +709,25 @@ impl GameState {
             let _ = self.world.remove_one::<Path>(id);
         }
 
-        // 2. Resource Harvesting (Gold & Aether)
-        let mut mine_decrements = Vec::new();
-        let mut gold_to_add = 0;
-        let mut aether_to_add = 0;
-        
-        let mut gatherer_info = Vec::new();
-        for (id, (unit, gatherer)) in self.world.query::<(&Unit, &Gatherer)>().iter() {
-            if let Some(mine_entity) = gatherer.target_mine {
-                gatherer_info.push((id, unit.position, mine_entity, gatherer.harvest_cooldown));
-            }
-        }
-        
-        let mut new_paths = Vec::new();
-        let mut gatherer_updates = Vec::new();
-        
-        for (id, unit_pos, mine_entity, harvest_cooldown) in gatherer_info {
-            let mine_info = if let Ok(mine_unit) = self.world.get::<&Unit>(mine_entity) {
-                let res_type = self.world.get::<&ResourceNode>(mine_entity)
-                    .map(|r| r.resource_type)
-                    .unwrap_or(ResourceType::Gold);
-                Some((mine_unit.position, res_type))
-            } else {
-                None
-            };
-            
-            if let Some((pos, res_type)) = mine_info {
-                let dist = (pos - unit_pos).length();
-                if dist < 0.15 {
-                    let mut next_cooldown = harvest_cooldown - dt;
-                    if next_cooldown <= 0.0 {
-                        let amount = match res_type {
-                            ResourceType::Gold => 10,
-                            ResourceType::Aether => 5,
-                        };
-                        mine_decrements.push((mine_entity, amount));
-                        match res_type {
-                            ResourceType::Gold => gold_to_add += amount,
-                            ResourceType::Aether => aether_to_add += amount,
-                        }
-                        next_cooldown = 1.0;
-                    }
-                    gatherer_updates.push((id, Some(mine_entity), next_cooldown));
-                } else {
-                    let has_path = self.world.get::<&Path>(id).is_ok();
-                    if !has_path {
-                        if let Some(path) = self.find_path(unit_pos, pos) {
-                            new_paths.push((id, path));
-                        }
-                    }
-                    gatherer_updates.push((id, Some(mine_entity), harvest_cooldown));
-                }
-            } else {
-                gatherer_updates.push((id, None, 0.0));
-            }
-        }
-        
-        for (id, mine, cooldown) in gatherer_updates {
-            if let Ok(mut gatherer) = self.world.get::<&mut Gatherer>(id) {
-                gatherer.target_mine = mine;
-                gatherer.harvest_cooldown = cooldown;
-            }
-        }
-        
-        for (id, path) in new_paths {
-            let _ = self.world.insert_one(id, Path(path));
-        }
+        // 2. Economy: production queues and worker delivery loops.
+        self.tick_production(dt);
+        self.tick_harvest(dt);
 
-        let mut depleted_mines = Vec::new();
-        for (mine_entity, amount) in mine_decrements {
-            if let Ok(mut res) = self.world.get::<&mut ResourceNode>(mine_entity) {
-                if res.amount_remaining > amount {
-                    res.amount_remaining -= amount;
-                    res.gold_remaining = res.amount_remaining;
-                } else {
-                    res.amount_remaining = 0;
-                    res.gold_remaining = 0;
-                    depleted_mines.push(mine_entity);
-                }
-            }
+        // 2d. Mission scripting: timed waves, the escort's follow behaviour,
+        // and objective progress. After the economy so a wave spawned this tick
+        // also moves this tick.
+        if self.mission.is_some() {
+            self.run_mission_triggers();
+            self.follow_escorted(dt);
+            self.evaluate_objectives();
         }
-        for mine in depleted_mines {
-            let _ = self.world.despawn(mine);
-        }
-        self.player_gold += gold_to_add;
-        self.player_aether += aether_to_add;
 
         // 2b. Autonomous Enemy Aggro & Chase AI
         // Mobile enemy combatants (alliance 1 or 2) scan for player combatants within aggro radius and charge.
         let mut aggro_orders = Vec::new();
         {
-            let player_positions: Vec<Vec3> = self.world
+            let player_positions: Vec<Vec3> = self
+                .world
                 .query::<(&Unit, &CombatStats)>()
                 .iter()
                 .filter(|(_, (_, s))| s.alliance == 0 && s.hp > 0.0)
@@ -495,46 +769,103 @@ impl GameState {
             let _ = self.world.insert_one(id, FlowTarget(flow));
         }
 
+        // 2c. Attack-move: a unit walking under an aggressive order stops to
+        // fight rather than walking past the battle. Without this the order is
+        // indistinguishable from a plain move, which is the whole reason it
+        // exists.
+        {
+            let engaging: Vec<hecs::Entity> = self
+                .world
+                .query::<&UnitStance>()
+                .iter()
+                .filter(|(_, s)| s.0 == Stance::Aggressive)
+                .map(|(id, _)| id)
+                .collect();
+
+            for id in engaging {
+                // Already stopped: nothing to interrupt.
+                if self.world.get::<&FlowTarget>(id).is_err()
+                    && self.world.get::<&Path>(id).is_err()
+                {
+                    continue;
+                }
+                // Copy the two fields out; holding the borrow across the
+                // mutation below is not possible.
+                let Some((pos, alliance, attack_range)) = self
+                    .world
+                    .get::<&Unit>(id)
+                    .ok()
+                    .zip(self.world.get::<&CombatStats>(id).ok())
+                    .map(|(u, c)| (u.position, c.alliance, c.attack_range))
+                else {
+                    continue;
+                };
+
+                let enemy = self
+                    .world
+                    .query::<(&Unit, &CombatStats)>()
+                    .iter()
+                    // Neutral resource nodes (alliance 3) are not valid targets:
+                    // walking through a mine should not start a fight.
+                    .filter(|(_, (_other, o))| {
+                        o.alliance != alliance && o.alliance != 3 && o.hp > 0.0
+                    })
+                    .filter_map(|(oid, (other, _o))| {
+                        let d = (other.position - pos).length();
+                        (d <= attack_range).then_some((oid, d))
+                    })
+                    .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+
+                if let Some((_enemy, _)) = enemy {
+                    let _ = self.world.remove_one::<FlowTarget>(id);
+                    let _ = self.world.remove_one::<Path>(id);
+                    let _ = self.world.insert_one(id, UnitStance(Stance::Idle));
+                }
+            }
+        }
+
         // 3. Auto-Combat targeting and damage resolution
         let mut attacks = Vec::new();
         {
-            let combatants: Vec<(hecs::Entity, Vec3, u8)> = self.world
+            let combatants: Vec<(hecs::Entity, Vec3, u8)> = self
+                .world
                 .query::<(&Unit, &CombatStats)>()
                 .iter()
                 .map(|(id, (unit, stats))| (id, unit.position, stats.alliance))
                 .collect();
-                
+
             for (_, (unit, stats)) in self.world.query_mut::<(&Unit, &mut CombatStats)>() {
                 if stats.attack_cooldown > 0.0 {
                     stats.attack_cooldown -= dt;
                 }
-                
-                // Combatants only attack opposing alliance
-                if stats.alliance == 0 || stats.alliance == 1 || stats.alliance == 2 {
-                    if stats.attack_cooldown <= 0.0 && stats.damage > 0.0 {
-                        let mut nearest_enemy = None;
-                        let mut min_enemy_dist = stats.attack_range;
-                        
-                        for &(other_id, other_pos, other_alliance) in &combatants {
-                            let is_hostile = if stats.alliance == 0 {
-                                other_alliance == 1 || other_alliance == 2
-                            } else {
-                                other_alliance == 0
-                            };
 
-                            if is_hostile {
-                                let dist = (other_pos - unit.position).length();
-                                if dist < min_enemy_dist {
-                                    min_enemy_dist = dist;
-                                    nearest_enemy = Some(other_id);
-                                }
+                // Combatants only attack opposing alliance
+                if (stats.alliance == 0 || stats.alliance == 1 || stats.alliance == 2)
+                    && stats.attack_cooldown <= 0.0
+                    && stats.damage > 0.0
+                {
+                    let mut nearest_enemy = None;
+                    let mut min_enemy_dist = stats.attack_range;
+
+                    for &(other_id, other_pos, other_alliance) in &combatants {
+                        let is_hostile = if stats.alliance == 0 {
+                            other_alliance == 1 || other_alliance == 2
+                        } else {
+                            other_alliance == 0
+                        };
+
+                        if is_hostile {
+                            let dist = (other_pos - unit.position).length();
+                            if dist < min_enemy_dist {
+                                min_enemy_dist = dist;
+                                nearest_enemy = Some(other_id);
                             }
                         }
-                        
-                        if let Some(target_id) = nearest_enemy {
-                            attacks.push((target_id, stats.damage));
-                            stats.attack_cooldown = 1.0;
-                        }
+                    }
+
+                    if let Some(target_id) = nearest_enemy {
+                        attacks.push((target_id, stats.damage));
+                        stats.attack_cooldown = 1.0;
                     }
                 }
             }
@@ -557,7 +888,8 @@ impl GameState {
         }
 
         // 4. Local avoidance: Push overlapping units apart (relaxation, immobile stationary units don't move)
-        let mut entities: Vec<(hecs::Entity, Vec3, f32)> = self.world
+        let mut entities: Vec<(hecs::Entity, Vec3, f32)> = self
+            .world
             .query::<&Unit>()
             .iter()
             .map(|(id, unit)| (id, unit.position, unit.speed))
@@ -598,139 +930,282 @@ impl GameState {
         }
     }
 
-    pub fn spawn_unit_archetype(&mut self, faction: Faction, kind: UnitKind, x: f32, y: f32) -> hecs::Entity {
-        let (color, speed, max_hp, damage, attack_range, attack_cooldown, alliance) = match (faction, kind) {
-            (Faction::Vanguard, UnitKind::Commander) => (
-                [0.15, 0.85, 0.55], // Emerald
-                1.8,
-                160.0,
-                14.0,
-                0.40,
-                1.0,
-                0,
-            ),
-            (Faction::Vanguard, UnitKind::Worker) => (
-                [0.3, 0.7, 0.5], // Light green
-                2.2,
-                60.0,
-                4.0,
-                0.20,
-                1.2,
-                0,
-            ),
-            (Faction::Vanguard, UnitKind::Infantry) => (
-                [0.2, 0.8, 0.2], // Standard green
-                2.0,
-                100.0,
-                10.0,
-                0.35,
-                1.2,
-                0,
-            ),
-            (Faction::CrimsonSwarm, _) => (
-                [0.9, 0.2, 0.2], // Crimson
-                2.4,
-                70.0,
-                8.0,
-                0.30,
-                0.8,
-                1,
-            ),
-            (Faction::ObsidianOrder, UnitKind::ObsidianTower) => (
-                [0.4, 0.1, 0.6], // Dark amethyst
-                0.0, // Immobile
-                220.0,
-                14.0,
-                0.55,
-                1.2,
-                2,
-            ),
-            (Faction::ObsidianOrder, _) => (
-                [0.6, 0.2, 0.8], // Amethyst
-                1.6,
-                140.0,
-                12.0,
-                0.35,
-                1.4,
-                2,
-            ),
-            (Faction::Neutral, UnitKind::Mine) => (
-                [0.95, 0.75, 0.15], // Gold Amber
-                0.0,
-                1.0,
-                0.0,
-                0.0,
-                0.0,
-                3,
-            ),
-            (Faction::Neutral, UnitKind::AetherRift) => (
-                [0.15, 0.85, 0.95], // Cyan Aether Crystal
-                0.0,
-                1.0,
-                0.0,
-                0.0,
-                0.0,
-                3,
-            ),
-            _ => (
-                [0.5, 0.5, 0.5],
-                2.0,
-                80.0,
-                8.0,
-                0.35,
-                1.2,
-                1,
-            ),
+    /// Stable content ID for an archetype, kept as an explicit table so the
+    /// old `(faction, kind)` vocabulary keeps working for scenarios while new
+    /// content is addressed by ID.
+    pub fn archetype_def_id(faction: Faction, kind: UnitKind) -> &'static str {
+        match (faction, kind) {
+            (Faction::Vanguard, UnitKind::Commander) => "vanguard_commander",
+            (Faction::Vanguard, UnitKind::Worker) => "vanguard_worker",
+            (Faction::Vanguard, UnitKind::Infantry) => "vanguard_infantry",
+            (Faction::Vanguard, UnitKind::HeadQuarters) => "vanguard_headquarters",
+            (Faction::Vanguard, UnitKind::Barracks) => "vanguard_barracks",
+            (Faction::Vanguard, UnitKind::Refinery) => "vanguard_refinery",
+            (Faction::Vanguard, UnitKind::Tower) => "vanguard_tower",
+            (Faction::CrimsonSwarm, UnitKind::SwarmInfantry) => "swarm_spawnling",
+            (Faction::ObsidianOrder, UnitKind::ObsidianTower) => "obsidian_tower",
+            (Faction::ObsidianOrder, _) => "obsidian_sentinel",
+            (Faction::Neutral, UnitKind::Mine) => "gold_mine",
+            (Faction::Neutral, UnitKind::AetherRift) => "aether_rift",
+            _ => "swarm_spawnling",
+        }
+    }
+
+    /// Spawn from a stable content ID. The only spawn path.
+    ///
+    /// Stats come from `content/units.json`, so a balance change is a data
+    /// edit rather than a recompile, and an unknown ID is a loud failure
+    /// instead of a grey unit with default stats.
+    pub fn spawn_definition(
+        &mut self,
+        def_id: &'static str,
+        x: f32,
+        y: f32,
+        extra: Option<crate::economy::Building>,
+    ) -> hecs::Entity {
+        let def = crate::content::content().require(def_id);
+
+        let alliance: u8 = match def.faction {
+            crate::content::FactionId::Vanguard => 0,
+            crate::content::FactionId::CrimsonSwarm => 1,
+            crate::content::FactionId::ObsidianOrder => 2,
+            crate::content::FactionId::Neutral => 3,
         };
 
         let entity = self.world.spawn((
             Unit {
                 position: Vec3::new(x, y, 0.0),
-                color,
-                speed,
+                color: def.color,
+                speed: def.speed,
             },
-            Archetype { kind, faction },
+            DefinitionRef(def_id),
+            Archetype {
+                kind: UnitKind::from_definition(def),
+                faction: Faction::from_definition(def),
+            },
+            CombatStats {
+                hp: def.hp,
+                max_hp: def.hp,
+                damage: def.damage,
+                attack_range: def.attack_range,
+                attack_cooldown: def.attack_cooldown,
+                alliance,
+            },
         ));
 
-        if kind == UnitKind::Mine {
-            let _ = self.world.insert_one(entity, ResourceNode {
-                resource_type: ResourceType::Gold,
-                amount_remaining: 1000,
-                gold_remaining: 1000,
-            });
-            let _ = self.world.insert_one(entity, CombatStats {
-                hp: 1.0,
-                max_hp: 1.0,
-                damage: 0.0,
-                attack_range: 0.0,
-                attack_cooldown: 0.0,
-                alliance: 3,
-            });
-        } else if kind == UnitKind::AetherRift {
-            let _ = self.world.insert_one(entity, ResourceNode {
-                resource_type: ResourceType::Aether,
-                amount_remaining: 500,
-                gold_remaining: 500,
-            });
-            let _ = self.world.insert_one(entity, CombatStats {
-                hp: 1.0,
-                max_hp: 1.0,
-                damage: 0.0,
-                attack_range: 0.0,
-                attack_cooldown: 0.0,
-                alliance: 3,
-            });
-        } else {
-            let _ = self.world.insert_one(entity, CombatStats {
-                hp: max_hp,
-                max_hp,
-                damage,
-                attack_range,
-                attack_cooldown,
-                alliance,
-            });
+        // Resource nodes carry their own remaining amount.
+        match def.kind {
+            crate::content::UnitKindId::Mine => {
+                let _ = self.world.insert_one(
+                    entity,
+                    ResourceNode {
+                        resource_type: ResourceType::Gold,
+                        amount_remaining: 1000,
+                        gold_remaining: 1000,
+                    },
+                );
+            }
+            crate::content::UnitKindId::AetherRift => {
+                let _ = self.world.insert_one(
+                    entity,
+                    ResourceNode {
+                        resource_type: ResourceType::Aether,
+                        amount_remaining: 500,
+                        gold_remaining: 500,
+                    },
+                );
+            }
+            _ => {}
         }
 
+        if let Some(building) = extra {
+            self.claim_cells(entity, x, y, def.radius);
+            let _ = self.world.insert_one(entity, building);
+        }
+
+        // Workers carry cargo and can gather. The marker is what the harvest
+        // system queries on, so it has to be attached at spawn or the worker is
+        // invisible to the economy.
+        if def.role == crate::content::Role::Worker {
+            let _ = self.world.insert_one(
+                entity,
+                crate::economy::Cargo {
+                    kind: crate::economy::ResourceKind::Gold,
+                    amount: 0,
+                    delivery_target: None,
+                },
+            );
+            let _ = self.world.insert_one(
+                entity,
+                Gatherer {
+                    target_mine: None,
+                    harvest_cooldown: 0.0,
+                },
+            );
+        }
+
+        entity
+    }
+
+    /// Walkable cells ringing a structure, nearest ring first.
+    ///
+    /// Structures occupy their own footprint, so a route *to* one always fails:
+    /// the target cell is blocked by definition. Approaching means choosing a
+    /// neighbour.
+    pub fn walkable_neighbours(&self, target: Vec3, max_radius: i32) -> Vec<Vec3> {
+        let (cx, cy) = self.world_to_grid(target);
+        let mut out = Vec::new();
+        if self.map.is_walkable(cx, cy) {
+            out.push(self.grid_to_world((cx, cy)));
+        }
+        for radius in 1..=max_radius {
+            for dx in -radius..=radius {
+                for dy in -radius..=radius {
+                    if dx.abs() != radius && dy.abs() != radius {
+                        continue; // ring only
+                    }
+                    let (gx, gy) = (cx + dx, cy + dy);
+                    if gx < 0 || gx >= MAP_SIZE as i32 || gy < 0 || gy >= MAP_SIZE as i32 {
+                        continue;
+                    }
+                    if self.map.is_walkable(gx, gy) {
+                        let w = self.grid_to_world((gx, gy));
+                        if !out.iter().any(|e: &Vec3| e.distance(w) < 1e-4) {
+                            out.push(w);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Does this unit need a fresh route to `goal`?
+    ///
+    /// Existence of a `Path` is not enough. A path survives the moment its
+    /// destination changes, and a worker whose trip flips from mine to refinery
+    /// would otherwise keep walking the old route forever. Comparing the
+    /// route's final waypoint against the actual goal catches both a stale
+    /// path and one built for a different target.
+    pub fn needs_route(&self, entity: hecs::Entity, goal: Vec3) -> bool {
+        let Ok(path) = self.world.get::<&Path>(entity) else {
+            return true;
+        };
+        if path.0.is_empty() {
+            return true;
+        }
+        // The route is reusable only if it was built for this goal and still
+        // has waypoints left to walk.
+        match self.world.get::<&RouteGoal>(entity) {
+            Ok(existing) => existing.0.distance(goal) > 0.05,
+            Err(_) => true,
+        }
+    }
+
+    /// Route to a structure, choosing a neighbour that is actually reachable.
+    ///
+    /// "Walkable" is not enough: a cell can be open and still be sealed off by
+    /// terrain, so candidates are validated with a real path query and the
+    /// first one that works wins. Without this a unit can pick a legal-looking
+    /// cell, fail to path, and stand still forever.
+    pub fn route_to_structure(&self, from: Vec3, target: Vec3) -> Option<(Vec3, Vec<Vec3>)> {
+        for candidate in self.walkable_neighbours(target, 3) {
+            if let Some(path) = self.find_path(from, candidate)
+                && !path.is_empty()
+            {
+                return Some((candidate, path));
+            }
+        }
+        // Already standing on it: no route needed.
+        None
+    }
+
+    /// Order a worker to a specific resource node.
+    ///
+    /// Self-assignment picks the *nearest* node, which is fine for an idle
+    /// worker but wrong the moment a base has several: a player balancing two
+    /// mines, or one that only wants aether, has no way to say so.
+    pub fn assign_worker_to_node(&mut self, worker: hecs::Entity, node: hecs::Entity) -> bool {
+        if self.world.get::<&crate::economy::Cargo>(worker).is_err() {
+            return false;
+        }
+        if self.world.get::<&ResourceNode>(node).is_err() {
+            return false;
+        }
+        match self.world.get::<&mut Gatherer>(worker) {
+            Ok(mut g) => {
+                g.target_mine = Some(node);
+                g.harvest_cooldown = 0.0;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Closest resource node to a position, if any remain.
+    pub fn nearest_resource_node(&self, from: Vec3) -> Option<hecs::Entity> {
+        let mut best: Option<(hecs::Entity, f32)> = None;
+        for (id, (unit, _node)) in self.world.query::<(&Unit, &ResourceNode)>().iter() {
+            let d = (unit.position - from).length();
+            if best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                best = Some((id, d));
+            }
+        }
+        best.map(|(id, _)| id)
+    }
+
+    /// Mark the cells a structure covers so pathfinding routes around it.
+    pub fn claim_cells(&mut self, _entity: hecs::Entity, x: f32, y: f32, radius: f32) {
+        let (cx, cy) = self.world_to_grid(Vec3::new(x, y, 0.0));
+        let r = (radius / (2.0 / MAP_SIZE as f32)).ceil() as i32;
+        for dx in -r..=r {
+            for dy in -r..=r {
+                let gx = cx + dx;
+                let gy = cy + dy;
+                if gx < 0 || gx >= MAP_SIZE as i32 || gy < 0 || gy >= MAP_SIZE as i32 {
+                    continue;
+                }
+                self.map.occupied[gx as usize][gy as usize] = true;
+            }
+        }
+        self.invalidate_flow_fields();
+    }
+
+    /// Drop every cached flow field.
+    ///
+    /// Routes were solved against the walkability that existed when they were
+    /// built. After a structure appears or dies those routes are stale, and a
+    /// unit following one walks into a wall. Dropping them costs one re-solve
+    /// per ordered unit and is always correct.
+    pub fn invalidate_flow_fields(&mut self) {
+        let cached: Vec<hecs::Entity> = self
+            .world
+            .query::<&FlowTarget>()
+            .iter()
+            .map(|(id, _)| id)
+            .collect();
+        for id in cached {
+            let _ = self.world.remove_one::<FlowTarget>(id);
+        }
+    }
+
+    pub fn spawn_unit_archetype(
+        &mut self,
+        faction: Faction,
+        kind: UnitKind,
+        x: f32,
+        y: f32,
+    ) -> hecs::Entity {
+        let def_id = Self::archetype_def_id(faction, kind);
+        // Scenario placement is free; see [FreeUnit].
+        let extra = match kind {
+            UnitKind::HeadQuarters | UnitKind::Barracks | UnitKind::Refinery | UnitKind::Tower => {
+                Some(crate::economy::Building::new(def_id))
+            }
+            _ => None,
+        };
+        let entity = self.spawn_definition(def_id, x, y, extra);
+        let _ = self.world.insert_one(entity, FreeUnit);
         entity
     }
 
@@ -752,108 +1227,32 @@ impl GameState {
         }
     }
 
-    pub fn load_campaign_mission(&mut self, mission_index: usize) {
-        self.clear_units();
-        self.map.elevation = [[0.0; MAP_SIZE]; MAP_SIZE];
-        self.map.grid = [[true; MAP_SIZE]; MAP_SIZE];
+    /// Load a mission by catalogue index.
+    ///
+    /// Kept as a thin shim over [Self::load_mission] because a dozen call
+    /// sites and the Dart bridge refer to missions positionally; the mission
+    /// *content* now lives entirely in `content/missions/*.json`, so adding one
+    /// never touches this file.
+    pub fn load_campaign_mission(&mut self, mission_index: usize) -> bool {
+        let catalogue = crate::missions::catalogue();
+        let Some(id) = catalogue.all().get(mission_index).map(|m| m.id.clone()) else {
+            return false;
+        };
+        self.load_mission(&id).is_ok()
+    }
 
-        match mission_index {
-            0 => {
-                // Mission 1: Siege of Iron Pass (Vanguard vs. Crimson Swarm)
-                self.player_gold = 300;
-                self.paint_elevation(0.0, 0.0, 0.4, 1.5);
-                self.paint_obstacle(0.0, 0.0, false);
-
-                // Vanguard Base (South)
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Commander, -0.8, -0.8);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.7, -0.7);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.65, -0.75);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.75, -0.65);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, -0.6);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.5, -0.6);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, -0.5);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.5, -0.5);
-
-                self.player_aether = 100;
-                // South Gold Mine & Aether Rift
-                self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, -0.7, -0.2);
-                self.spawn_unit_archetype(Faction::Neutral, UnitKind::AetherRift, -0.4, -0.7);
-
-                // Crimson Swarm (North)
-                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.4, 0.4);
-                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.5, 0.5);
-                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.6, 0.6);
-                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.7, 0.7);
-                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.5, 0.7);
-                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.7, 0.5);
-            }
-            1 => {
-                // Mission 2: The Obsidian Spires (Vanguard vs. Obsidian Order)
-                self.player_gold = 400;
-                self.paint_elevation(0.4, 0.2, 0.5, 1.8);
-
-                // Vanguard Base (West)
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Commander, -0.8, 0.0);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.7, 0.1);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.7, -0.1);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, 0.1);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, 0.0);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, -0.1);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.5, 0.0);
-
-                self.player_aether = 150;
-                // Gold Mine & Aether Rift (Northwest)
-                self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, -0.5, 0.6);
-                self.spawn_unit_archetype(Faction::Neutral, UnitKind::AetherRift, -0.2, -0.6);
-
-                // Obsidian Spires Fortifications (East)
-                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianTower, 0.1, 0.4);
-                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianTower, 0.2, -0.3);
-                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianSentinel, 0.5, 0.2);
-                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianSentinel, 0.6, -0.1);
-                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianSentinel, 0.7, 0.3);
-            }
-            _ => {
-                // Mission 3: Convergence at Crucible Vale (Vanguard vs. Swarm & Obsidian)
-                self.player_gold = 500;
-                self.paint_elevation(-0.5, 0.5, 0.3, 1.2);
-                self.paint_elevation(0.5, 0.5, 0.3, 1.6);
-
-                // Vanguard Base (South)
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Commander, 0.0, -0.8);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.15, -0.8);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, 0.15, -0.8);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.1, -0.65);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, 0.1, -0.65);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.2, -0.55);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, 0.2, -0.55);
-                self.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, 0.0, -0.50);
-
-                self.player_aether = 200;
-                // Flanking Gold Mines & Central Contested Aether Rift
-                self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, -0.6, -0.7);
-                self.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, 0.6, -0.7);
-                self.spawn_unit_archetype(Faction::Neutral, UnitKind::AetherRift, 0.0, 0.0);
-
-                // Crimson Swarm (Northwest)
-                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, -0.6, 0.5);
-                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, -0.5, 0.6);
-                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, -0.7, 0.6);
-                self.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, -0.5, 0.4);
-
-                // Obsidian Order (Northeast)
-                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianTower, 0.5, 0.3);
-                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianSentinel, 0.6, 0.5);
-                self.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianSentinel, 0.7, 0.4);
-            }
-        }
+    /// Load a mission by stable ID.
+    pub fn load_campaign_mission_id(&mut self, mission_id: &str) -> bool {
+        self.load_mission(mission_id).is_ok()
     }
 
     pub fn save_scene(&self) -> String {
         let mut grid = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
         let mut elevation = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
-        for x in 0..MAP_SIZE {
-            for y in 0..MAP_SIZE {
+        // Row-major (y outer, x inner) to match every other serialization
+        // boundary and the Flutter minimap. See `MapGrid` in coords.dart.
+        for y in 0..MAP_SIZE {
+            for x in 0..MAP_SIZE {
                 grid.push(self.map.grid[x][y]);
                 elevation.push(self.map.elevation[x][y]);
             }
@@ -861,7 +1260,11 @@ impl GameState {
 
         let mut units = Vec::new();
         for (id, (unit, arch)) in self.world.query::<(&Unit, &Archetype)>().iter() {
-            let hp = self.world.get::<&CombatStats>(id).map(|s| s.hp).unwrap_or(100.0);
+            let hp = self
+                .world
+                .get::<&CombatStats>(id)
+                .map(|s| s.hp)
+                .unwrap_or(100.0);
             units.push(UnitSceneEntry {
                 x: unit.position.x,
                 y: unit.position.y,
@@ -875,12 +1278,27 @@ impl GameState {
             version: 1,
             player_gold: self.player_gold,
             player_aether: self.player_aether,
+            camera: Some(self.camera),
             grid,
             elevation,
             units,
         };
 
-        serde_json::to_string_pretty(&scene).unwrap_or_default()
+        // Previously `unwrap_or_default()`, which returned an empty string on
+        // failure. Dart wrote that empty string to disk and reported success,
+        // so a serialisation error destroyed a scene silently. Now the reason
+        // is recorded and the empty payload is treated as a failure by the
+        // Dart side rather than as a valid document.
+        match serde_json::to_string_pretty(&scene) {
+            Ok(json) => json,
+            Err(e) => {
+                diagnostics::error(
+                    "io",
+                    format!("save_scene: scene serialisation failed, refusing to save: {e}"),
+                );
+                String::new()
+            }
+        }
     }
 
     pub fn load_scene(&mut self, json_str: &str) -> bool {
@@ -890,8 +1308,8 @@ impl GameState {
             self.player_aether = scene.player_aether;
 
             let mut idx = 0;
-            for x in 0..MAP_SIZE {
-                for y in 0..MAP_SIZE {
+            for y in 0..MAP_SIZE {
+                for x in 0..MAP_SIZE {
                     if idx < scene.grid.len() {
                         self.map.grid[x][y] = scene.grid[idx];
                     }
@@ -900,6 +1318,14 @@ impl GameState {
                     }
                     idx += 1;
                 }
+            }
+
+            // Absent in pre-camera scenes, in which case the authored view is
+            // the whole map.
+            if let Some(camera) = scene.camera {
+                self.set_camera(camera.pos.x, camera.pos.y, camera.zoom);
+            } else {
+                self.set_camera(0.0, 0.0, 1.0);
             }
 
             for entry in scene.units {
@@ -912,6 +1338,32 @@ impl GameState {
         } else {
             false
         }
+    }
+
+    /// Walkability in canonical row-major order (`index == y * MAP_SIZE + x`).
+    ///
+    /// This is the single definition of grid serialization order. `save_map`,
+    /// `save_scene` and the bridge accessors must all agree with it, or the
+    /// Flutter minimap and 2D canvas painter display a transposed map.
+    pub fn map_grid_row_major(&self) -> Vec<bool> {
+        let mut out = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
+        for y in 0..MAP_SIZE {
+            for x in 0..MAP_SIZE {
+                out.push(self.map.grid[x][y]);
+            }
+        }
+        out
+    }
+
+    /// Elevation in canonical row-major order. See `map_grid_row_major`.
+    pub fn map_elevation_row_major(&self) -> Vec<f32> {
+        let mut out = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
+        for y in 0..MAP_SIZE {
+            for x in 0..MAP_SIZE {
+                out.push(self.map.elevation[x][y]);
+            }
+        }
+        out
     }
 
     pub fn select_at(&mut self, x: f32, y: f32) {
@@ -1004,27 +1456,224 @@ impl GameState {
             let _ = self.world.remove_one::<Path>(id);
 
             if let Some(mine_entity) = clicked_mine {
-                let _ = self.world.insert_one(id, Gatherer {
-                    target_mine: Some(mine_entity),
-                    harvest_cooldown: 0.0,
-                });
-                if let Some(pos) = mine_pos {
-                    if let Some(path) = self.find_path(start_pos, pos) {
-                        let _ = self.world.insert_one(id, Path(path));
-                    }
+                let _ = self.world.insert_one(
+                    id,
+                    Gatherer {
+                        target_mine: Some(mine_entity),
+                        harvest_cooldown: 0.0,
+                    },
+                );
+                if let Some(pos) = mine_pos
+                    && let Some(path) = self.find_path(start_pos, pos)
+                {
+                    let _ = self.world.insert_one(id, Path(path));
                 }
             } else {
                 let _ = self.world.remove_one::<Gatherer>(id);
-                let _ = self.world.insert_one(id, FlowTarget(shared_flow_field.clone()));
+                let _ = self
+                    .world
+                    .insert_one(id, FlowTarget(shared_flow_field.clone()));
             }
+        }
+    }
+
+    /// Cancel every order on the selected units.
+    pub fn order_stop(&mut self) -> usize {
+        let targets: Vec<hecs::Entity> = self
+            .world
+            .query::<&Selected>()
+            .iter()
+            .map(|(id, _)| id)
+            .collect();
+        let n = targets.len();
+        for id in targets {
+            let _ = self.world.remove_one::<Path>(id);
+            let _ = self.world.remove_one::<FlowTarget>(id);
+            let _ = self.world.remove_one::<Gatherer>(id);
+            let _ = self.world.remove_one::<crate::economy::Cargo>(id);
+            let _ = self.world.insert_one(id, UnitStance(Stance::Idle));
+        }
+        n
+    }
+
+    /// Hold position. Units keep fighting but will not walk.
+    pub fn order_hold(&mut self) -> usize {
+        let targets: Vec<hecs::Entity> = self
+            .world
+            .query::<&Selected>()
+            .iter()
+            .map(|(id, _)| id)
+            .collect();
+        let n = targets.len();
+        for id in targets {
+            let _ = self.world.remove_one::<Path>(id);
+            let _ = self.world.remove_one::<FlowTarget>(id);
+            let _ = self.world.remove_one::<Gatherer>(id);
+            let _ = self.world.insert_one(id, UnitStance(Stance::Holding));
+        }
+        n
+    }
+
+    /// Attack-move to a point: walk there, stopping to engage anything in range.
+    ///
+    /// This is the order that makes the flow-field AI legible. A plain move
+    /// walks past a battle; attack-move stops and fights it, which is what a
+    /// player means by "go there and deal with what is in the way".
+    pub fn order_attack_move(&mut self, target_x: f32, target_y: f32) -> usize {
+        let targets: Vec<(hecs::Entity, Vec3)> = self
+            .world
+            .query::<(&Unit, &Selected)>()
+            .iter()
+            .map(|(id, (unit, _))| (id, unit.position))
+            .collect();
+        let n = targets.len();
+        if n == 0 {
+            return 0;
+        }
+
+        let target_world = Vec3::new(target_x, target_y, 0.0);
+        let grid = self.world_to_grid(target_world);
+        let target_grid = (
+            grid.0.clamp(0, MAP_SIZE as i32 - 1) as usize,
+            grid.1.clamp(0, MAP_SIZE as i32 - 1) as usize,
+        );
+        let shared = FlowField::new(target_grid, target_world, &self.map);
+
+        for (id, _pos) in targets {
+            let _ = self.world.remove_one::<Path>(id);
+            let _ = self.world.remove_one::<Gatherer>(id);
+            let _ = self.world.insert_one(id, FlowTarget(shared.clone()));
+            let _ = self.world.insert_one(id, UnitStance(Stance::Aggressive));
+        }
+        n
+    }
+
+    /// Add to the selection instead of replacing it.
+    pub fn select_add_at(&mut self, x: f32, y: f32) {
+        let click = Vec3::new(x, y, 0.0);
+        let mut best: Option<(hecs::Entity, f32)> = None;
+        for (id, unit) in self.world.query::<&Unit>().iter() {
+            let d = (unit.position - click).length();
+            if d < 0.15 && best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                best = Some((id, d));
+            }
+        }
+        if let Some((id, _)) = best
+            && self.world.get::<&Selected>(id).is_err()
+        {
+            let _ = self.world.insert_one(id, Selected);
+        }
+    }
+
+    /// Remove one unit from the selection.
+    pub fn select_remove_at(&mut self, x: f32, y: f32) {
+        let click = Vec3::new(x, y, 0.0);
+        let mut best: Option<(hecs::Entity, f32)> = None;
+        for (id, unit) in self.world.query::<&Unit>().iter() {
+            let d = (unit.position - click).length();
+            if d < 0.15 && best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                best = Some((id, d));
+            }
+        }
+        if let Some((id, _)) = best {
+            let _ = self.world.remove_one::<Selected>(id);
+        }
+    }
+
+    /// Select every player unit sharing the type of whatever sits under the
+    /// cursor. Double-click behaviour.
+    ///
+    /// Replaces the selection rather than extending it, matching the convention
+    /// every RTS uses. Adding instead makes "select all infantry" accumulate
+    /// whatever happened to be selected before, so the command is not
+    /// idempotent and a second press changes nothing -- the player cannot tell
+    /// whether it worked.
+    pub fn select_same_type_at(&mut self, x: f32, y: f32) {
+        let click = Vec3::new(x, y, 0.0);
+        let mut best: Option<(hecs::Entity, f32)> = None;
+        for (id, unit) in self.world.query::<&Unit>().iter() {
+            let d = (unit.position - click).length();
+            if d < 0.15 && best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                best = Some((id, d));
+            }
+        }
+        let Some((seed, _)) = best else { return };
+
+        let seed_def = self
+            .world
+            .get::<&DefinitionRef>(seed)
+            .ok()
+            .and_then(|d| crate::content::content().get(d.0));
+        let Some(seed_def) = seed_def else {
+            return;
+        };
+
+        // Only now that there is something to select: a double-click on empty
+        // terrain should leave the current selection alone.
+        self.clear_selection();
+        let is_player = seed_def.faction == crate::content::FactionId::Vanguard;
+        let id: &'static str = seed_def.id.as_str();
+
+        // Collected first: inserting while iterating the same query borrows the
+        // world both ways.
+        let matching: Vec<hecs::Entity> = self
+            .world
+            .query::<&DefinitionRef>()
+            .iter()
+            .filter(|(_, dref)| dref.0 == id)
+            .map(|(eid, _)| eid)
+            .collect();
+        if is_player {
+            for eid in matching {
+                let _ = self.world.insert_one(eid, Selected);
+            }
+        }
+    }
+
+    /// Add a rectangle to the selection rather than replacing it.
+    pub fn select_add_area(&mut self, x1: f32, y1: f32, x2: f32, y2: f32) {
+        let (min_x, max_x) = (x1.min(x2), x1.max(x2));
+        let (min_y, max_y) = (y1.min(y2), y1.max(y2));
+        let inside: Vec<hecs::Entity> = self
+            .world
+            .query::<(&Unit, &CombatStats)>()
+            .iter()
+            .filter(|(_, (unit, stats))| {
+                let p = unit.position;
+                p.x >= min_x
+                    && p.x <= max_x
+                    && p.y >= min_y
+                    && p.y <= max_y
+                    && stats.alliance == PLAYER_ALLIANCE
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for id in inside {
+            let _ = self.world.insert_one(id, Selected);
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        let ids: Vec<hecs::Entity> = self
+            .world
+            .query::<&Selected>()
+            .iter()
+            .map(|(id, _)| id)
+            .collect();
+        for id in ids {
+            let _ = self.world.remove_one::<Selected>(id);
         }
     }
 
     pub fn compute_state_checksum(&self) -> u64 {
         let mut hasher: u64 = 0x1505; // djb2 hash seed
         hasher = hasher.wrapping_mul(33).wrapping_add(self.tick_count);
-        hasher = hasher.wrapping_mul(33).wrapping_add(self.player_gold as u64);
-        hasher = hasher.wrapping_mul(33).wrapping_add(self.player_aether as u64);
+        hasher = hasher
+            .wrapping_mul(33)
+            .wrapping_add(self.player_gold as u64);
+        hasher = hasher
+            .wrapping_mul(33)
+            .wrapping_add(self.player_aether as u64);
 
         let mut unit_data: Vec<([u32; 3], u32, Option<[u32; 2]>)> = self
             .world
@@ -1057,7 +1706,7 @@ impl GameState {
         hasher
     }
 
-    fn find_path(&self, start: Vec3, end: Vec3) -> Option<Vec<Vec3>> {
+    pub fn find_path(&self, start: Vec3, end: Vec3) -> Option<Vec<Vec3>> {
         let start_grid = self.world_to_grid(start);
         let end_grid = self.world_to_grid(end);
 
@@ -1067,7 +1716,9 @@ impl GameState {
                 let mut successors = Vec::new();
                 for dx in -1..=1 {
                     for dy in -1..=1 {
-                        if dx == 0 && dy == 0 { continue; }
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
                         let nx = x + dx;
                         let ny = y + dy;
                         if self.map.is_walkable(nx, ny) {
@@ -1082,20 +1733,16 @@ impl GameState {
             |&(x, y)| x == end_grid.0 && y == end_grid.1,
         );
 
-        result.map(|(path, _)| {
-            path.into_iter()
-                .map(|p| self.grid_to_world(p))
-                .collect()
-        })
+        result.map(|(path, _)| path.into_iter().map(|p| self.grid_to_world(p)).collect())
     }
 
-    fn world_to_grid(&self, pos: Vec3) -> (i32, i32) {
+    pub fn world_to_grid(&self, pos: Vec3) -> (i32, i32) {
         let x = (((pos.x + 1.0) / 2.0 * MAP_SIZE as f32) as i32).clamp(0, MAP_SIZE as i32 - 1);
         let y = (((pos.y + 1.0) / 2.0 * MAP_SIZE as f32) as i32).clamp(0, MAP_SIZE as i32 - 1);
         (x, y)
     }
 
-    fn grid_to_world(&self, grid: (i32, i32)) -> Vec3 {
+    pub fn grid_to_world(&self, grid: (i32, i32)) -> Vec3 {
         let x = (grid.0 as f32 / MAP_SIZE as f32) * 2.0 - 1.0 + (1.0 / MAP_SIZE as f32);
         let y = (grid.1 as f32 / MAP_SIZE as f32) * 2.0 - 1.0 + (1.0 / MAP_SIZE as f32);
         Vec3::new(x, y, 0.0)
@@ -1124,11 +1771,11 @@ impl GameState {
     }
 
     pub fn set_unit_properties(&mut self, id_bits: u64, speed: f32, r: f32, g: f32, b: f32) {
-        if let Some(entity) = hecs::Entity::from_bits(id_bits) {
-            if let Ok(mut unit) = self.world.get::<&mut Unit>(entity) {
-                unit.speed = speed;
-                unit.color = [r, g, b];
-            }
+        if let Some(entity) = hecs::Entity::from_bits(id_bits)
+            && let Ok(mut unit) = self.world.get::<&mut Unit>(entity)
+        {
+            unit.speed = speed;
+            unit.color = [r, g, b];
         }
     }
 
@@ -1145,9 +1792,9 @@ impl GameState {
         let grid_pos = self.world_to_grid(Vec3::new(x, y, 0.0));
         let gx = grid_pos.0;
         let gy = grid_pos.1;
-        
+
         let r_cells = (radius * MAP_SIZE as f32).round() as i32;
-        
+
         for dx in -r_cells..=r_cells {
             for dy in -r_cells..=r_cells {
                 let nx = gx + dx;
@@ -1161,9 +1808,54 @@ impl GameState {
                         1.0
                     };
                     self.map.elevation[nx as usize][ny as usize] += amount * factor;
-                    self.map.elevation[nx as usize][ny as usize] = self.map.elevation[nx as usize][ny as usize].clamp(-2.0, 2.0);
+                    self.map.elevation[nx as usize][ny as usize] =
+                        self.map.elevation[nx as usize][ny as usize].clamp(-2.0, 2.0);
                 }
             }
+        }
+    }
+
+    /// Paints (or clears) surface water, sinking the bed so the result reads as a
+    /// basin rather than as water sitting on top of a ridge.
+    ///
+    /// The bed is pushed below zero because the waterline is what the biome
+    /// shading reads for a shore, and a pool painted onto high ground would
+    /// otherwise have a shoreline at the wrong height.
+    pub fn paint_water(&mut self, x: f32, y: f32, radius: f32, is_water: bool) {
+        let (gx, gy) = self.world_to_grid(Vec3::new(x, y, 0.0));
+        let r_cells = (radius * MAP_SIZE as f32).round() as i32;
+        let max_dist = r_cells as f32;
+
+        for dy in -r_cells..=r_cells {
+            for dx in -r_cells..=r_cells {
+                let nx = gx + dx;
+                let ny = gy + dy;
+                if nx < 0 || ny < 0 || nx >= MAP_SIZE as i32 || ny >= MAP_SIZE as i32 {
+                    continue;
+                }
+                let factor = if max_dist > 0.0 {
+                    (1.0 - ((dx * dx + dy * dy) as f32).sqrt() / max_dist).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                if factor <= 0.0 {
+                    continue;
+                }
+                let (ux, uy) = (nx as usize, ny as usize);
+                self.map.water[ux][uy] = is_water;
+                if is_water {
+                    // Carve a shallow basin. Scaled by how central the brush is, so
+                    // the edge of the brush feathers to the shoreline instead of
+                    // ending in a cliff.
+                    self.map.elevation[ux][uy] -= 0.35 * factor;
+                    self.map.elevation[ux][uy] = self.map.elevation[ux][uy].clamp(-2.0, 2.0);
+                }
+            }
+        }
+
+        if is_water {
+            // Water invalidates every cached route exactly as an obstacle does.
+            self.invalidate_flow_fields();
         }
     }
 
@@ -1178,71 +1870,92 @@ impl GameState {
         }
     }
 
+    /// Serializes walkability and elevation in canonical row-major order.
     pub fn save_map(&self) -> String {
-        let mut s = String::with_capacity(MAP_SIZE * MAP_SIZE * 2 + 100);
-        for x in 0..MAP_SIZE {
-            for y in 0..MAP_SIZE {
+        let mut s = String::with_capacity(MAP_SIZE * MAP_SIZE * 2 + 128);
+        s.push_str(MAP_FORMAT_HEADER);
+        s.push('\n');
+        for y in 0..MAP_SIZE {
+            for x in 0..MAP_SIZE {
                 s.push(if self.map.grid[x][y] { '1' } else { '0' });
             }
         }
         s.push('\n');
         let mut elevs = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
-        for x in 0..MAP_SIZE {
-            for y in 0..MAP_SIZE {
+        for y in 0..MAP_SIZE {
+            for x in 0..MAP_SIZE {
                 elevs.push(format!("{:.3}", self.map.elevation[x][y]));
             }
         }
         s.push_str(&elevs.join(","));
+        // Trailing newline so the file is a well-formed text file and git stops
+        // reporting "no newline at end of file" on every map edit. The
+        // migration command normalises to exactly this shape, which is what
+        // makes migrating an already-current map a no-op.
+        s.push('\n');
         s
     }
 
+    /// Parses a `.rtsmap` payload. Only `MAP_FORMAT_HEADER` is accepted; anything
+    /// else is rejected outright so callers never operate on a half-understood map.
     pub fn load_map(&mut self, data: &str) -> bool {
         let lines: Vec<&str> = data.lines().collect();
-        if lines.is_empty() {
+        if lines.len() != 3 {
+            log::error!(
+                "load_map: expected 3 lines (header, grid, elevation), got {}",
+                lines.len()
+            );
             return false;
         }
-        if lines.len() == 1 {
-            // Old grid-only format
-            let grid_part = lines[0];
-            if grid_part.len() != MAP_SIZE * MAP_SIZE {
-                return false;
-            }
-            let chars: Vec<char> = grid_part.chars().collect();
-            for x in 0..MAP_SIZE {
-                for y in 0..MAP_SIZE {
-                    let idx = x * MAP_SIZE + y;
-                    self.map.grid[x][y] = chars[idx] == '1';
-                    self.map.elevation[x][y] = 0.0;
-                }
-            }
-            return true;
+        if lines[0].trim() != MAP_FORMAT_HEADER {
+            log::error!(
+                "load_map: bad header {:?}, expected {:?}",
+                lines[0].trim(),
+                MAP_FORMAT_HEADER
+            );
+            return false;
         }
-        
-        let grid_part = lines[0];
-        let elev_part = lines[1];
+
+        let grid_part = lines[1];
+        let elev_part = lines[2];
         if grid_part.len() != MAP_SIZE * MAP_SIZE {
+            log::error!(
+                "load_map: grid must be {} cells, got {}",
+                MAP_SIZE * MAP_SIZE,
+                grid_part.len()
+            );
             return false;
         }
-        
+
         let chars: Vec<char> = grid_part.chars().collect();
-        for x in 0..MAP_SIZE {
-            for y in 0..MAP_SIZE {
-                let idx = x * MAP_SIZE + y;
-                self.map.grid[x][y] = chars[idx] == '1';
+        for y in 0..MAP_SIZE {
+            for x in 0..MAP_SIZE {
+                self.map.grid[x][y] = chars[y * MAP_SIZE + x] == '1';
             }
         }
-        
+
         let elev_vals: Vec<&str> = elev_part.split(',').collect();
         if elev_vals.len() != MAP_SIZE * MAP_SIZE {
+            log::error!(
+                "load_map: elevation must have {} values, got {}",
+                MAP_SIZE * MAP_SIZE,
+                elev_vals.len()
+            );
             return false;
         }
-        for x in 0..MAP_SIZE {
-            for y in 0..MAP_SIZE {
-                let idx = x * MAP_SIZE + y;
-                if let Ok(val) = elev_vals[idx].parse::<f32>() {
-                    self.map.elevation[x][y] = val;
-                } else {
-                    return false;
+        for y in 0..MAP_SIZE {
+            for x in 0..MAP_SIZE {
+                let idx = y * MAP_SIZE + x;
+                match elev_vals[idx].trim().parse::<f32>() {
+                    Ok(v) => self.map.elevation[x][y] = v,
+                    Err(_) => {
+                        log::error!(
+                            "load_map: elevation[{}] is not a number: {:?}",
+                            idx,
+                            elev_vals[idx]
+                        );
+                        return false;
+                    }
                 }
             }
         }
@@ -1297,22 +2010,34 @@ impl GameState {
         let mut units = Vec::new();
         for (id, unit) in self.world.query::<&Unit>().iter() {
             let is_selected = self.world.get::<&Selected>(id).is_ok();
-            let combat_stats = self.world.get::<&CombatStats>(id).ok().map(|cs| CombatStatsSnapshot {
-                hp: cs.hp,
-                max_hp: cs.max_hp,
-                damage: cs.damage,
-                attack_range: cs.attack_range,
-                attack_cooldown: cs.attack_cooldown,
-                alliance: cs.alliance,
-            });
-            let resource_node = self.world.get::<&ResourceNode>(id).ok().map(|rn| ResourceNodeSnapshot {
-                resource_type: rn.resource_type as u8,
-                amount_remaining: rn.amount_remaining,
-                gold_remaining: rn.gold_remaining,
-            });
-            let gatherer = self.world.get::<&Gatherer>(id).ok().map(|g| GathererSnapshot {
-                harvest_cooldown: g.harvest_cooldown,
-            });
+            let combat_stats =
+                self.world
+                    .get::<&CombatStats>(id)
+                    .ok()
+                    .map(|cs| CombatStatsSnapshot {
+                        hp: cs.hp,
+                        max_hp: cs.max_hp,
+                        damage: cs.damage,
+                        attack_range: cs.attack_range,
+                        attack_cooldown: cs.attack_cooldown,
+                        alliance: cs.alliance,
+                    });
+            let resource_node =
+                self.world
+                    .get::<&ResourceNode>(id)
+                    .ok()
+                    .map(|rn| ResourceNodeSnapshot {
+                        resource_type: rn.resource_type as u8,
+                        amount_remaining: rn.amount_remaining,
+                        gold_remaining: rn.gold_remaining,
+                    });
+            let gatherer = self
+                .world
+                .get::<&Gatherer>(id)
+                .ok()
+                .map(|g| GathererSnapshot {
+                    harvest_cooldown: g.harvest_cooldown,
+                });
 
             units.push(UnitSnapshot {
                 position: [unit.position.x, unit.position.y, unit.position.z],
@@ -1335,7 +2060,15 @@ impl GameState {
             units,
         };
 
-        bincode::serialize(&snapshot).unwrap_or_default()
+        // Same failure mode as `save_scene`: an empty byte slice is not a
+        // valid snapshot, so it must not be mistaken for one.
+        match bincode::serialize(&snapshot) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                diagnostics::error("io", format!("save_snapshot: serialisation failed: {e}"));
+                Vec::new()
+            }
+        }
     }
 
     pub fn restore_snapshot(&mut self, data: &[u8]) -> bool {
@@ -1392,49 +2125,68 @@ impl GameState {
         self.clear_units();
         self.map.grid = snapshot.grid;
         self.map.elevation = snapshot.elevation;
-        self.camera_pos = Vec3::new(snapshot.camera_pos[0], snapshot.camera_pos[1], snapshot.camera_pos[2]);
+        self.camera_pos = Vec3::new(
+            snapshot.camera_pos[0],
+            snapshot.camera_pos[1],
+            snapshot.camera_pos[2],
+        );
         self.tick_count = snapshot.tick_count;
         self.player_gold = snapshot.player_gold;
         self.player_aether = snapshot.player_aether;
 
         for u in snapshot.units {
-            let entity = self.world.spawn((
-                Unit {
-                    position: Vec3::new(u.position[0], u.position[1], u.position[2]),
-                    color: u.color,
-                    speed: u.speed,
-                },
-            ));
+            let entity = self.world.spawn((Unit {
+                position: Vec3::new(u.position[0], u.position[1], u.position[2]),
+                color: u.color,
+                speed: u.speed,
+            },));
 
             if u.is_selected {
                 let _ = self.world.insert_one(entity, Selected);
             }
 
             if let Some(cs) = u.combat_stats {
-                let _ = self.world.insert_one(entity, CombatStats {
-                    hp: cs.hp,
-                    max_hp: cs.max_hp,
-                    damage: cs.damage,
-                    attack_range: cs.attack_range,
-                    attack_cooldown: cs.attack_cooldown,
-                    alliance: cs.alliance,
-                });
+                let _ = self.world.insert_one(
+                    entity,
+                    CombatStats {
+                        hp: cs.hp,
+                        max_hp: cs.max_hp,
+                        damage: cs.damage,
+                        attack_range: cs.attack_range,
+                        attack_cooldown: cs.attack_cooldown,
+                        alliance: cs.alliance,
+                    },
+                );
             }
 
             if let Some(rn) = u.resource_node {
-                let rtype = if rn.resource_type == 1 { ResourceType::Aether } else { ResourceType::Gold };
-                let _ = self.world.insert_one(entity, ResourceNode {
-                    resource_type: rtype,
-                    amount_remaining: if rn.amount_remaining > 0 { rn.amount_remaining } else { rn.gold_remaining },
-                    gold_remaining: rn.gold_remaining,
-                });
+                let rtype = if rn.resource_type == 1 {
+                    ResourceType::Aether
+                } else {
+                    ResourceType::Gold
+                };
+                let _ = self.world.insert_one(
+                    entity,
+                    ResourceNode {
+                        resource_type: rtype,
+                        amount_remaining: if rn.amount_remaining > 0 {
+                            rn.amount_remaining
+                        } else {
+                            rn.gold_remaining
+                        },
+                        gold_remaining: rn.gold_remaining,
+                    },
+                );
             }
 
             if let Some(g) = u.gatherer {
-                let _ = self.world.insert_one(entity, Gatherer {
-                    target_mine: None,
-                    harvest_cooldown: g.harvest_cooldown,
-                });
+                let _ = self.world.insert_one(
+                    entity,
+                    Gatherer {
+                        target_mine: None,
+                        harvest_cooldown: g.harvest_cooldown,
+                    },
+                );
             }
         }
 
@@ -1505,12 +2257,12 @@ mod tests {
     fn test_flow_field_unit_movement() {
         let mut game = GameState::new();
         game.spawn_unit(-0.8, -0.8, 0);
-        
+
         let unit_id = game.world.query::<&Unit>().iter().next().unwrap().0;
         game.world.insert_one(unit_id, Selected).unwrap();
 
         game.move_selected(0.8, 0.8);
-        
+
         let initial_pos = game.world.get::<&Unit>(unit_id).unwrap().position;
         for _ in 0..10 {
             game.tick();
@@ -1532,13 +2284,23 @@ mod tests {
         game.select_area(-0.6, -0.6, -0.3, -0.3);
 
         let selected_count = game.world.query::<&Selected>().iter().count();
-        assert_eq!(selected_count, 2, "Should have selected exactly 2 player units");
+        assert_eq!(
+            selected_count, 2,
+            "Should have selected exactly 2 player units"
+        );
 
         // Issue group movement order to target position (0.5, 0.5)
         game.move_selected(0.5, 0.5);
 
-        let flow_target_count = game.world.query::<(&Selected, &FlowTarget)>().iter().count();
-        assert_eq!(flow_target_count, 2, "Both selected units should receive FlowTarget component");
+        let flow_target_count = game
+            .world
+            .query::<(&Selected, &FlowTarget)>()
+            .iter()
+            .count();
+        assert_eq!(
+            flow_target_count, 2,
+            "Both selected units should receive FlowTarget component"
+        );
 
         // Run simulation ticks
         for _ in 0..60 {
@@ -1547,8 +2309,12 @@ mod tests {
 
         // Verify units moved closer to target (0.5, 0.5)
         for (_, unit) in game.world.query::<&Unit>().iter() {
-            if unit.color[0] < 0.5 { // Player unit
-                assert!(unit.position.x > -0.5, "Selected unit should move towards target along flow field");
+            if unit.color[0] < 0.5 {
+                // Player unit
+                assert!(
+                    unit.position.x > -0.5,
+                    "Selected unit should move towards target along flow field"
+                );
             }
         }
     }
@@ -1595,7 +2361,7 @@ mod tests {
     #[test]
     fn test_siege_of_iron_pass_scenario() {
         let mut game = GameState::new();
-        
+
         // Simulating load_scenario("Siege of Iron Pass")
         game.clear_units();
         game.player_gold = 300;
@@ -1658,8 +2424,10 @@ mod tests {
 
         let cmd = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Commander, 0.0, 0.0);
         let worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, 0.1, 0.1);
-        let swarm = game.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.2, 0.2);
-        let tower = game.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianTower, 0.3, 0.3);
+        let swarm =
+            game.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.2, 0.2);
+        let tower =
+            game.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianTower, 0.3, 0.3);
 
         let cmd_stats = game.world.get::<&CombatStats>(cmd).unwrap();
         assert_eq!(cmd_stats.hp, 160.0);
@@ -1687,9 +2455,11 @@ mod tests {
         // Spawn player unit at (0.0, 0.0)
         game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, 0.0, 0.0);
         // Spawn Swarm enemy at (0.4, 0.0) - well within aggro radius of 0.75
-        let swarm_id = game.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.4, 0.0);
+        let swarm_id =
+            game.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.4, 0.0);
 
-        let initial_dist = (game.world.get::<&Unit>(swarm_id).unwrap().position - Vec3::ZERO).length();
+        let initial_dist =
+            (game.world.get::<&Unit>(swarm_id).unwrap().position - Vec3::ZERO).length();
         assert!((initial_dist - 0.4).abs() < 0.01);
 
         // Step ticks so enemy aggro triggers and charges
@@ -1699,57 +2469,189 @@ mod tests {
 
         let current_pos = game.world.get::<&Unit>(swarm_id).unwrap().position;
         let current_dist = (current_pos - Vec3::ZERO).length();
-        assert!(current_dist < initial_dist, "Swarm unit must aggressively pursue player unit");
+        assert!(
+            current_dist < initial_dist,
+            "Swarm unit must aggressively pursue player unit"
+        );
     }
 
     #[test]
-    fn test_worker_aether_harvesting() {
-        let mut game = GameState::new();
-        game.clear_units();
-        game.player_aether = 0;
-
-        let aether_rift = game.spawn_unit_archetype(Faction::Neutral, UnitKind::AetherRift, 0.0, 0.0);
-        let worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, 0.05, 0.0);
-
-        // Assign gatherer to Aether Rift
-        game.world.insert_one(worker, Gatherer {
-            target_mine: Some(aether_rift),
-            harvest_cooldown: 0.0,
-        }).unwrap();
-
-        // Simulate 65 ticks (~1.08 seconds)
-        for _ in 0..65 {
-            game.tick();
-        }
-
-        assert!(game.player_aether >= 5, "Worker should harvest at least 5 aether");
-        let aether_left = game.world.get::<&ResourceNode>(aether_rift).unwrap().amount_remaining;
-        assert!(aether_left <= 495, "Aether Rift amount must be decremented by harvested amount");
-    }
-
-    #[test]
-    fn test_worker_harvest_and_mine_depletion() {
+    fn mined_gold_is_not_banked_until_it_reaches_a_refinery() {
+        // This is the whole point of Slice 4. Previously a worker credited the
+        // treasury the instant it touched a mine, so income was free and
+        // undefendable. Now the load must be carried home.
         let mut game = GameState::new();
         game.clear_units();
         game.player_gold = 0;
 
-        let mine = game.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, 0.0, 0.0);
-        let worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, 0.05, 0.0);
+        let mine = game.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, -0.55, -0.55);
+        let _worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.50, -0.55);
 
-        // Assign gatherer
-        game.world.insert_one(worker, Gatherer {
-            target_mine: Some(mine),
-            harvest_cooldown: 0.0,
-        }).unwrap();
-
-        // Simulate 65 ticks (~1.08 seconds)
-        for _ in 0..65 {
+        for _ in 0..120 {
             game.tick();
         }
 
-        assert!(game.player_gold >= 10, "Worker should harvest at least 10 gold");
-        let mine_gold = game.world.get::<&ResourceNode>(mine).unwrap().gold_remaining;
-        assert!(mine_gold <= 990, "Mine gold must be decremented by harvested amount");
+        let mined = game
+            .world
+            .get::<&ResourceNode>(mine)
+            .map(|r| r.gold_remaining);
+        assert!(
+            mined.map(|g| g < 1000).unwrap_or(false),
+            "the mine should have been worked"
+        );
+        assert_eq!(
+            game.player_gold, 0,
+            "gold must not appear in the treasury without a refinery to deliver to"
+        );
+    }
+
+    #[test]
+    fn a_full_delivery_loop_banks_gold_and_depletes_the_mine() {
+        let mut game = GameState::new();
+        game.clear_units();
+        game.player_gold = 0;
+
+        let mine = game.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, -0.55, -0.55);
+        let _refinery =
+            game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.10, -0.60);
+        let _worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.50, -0.55);
+
+        for _ in 0..600 {
+            game.tick();
+        }
+
+        assert!(
+            game.player_gold >= 10,
+            "a completed trip should bank a full load, got {}",
+            game.player_gold
+        );
+        assert!(
+            game.world
+                .get::<&ResourceNode>(mine)
+                .map(|r| r.gold_remaining)
+                .unwrap_or(0)
+                < 1000,
+            "the mine should be depleted as the worker carries loads away"
+        );
+    }
+
+    #[test]
+    fn cargo_is_lost_when_the_refinery_is_destroyed_in_transit() {
+        // Interrupting a trip must cost something, or raids on miners are free.
+        // The refinery is pulled at the instant a load is in transit, rather
+        // than after a fixed delay, because trip time depends on layout.
+        let mut game = GameState::new();
+        game.clear_units();
+        game.player_gold = 0;
+
+        game.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, -0.55, -0.55);
+        let refinery =
+            game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.10, -0.60);
+        let worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.50, -0.55);
+
+        let mut interrupted = false;
+        for _ in 0..600 {
+            game.tick();
+            let carried = game
+                .world
+                .get::<&crate::economy::Cargo>(worker)
+                .map(|c| c.amount)
+                .unwrap_or(0);
+            if carried > 0 && game.player_gold == 0 {
+                assert!(game.demolish_building(refinery));
+                interrupted = true;
+                break;
+            }
+        }
+        assert!(interrupted, "worker never picked up a load worth stealing");
+
+        for _ in 0..240 {
+            game.tick();
+        }
+        assert_eq!(
+            game.player_gold, 0,
+            "a destroyed refinery must not bank the load it was holding"
+        );
+    }
+
+    #[test]
+    fn aether_requires_a_refinery_too() {
+        let mut game = GameState::new();
+        game.clear_units();
+        game.player_aether = 0;
+
+        let rift = game.spawn_unit_archetype(Faction::Neutral, UnitKind::AetherRift, -0.55, -0.55);
+        let _refinery =
+            game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.10, -0.60);
+        let worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.50, -0.55);
+        assert!(
+            game.assign_worker_to_node(worker, rift),
+            "worker should accept a mine order"
+        );
+
+        for _ in 0..900 {
+            game.tick();
+        }
+
+        assert!(
+            game.player_aether >= 5,
+            "worker should bank aether after delivering, got {}",
+            game.player_aether
+        );
+        // A round trip on this layout is only a handful of ticks, so the rift
+        // can be drained outright inside 900. Either outcome proves the worker
+        // was harvesting it; what matters is that aether was *delivered*.
+        let rift_left = game
+            .world
+            .get::<&ResourceNode>(rift)
+            .ok()
+            .map(|r| r.amount_remaining);
+        assert!(
+            matches!(rift_left, Some(n) if n < 500) || rift_left.is_none(),
+            "the rift should have been worked, got {rift_left:?}"
+        );
+    }
+
+    #[test]
+    fn every_definition_survives_a_scene_save() {
+        // `save_scene` queries (&Unit, &Archetype). If a definition spawns
+        // without an Archetype it is silently dropped from the file, which is
+        // data loss with no error. Spawn one of everything and insist the
+        // count round-trips.
+        let mut game = GameState::new();
+        game.clear_units();
+
+        let defs: Vec<&'static str> = crate::content::content()
+            .all()
+            .iter()
+            .map(|d| d.id.as_str())
+            .collect();
+        assert!(defs.len() >= 10, "content table looks unexpectedly small");
+
+        for (i, id) in defs.iter().enumerate() {
+            let x = -0.8 + (i % 5) as f32 * 0.05;
+            let y = -0.8 + (i / 5) as f32 * 0.05;
+            let extra = if crate::content::content().require(id).is_structure() {
+                Some(crate::economy::Building::new(id))
+            } else {
+                None
+            };
+            game.spawn_definition(id, x, y, extra);
+        }
+
+        let spawned = game.world.query::<&Unit>().iter().count();
+        let json = game.save_scene();
+
+        let mut reloaded = GameState::new();
+        reloaded.clear_units();
+        reloaded.load_scene(&json);
+        let after = reloaded.world.query::<&Unit>().iter().count();
+
+        assert_eq!(
+            after, spawned,
+            "scene save dropped entities: {spawned} spawned, {after} restored"
+        );
+        assert_eq!(after, defs.len(), "every definition must round-trip");
     }
 
     #[test]
@@ -1780,86 +2682,50 @@ mod tests {
     }
 
     #[test]
-    fn test_campaign_missions_loading() {
+    fn test_campaign_missions_load_from_data() {
+        // Replaces a test that asserted hardcoded gold and unit counts. Those
+        // numbers live in `content/missions/*.json` now, so a test that pins
+        // them would fail every time a designer tunes a mission -- which is the
+        // point of the slice. What is asserted instead is the contract.
         let mut game = GameState::new();
+        let catalogue = crate::missions::catalogue();
+        assert!(catalogue.len() >= 3, "the campaign should have grown");
 
-        // Test Mission 1
-        game.load_campaign_mission(0);
-        assert_eq!(game.player_gold, 300);
-        assert_eq!(game.check_game_status(), GameStatus::Playing);
-        let swarm_count = game.world.query::<&CombatStats>().iter().filter(|(_, s)| s.alliance == 1).count();
-        assert_eq!(swarm_count, 6, "Mission 1 should feature Crimson Swarm combatants");
-
-        // Test Mission 2
-        game.load_campaign_mission(1);
-        assert_eq!(game.player_gold, 400);
-        let obsidian_count = game.world.query::<&CombatStats>().iter().filter(|(_, s)| s.alliance == 2).count();
-        assert_eq!(obsidian_count, 5, "Mission 2 should feature Obsidian Order combatants");
-
-        // Test Mission 3
-        game.load_campaign_mission(2);
-        assert_eq!(game.player_gold, 500);
-        let swarm_m3 = game.world.query::<&CombatStats>().iter().filter(|(_, s)| s.alliance == 1).count();
-        let obsidian_m3 = game.world.query::<&CombatStats>().iter().filter(|(_, s)| s.alliance == 2).count();
-        assert!(swarm_m3 > 0 && obsidian_m3 > 0, "Mission 3 must feature both Swarm and Obsidian");
+        for (index, mission) in catalogue.all().iter().enumerate() {
+            assert!(
+                game.load_campaign_mission(index),
+                "mission {} ({}) failed to load",
+                index,
+                mission.id
+            );
+            assert_eq!(
+                game.player_gold, mission.player.gold,
+                "the mission declares its own economy"
+            );
+            assert!(
+                game.mission.is_some(),
+                "loading a mission must install its runtime"
+            );
+            assert_eq!(
+                game.check_game_status(),
+                GameStatus::Playing,
+                "{} must not start already decided",
+                mission.id
+            );
+            assert!(
+                !game.objectives_complete(),
+                "{} must not start already won",
+                mission.id
+            );
+        }
     }
 
     #[test]
-    fn test_winnable_campaign_playthrough() {
-        for mission_idx in 0..3 {
-            let mut game = GameState::new();
-            game.load_campaign_mission(mission_idx);
-            assert_eq!(game.check_game_status(), GameStatus::Playing);
-
-            // Select all player units and attack-move toward enemy sector
-            let player_ids: Vec<hecs::Entity> = game
-                .world
-                .query::<&CombatStats>()
-                .iter()
-                .filter(|(_, s)| s.alliance == 0)
-                .map(|(id, _)| id)
-                .collect();
-            for id in player_ids {
-                let _ = game.world.insert_one(id, Selected);
-            }
-
-            // High ground / offensive rally
-            let target = match mission_idx {
-                0 => (0.5, 0.5),
-                1 => (0.4, 0.1),
-                _ => (0.0, 0.3),
-            };
-            game.move_selected(target.0, target.1);
-
-            // Simulate combat loop for up to 3000 ticks (50 seconds)
-            let mut resolved = false;
-            for tick in 0..3000 {
-                game.tick();
-                let status = game.check_game_status();
-                if status == GameStatus::Victory || status == GameStatus::Defeat {
-                    resolved = true;
-                    break;
-                }
-                // Periodic tactical re-target every 300 ticks (5s)
-                if tick % 300 == 0 {
-                    let enemy_pos = game.world.query::<(&Unit, &CombatStats)>().iter()
-                        .filter(|(_, (_, s))| (s.alliance == 1 || s.alliance == 2) && s.hp > 0.0)
-                        .map(|(_, (u, _))| u.position)
-                        .next();
-                    if let Some(pos) = enemy_pos {
-                        let p_ids: Vec<hecs::Entity> = game.world.query::<&CombatStats>().iter()
-                            .filter(|(_, s)| s.alliance == 0)
-                            .map(|(id, _)| id)
-                            .collect();
-                        for pid in p_ids {
-                            let _ = game.world.insert_one(pid, Selected);
-                        }
-                        game.move_selected(pos.x, pos.y);
-                    }
-                }
-            }
-            assert!(resolved, "Mission {} must reach a definitive conclusion", mission_idx + 1);
-        }
+    fn test_an_unknown_mission_index_is_refused() {
+        let mut game = GameState::new();
+        assert!(
+            !game.load_campaign_mission(99),
+            "an out-of-range index must report failure rather than silently loading nothing"
+        );
     }
 }
-

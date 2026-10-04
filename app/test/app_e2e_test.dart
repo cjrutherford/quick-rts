@@ -1,18 +1,166 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:app/src/coords.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:app/main.dart';
+import 'package:app/src/engine/game_engine.dart';
 import 'package:app/src/rust/bridge.dart/api.dart';
 import 'package:app/src/rust/bridge.dart/frb_generated.dart';
 
 class MockRustLibApi extends Fake implements RustLibApi {
-  int loadedMissionIndex = -1;
   String loadedScenarioName = "";
+  bool lastLoadSucceeded = false;
+
+  // --- economy (Slice 4) ------------------------------------------------
+  //
+  // Without these the frame loop logs an UnimplementedError on every status
+  // tick, which is noise that hides real failures.
 
   @override
-    @override
+  SupplyState crateApiGetSupplyState() =>
+      const SupplyState(cap: 10, used: 3, remaining: 7);
+
+  @override
+  List<BuildingState> crateApiGetBuildings() => const [];
+
+  @override
+  List<ProductionOption> crateApiGetBuildableStructures() => const [];
+
+  @override
+  List<ProductionOption> crateApiGetProductionOptions({required BigInt buildingBits}) =>
+      const [];
+
+  @override
+  String crateApiQueueProduction({required BigInt buildingBits, required String defId}) =>
+      '';
+
+  @override
+  bool crateApiCancelProduction({required BigInt buildingBits}) => true;
+
+  @override
+  bool crateApiSetRallyPoint({
+    required BigInt buildingBits,
+    required double x,
+    required double y,
+  }) => true;
+
+  @override
+  Placeability crateApiCheckStructurePlacement({
+    required String defId,
+    required double x,
+    required double y,
+  }) => const Placeability(allowed: true, reason: '', costGold: 0, costAether: 0);
+
+  @override
+  String crateApiPlaceStructure({
+    required String defId,
+    required double x,
+    required double y,
+  }) => '';
+
+  @override
+  bool crateApiDemolishBuilding({required BigInt buildingBits}) => true;
+
+  @override
+  bool crateApiAssignWorkerToNode({
+    required BigInt workerBits,
+    required BigInt nodeBits,
+  }) => true;
+
+  // --- camera, orders, selection (Slice 5) -----------------------------
+  //
+  // The camera is echoed back so tests can assert the clamp the engine would
+  // have applied; the mock is deliberately not cleverer than that.
+  CameraState mockCamera = const CameraState(x: 0, y: 0, zoom: 1, halfExtent: 1);
+  int orderStopCalls = 0;
+  int orderHoldCalls = 0;
+  int attackMoveCalls = 0;
+
+  CameraState _camera(double x, double y, double zoom) {
+    final half = 1.0 / zoom;
+    final limit = (1.0 - half).clamp(0.0, 1.0);
+    mockCamera = CameraState(
+      x: x.clamp(-limit, limit),
+      y: y.clamp(-limit, limit),
+      zoom: zoom.clamp(1.0, 12.0),
+      halfExtent: half,
+    );
+    return mockCamera;
+  }
+
+  @override
+  CameraState crateApiGetCamera() => mockCamera;
+
+  @override
+  CameraState crateApiSetCamera({
+    required double x,
+    required double y,
+    required double zoom,
+  }) => _camera(x, y, zoom);
+
+  @override
+  CameraState crateApiPanCamera({required double dx, required double dy}) =>
+      _camera(mockCamera.x + dx, mockCamera.y + dy, mockCamera.zoom);
+
+  @override
+  CameraState crateApiZoomCamera({
+    required double factor,
+    required double focusX,
+    required double focusY,
+  }) => _camera(mockCamera.x, mockCamera.y, mockCamera.zoom * factor);
+
+  @override
+  CameraState crateApiFocusCamera({
+    required double x,
+    required double y,
+    required double zoom,
+  }) => _camera(x, y, zoom);
+
+  @override
+  BigInt crateApiOrderStop() {
+    orderStopCalls++;
+    return BigInt.zero;
+  }
+
+  @override
+  BigInt crateApiOrderHold() {
+    orderHoldCalls++;
+    return BigInt.zero;
+  }
+
+  @override
+  BigInt crateApiOrderAttackMove({required double x, required double y}) {
+    attackMoveCalls++;
+    return BigInt.zero;
+  }
+
+  @override
+  Future<void> crateApiSelectAddAt({required double x, required double y}) async {}
+
+  @override
+  Future<void> crateApiSelectRemoveAt({required double x, required double y}) async {}
+
+  @override
+  Future<void> crateApiSelectAddArea({
+    required double x1,
+    required double y1,
+    required double x2,
+    required double y2,
+  }) async {}
+
+  @override
+  Future<void> crateApiSelectSameTypeAt({required double x, required double y}) async {}
+
+  @override
+  Future<void> crateApiClearSelection() async {}
+
+  @override
+  String crateApiSelectedStancesJson() => '[]';
+
+  @override
   Future<void> crateApiCreateRenderer({required int width, required int height}) async {}
 
   @override
@@ -29,55 +177,55 @@ class MockRustLibApi extends Fake implements RustLibApi {
 
   @override
   Future<List<UnitBridge>> crateApiGetUnitList() async => [
-        UnitBridge(
-          id: BigInt.from(1),
-          x: -0.5,
-          y: -0.5,
-          colorR: 0.2,
-          colorG: 0.8,
-          colorB: 0.2,
-          speed: 2.0,
-          isSelected: true,
-          hp: 100.0,
-          maxHp: 100.0,
-          alliance: 0,
-          goldRemaining: 0,
-          resourceType: 0,
-          resourceRemaining: 0,
-        ),
-        UnitBridge(
-          id: BigInt.from(2),
-          x: 0.4,
-          y: 0.4,
-          colorR: 0.95,
-          colorG: 0.75,
-          colorB: 0.15,
-          speed: 0.0,
-          isSelected: false,
-          hp: 1.0,
-          maxHp: 1.0,
-          alliance: 3,
-          goldRemaining: 1000,
-          resourceType: 1,
-          resourceRemaining: 1000,
-        ),
-        UnitBridge(
-          id: BigInt.from(3),
-          x: 0.0,
-          y: 0.2,
-          colorR: 0.15,
-          colorG: 0.85,
-          colorB: 0.95,
-          speed: 0.0,
-          isSelected: false,
-          hp: 1.0,
-          maxHp: 1.0,
-          alliance: 4,
-          goldRemaining: 500,
-          resourceType: 2,
-          resourceRemaining: 500,
-        ),
-      ];
+    UnitBridge(
+      id: BigInt.from(1),
+      x: -0.5,
+      y: -0.5,
+      colorR: 0.2,
+      colorG: 0.8,
+      colorB: 0.2,
+      speed: 2.0,
+      isSelected: true,
+      hp: 100.0,
+      maxHp: 100.0,
+      alliance: 0,
+      goldRemaining: 0,
+      resourceType: 0,
+      resourceRemaining: 0,
+    ),
+    UnitBridge(
+      id: BigInt.from(2),
+      x: 0.4,
+      y: 0.4,
+      colorR: 0.95,
+      colorG: 0.75,
+      colorB: 0.15,
+      speed: 0.0,
+      isSelected: false,
+      hp: 1.0,
+      maxHp: 1.0,
+      alliance: 3,
+      goldRemaining: 1000,
+      resourceType: 1,
+      resourceRemaining: 1000,
+    ),
+    UnitBridge(
+      id: BigInt.from(3),
+      x: 0.0,
+      y: 0.2,
+      colorR: 0.15,
+      colorG: 0.85,
+      colorB: 0.95,
+      speed: 0.0,
+      isSelected: false,
+      hp: 1.0,
+      maxHp: 1.0,
+      alliance: 4,
+      goldRemaining: 500,
+      resourceType: 2,
+      resourceRemaining: 500,
+    ),
+  ];
 
   @override
   Future<List<bool>> crateApiGetMapGrid() async => List.filled(400, true);
@@ -98,15 +246,14 @@ class MockRustLibApi extends Fake implements RustLibApi {
   Future<void> crateApiUpdateGame() async {}
 
   @override
-  Future<void> crateApiLoadScenario({required String scenarioName}) async {
+  Future<bool> crateApiLoadScenario({required String scenarioName}) async {
     loadedScenarioName = scenarioName;
+    lastLoadSucceeded = true;
+    return true;
   }
 
   @override
-  bool crateApiLoadCampaignMission({required int missionIndex}) {
-    loadedMissionIndex = missionIndex;
-    return true;
-  }
+  bool crateApiLoadCampaignMission({required int missionIndex}) => true;
 
   @override
   String crateApiSaveScene() => '{"version":1,"player_gold":500,"player_aether":150}';
@@ -122,27 +269,46 @@ void main() {
         const Offset(384, 288),
         const Size(768, 576),
         const Offset(0.2, -0.1),
+        1.0,
       );
       expect(w.dx, closeTo(0.2, 0.001));
       expect(w.dy, closeTo(-0.1, 0.001));
     });
 
-    test('canvas corners map to canonical orthographic [-1.0, 1.0] bounds', () {
+    // The vertical bound is 1/cos(tilt), not 1.0.
+    //
+    // The camera is tilted away from straight down, inside a square orthographic
+    // box, so the view spans `halfExtent / cos(tilt)` of world y for `halfExtent`
+    // of world x -- the ground receding rather than being seen from directly
+    // overhead. The horizontal bound is unchanged at 1.0.
+    //
+    // This assertion used to say 1.0 and passed; the tilt made it wrong, and
+    // updating the expectation is the correct response rather than weakening it.
+    // The x bound is left strict, because nothing about the tilt moves x.
+    test('canvas corners map to the tilted orthographic bounds', () {
       final topLeft = WorldCoords.pixelToWorld(
         const Offset(0, 0),
         const Size(768, 576),
         Offset.zero,
+        1.0,
       );
       expect(topLeft.dx, closeTo(-1.0, 0.001));
-      expect(topLeft.dy, closeTo(1.0, 0.001));
+      expect(
+        topLeft.dy,
+        closeTo(1.0 / math.cos(WorldCoords.tiltDegrees * math.pi / 180.0), 0.001),
+      );
 
       final bottomRight = WorldCoords.pixelToWorld(
         const Offset(768, 576),
         const Size(768, 576),
         Offset.zero,
+        1.0,
       );
       expect(bottomRight.dx, closeTo(1.0, 0.001));
-      expect(bottomRight.dy, closeTo(-1.0, 0.001));
+      expect(
+        bottomRight.dy,
+        closeTo(-1.0 / math.cos(WorldCoords.tiltDegrees * math.pi / 180.0), 0.001),
+      );
     });
 
     test('round trip pixel -> world -> pixel', () {
@@ -150,8 +316,8 @@ void main() {
       const camera = Offset(0.15, -0.25);
       const pixel = Offset(150, 420);
 
-      final world = WorldCoords.pixelToWorld(pixel, canvas, camera);
-      final backToPixel = WorldCoords.worldToPixel(world, canvas, camera);
+      final world = WorldCoords.pixelToWorld(pixel, canvas, camera, 1.0);
+      final backToPixel = WorldCoords.worldToPixel(world, canvas, camera, 1.0);
 
       expect(backToPixel.dx, closeTo(pixel.dx, 0.001));
       expect(backToPixel.dy, closeTo(pixel.dy, 0.001));
@@ -162,21 +328,101 @@ void main() {
 
   setUpAll(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(const MethodChannel('com.example.rts/texture_bridge'), (MethodCall methodCall) async {
-      return 1;
-    });
+        .setMockMethodCallHandler(const MethodChannel('com.example.rts/texture_bridge'), (
+          MethodCall methodCall,
+        ) async {
+          return 1;
+        });
     mockApi = MockRustLibApi();
     RustLib.initMock(api: mockApi);
   });
 
-  testWidgets('E2E Test: Quick-RTS Studio renders header and title', (WidgetTester tester) async {
+  group('D16: texture registration failures are not silent', () {
+    late GameEngine engine;
+    late List<String> reported;
+    const channel = MethodChannel('com.example.rts/texture_bridge');
+
+    setUp(() {
+      engine = GameEngine();
+      reported = [];
+      GameEngine.onDiagnostic = reported.add;
+      // No initMock here: setUpAll has already run it, and a second call throws.
+    });
+
+    tearDown(() {
+      GameEngine.onDiagnostic = null;
+      // Restore what setUpAll installed rather than removing the handler. The
+      // E2E tests that follow depend on it, and a missing handler would fail
+      // them for a reason that has nothing to do with them.
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async => 1);
+    });
+
+    testWidgets('the web case is expected and stays quiet', (tester) async {
+      // Thrown explicitly rather than removing the handler: passing null to
+      // remove a mock does not reliably yield a MissingPluginException -- the
+      // call just never returns. Throwing what the engine actually sees on web
+      // is deterministic and exercises the real branch.
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async {
+            throw MissingPluginException('no implementation for registerTexture');
+          });
+
+      await engine.registerNativeTexture();
+
+      expect(engine.textureId, isNull);
+      expect(
+        reported,
+        isEmpty,
+        reason:
+            'web is not a fault, and reporting it every frame would '
+            'train a player to ignore the log',
+      );
+    });
+
+    testWidgets('an unexpected failure is reported', (tester) async {
+      // Stands in for a real desktop defect: the zero-copy path would silently
+      // never engage and the only symptom would be an inexplicably slow
+      // renderer.
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async {
+            throw PlatformException(code: 'GPU_INIT_FAILED');
+          });
+
+      await engine.registerNativeTexture();
+
+      expect(engine.textureId, isNull, reason: 'must fall back, not pretend');
+      expect(reported, hasLength(1));
+      expect(reported.single, contains('unexpectedly'));
+      expect(
+        reported.single,
+        contains('GPU_INIT_FAILED'),
+        reason: 'the reason has to survive, or the log is not actionable',
+      );
+    });
+
+    testWidgets('a handler returning no id is reported', (tester) async {
+      // Not an exception, so a bare catch would have swallowed this too.
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async => null);
+
+      await engine.registerNativeTexture();
+
+      expect(engine.textureId, isNull);
+      expect(reported.single, contains('returned no id'));
+    });
+  });
+
+  testWidgets('E2E Test: Quick-RTS Studio renders header and title', (
+    WidgetTester tester,
+  ) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() async {
       tester.view.resetPhysicalSize();
     });
 
-    await tester.pumpWidget(const MyApp());
+    await tester.pumpWidget(const QuickRtsApp());
     for (int i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
@@ -188,52 +434,61 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
   });
 
-  testWidgets('E2E Test: Multi-resource indicators Gold and Aether are displayed in status bar', (WidgetTester tester) async {
+  testWidgets(
+    'E2E Test: Multi-resource indicators Gold and Aether are displayed in status bar',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() async {
+        tester.view.resetPhysicalSize();
+      });
+
+      await tester.pumpWidget(const QuickRtsApp());
+      for (int i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.text('Gold: 500'), findsOneWidget);
+      expect(find.text('Aether: 150'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 50));
+    },
+  );
+
+  testWidgets('E2E Test: Map panel contains Save and Load Scene actions', (
+    WidgetTester tester,
+  ) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() async {
       tester.view.resetPhysicalSize();
     });
 
-    await tester.pumpWidget(const MyApp());
+    await tester.pumpWidget(const QuickRtsApp());
     for (int i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
 
-    expect(find.text('Gold: 500'), findsOneWidget);
-    expect(find.text('Aether: 150'), findsOneWidget);
+    // Scene IO moved out of the toolbar into the project panel so the toolbar
+    // could fit all nine tools and the camera controls at 1280 wide.
+    expect(find.text('Save Scene'), findsOneWidget);
+    expect(find.text('Load Scene'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 50));
   });
 
-  testWidgets('E2E Test: Toolbar contains Save Scene and Load Scene buttons', (WidgetTester tester) async {
+  testWidgets('E2E Test: Inspector reflects multi-faction details for selected unit', (
+    WidgetTester tester,
+  ) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() async {
       tester.view.resetPhysicalSize();
     });
 
-    await tester.pumpWidget(const MyApp());
-    for (int i = 0; i < 5; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-
-    expect(find.text('SAVE SCENE'), findsOneWidget);
-    expect(find.text('LOAD SCENE'), findsOneWidget);
-
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(milliseconds: 50));
-  });
-
-  testWidgets('E2E Test: Inspector reflects multi-faction details for selected unit', (WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1280, 800);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(() async {
-      tester.view.resetPhysicalSize();
-    });
-
-    await tester.pumpWidget(const MyApp());
+    await tester.pumpWidget(const QuickRtsApp());
     for (int i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
@@ -244,14 +499,16 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 50));
   });
-  testWidgets('E2E Test: Campaign Mission switching invokes native campaign loader', (WidgetTester tester) async {
+  testWidgets('E2E Test: Campaign Mission switching invokes native campaign loader', (
+    WidgetTester tester,
+  ) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() async {
       tester.view.resetPhysicalSize();
     });
 
-    await tester.pumpWidget(const MyApp());
+    await tester.pumpWidget(const QuickRtsApp());
     for (int i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
@@ -263,11 +520,21 @@ void main() {
     await tester.tap(dropdownFinder);
     await tester.pumpAndSettle();
 
-    final mission2Item = find.text('Mission 2: The Obsidian Spires').last;
+    // The scenario list names only scenarios that exist. The old list offered
+    // 'Mission 2: The Obsidian Spires', which never existed.
+    final mission2Item = find.text('Skirmish').last;
     await tester.tap(mission2Item);
     await tester.pumpAndSettle();
 
-    expect(mockApi.loadedMissionIndex, equals(1));
+    // Selecting a scenario must hand the full scenario name to the engine.
+    // The Dart side no longer maps mission names to indices itself — that is
+    // the engine's job, so there is one source of truth for mission loading.
+    expect(
+      mockApi.loadedScenarioName,
+      equals('Skirmish'),
+      reason: 'selecting a mission must load it through the engine',
+    );
+    expect(mockApi.lastLoadSucceeded, isTrue);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 50));

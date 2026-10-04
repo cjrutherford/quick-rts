@@ -1,0 +1,290 @@
+# Continuous integration for Quick-RTS.
+#
+# This exists because the guarantees in the production-readiness plan were only
+# as good as someone remembering to run the command. The renderer shipped two
+# total defects -- a framebuffer containing exactly one colour -- while the test
+# suite was green, because nothing in that suite rendered a pixel.
+#
+# Design notes worth keeping:
+#
+# * The render tests get their own job with a software Vulkan driver. They skip
+#   silently when no adapter is present, and a skipped test and a passing test
+#   look identical in a log. QUICK_RTS_REQUIRE_GPU turns that skip into a
+#   failure, so this job cannot go green without rendering something.
+# * `./rts verify all` gets its own job. It is the only check that drives the
+#   real web build in a real browser, and it is slow enough that folding it into
+#   another job would only slow down unrelated failures.
+# * The migration round-trip and the release gate are exercised here rather than
+#   trusted, because both rewrite user files.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Least privilege. Nothing here writes to the repository or its contents.
+permissions:
+  contents: read
+
+# A new push makes an in-flight run of the same ref irrelevant.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Keep the engine's own logs visible when a test fails.
+  RUST_BACKTRACE: "1"
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the pinned toolchain and components
+        # rust-toolchain.toml pins the version, and a pinned toolchain does not
+        # include rustfmt or clippy until they are asked for. Pinning the
+        # toolchain without the components makes `cargo fmt` and `cargo clippy`
+        # fail with "not installed for the toolchain", which is exactly what
+        # happened here.
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup component add rustfmt clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Formatting
+        working-directory: native
+        run: cargo fmt --check
+
+      - name: Clippy
+        working-directory: native
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        working-directory: native
+        run: cargo test --locked
+
+      - name: Determinism properties, deeper than the default sweep
+        working-directory: native
+        env:
+          # 64 cases is the committed default, which keeps a local run quick.
+          # CI runs far more of them, because these are the only tests that
+          # explore inputs nobody chose, and a handful of cases would explore
+          # very little.
+          PROPTEST_CASES: "400"
+        run: cargo test --locked --test determinism_properties
+
+      - name: The migration helper still builds
+        # `./rts migrate` shells out to this binary. If it stops building, the
+        # command fails at the user's machine rather than in CI.
+        working-directory: native
+        run: cargo build --locked --bin rts-migrate
+
+  render:
+    name: Render golden (software Vulkan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the pinned toolchain and components
+        # rust-toolchain.toml pins the version, and a pinned toolchain does not
+        # include rustfmt or clippy until they are asked for. Pinning the
+        # toolchain without the components makes `cargo fmt` and `cargo clippy`
+        # fail with "not installed for the toolchain", which is exactly what
+        # happened here.
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup component add rustfmt clippy
+
+      # GitHub runners have no GPU. Mesa's lavapipe is a CPU Vulkan
+      # implementation, which is what lets these tests render at all.
+      - name: Install a software Vulkan driver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mesa-vulkan-drivers
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Render regression tests
+        working-directory: native
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+          QUICK_RTS_REQUIRE_GPU: "1"
+        # A skip would report success without rendering anything, which is the
+        # exact hole this suite exists to close. QUICK_RTS_REQUIRE_GPU makes a
+        # missing adapter a failure instead.
+        run: cargo test --locked --test render_golden -- --nocapture
+
+      - name: Performance budgets
+        # Publishes the comparison table in the job log and fails on a
+        # regression in allocation, readback volume, scaling, or a return to
+        # blocking on the GPU.
+        #
+        # The budgets are byte counts and ratios rather than milliseconds, on
+        # purpose: see the header of native/tests/frame_budget.rs. A wall-clock
+        # ceiling on a shared runner fails for reasons outside the code and gets
+        # muted, which is worse than having no gate at all.
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+          QUICK_RTS_REQUIRE_GPU: "1"
+        run: cargo test --locked --test frame_budget -- --nocapture
+
+      - name: Prove the performance gate can fail
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+          QUICK_RTS_REQUIRE_GPU: "1"
+        # A budget nothing has ever been observed rejecting is decoration. This
+        # reintroduces per-frame frame-buffer churn -- the exact regression the
+        # allocation budget exists to catch -- and requires the gate to go red.
+        run: ./tools/verify_perf_gate.sh
+
+      - name: Prove the render gate can fail
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+          QUICK_RTS_REQUIRE_GPU: "1"
+        # Slice 8's exit criterion, checked on every push rather than asserted
+        # once by hand: reintroduce the collapsed-instances defect and require
+        # the suite to reject it. If this step ever passes, the render tests are
+        # no longer protecting anything and the job goes red.
+        run: ./tools/verify_render_gate.sh
+
+  flutter:
+    name: Flutter (analyze, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.41.9
+          cache: true
+
+      - name: Dependencies
+        working-directory: app
+        run: flutter pub get
+
+      - name: Analyze
+        working-directory: app
+        run: flutter analyze
+
+      - name: Test
+        working-directory: app
+        run: flutter test
+
+      - name: Formatting
+        working-directory: app
+        run: dart format --line-length 90 --output=none --set-exit-if-changed lib test
+
+  cli:
+    name: CLI (vet, release-gate tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+
+      - name: Vet
+        working-directory: tools/rts-cli
+        run: go vet ./...
+
+      - name: Test
+        # These cover the release preconditions: a dirty tree, disagreeing
+        # version numbers, and a CHANGELOG that does not describe the release.
+        working-directory: tools/rts-cli
+        run: go test ./...
+
+  web:
+    name: Web build and browser checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the pinned toolchain and components
+        # rust-toolchain.toml pins the version, and a pinned toolchain does not
+        # include rustfmt or clippy until they are asked for. Pinning the
+        # toolchain without the components makes `cargo fmt` and `cargo clippy`
+        # fail with "not installed for the toolchain", which is exactly what
+        # happened here.
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup component add rustfmt clippy
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.41.9
+          cache: true
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Install Chrome
+        # verify_web.mjs drives the real release web build through a real
+        # browser. There is no honest substitute: the failures this catches are
+        # binding and console errors that only appear when it actually runs.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            google-chrome-stable fonts-liberation libgl1-mesa-dri
+
+      - name: Verify
+        # Builds the wasm engine and the release web bundle, then checks camera,
+        # economy, hotkeys, the campaign, escort objectives and the diagnostics
+        # channel against the running page.
+        run: ./rts verify all
+
+      - name: Cross-target determinism
+        working-directory: native
+        # The browser and the native engine must agree on a 600-tick checksum.
+        # This is the real test of the "deterministic core" claim.
+        run: cargo test --locked --test cross_target_reference -- --ignored --nocapture
+
+  cleanroom:
+    name: Clean-room launch (Linux bundle)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the pinned toolchain and components
+        # rust-toolchain.toml pins the version, and a pinned toolchain does not
+        # include rustfmt or clippy until they are asked for. Pinning the
+        # toolchain without the components makes `cargo fmt` and `cargo clippy`
+        # fail with "not installed for the toolchain", which is exactly what
+        # happened here.
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup component add rustfmt clippy
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.41.9
+          cache: true
+
+      - name: Package the Linux bundle
+        run: ./rts package game linux
+
+      - name: Prove the bundle starts without a build environment
+        # This is what caught the GLIBC_2.43 bundle that would not start on an
+        # ordinary machine. It is slow and it needs Docker, which is why it is
+        # its own job rather than part of the Rust one.
+        run: ./tools/cleanroom_check.sh

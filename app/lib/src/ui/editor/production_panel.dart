@@ -1,0 +1,358 @@
+import 'package:flutter/material.dart';
+
+import '../../rust/bridge.dart/api.dart';
+import '../../state/studio_controller.dart';
+import '../shared.dart';
+
+/// Type scale for the economy panel, matching the density of the other panels.
+abstract final class _S {
+  static const label = TextStyle(
+    fontSize: 10,
+    fontWeight: FontWeight.bold,
+    letterSpacing: 0.8,
+    color: StudioColors.teal,
+  );
+  static const value = TextStyle(fontSize: 13, color: StudioColors.textPrimary);
+  static const caption = TextStyle(fontSize: 11, color: StudioColors.textMuted);
+}
+
+/// Economy panel: supply, production queues, and structure placement.
+///
+/// Reads everything the controller already polls at 5 Hz. Nothing here calls the
+/// engine directly, so a paused idle studio still costs no round trips.
+class ProductionPanel extends StatelessWidget {
+  const ProductionPanel({required this.controller, super.key});
+
+  final StudioController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(10),
+      children: [
+        _SupplyRow(controller: controller),
+        const SizedBox(height: 10),
+        _BuildSection(controller: controller),
+        const SizedBox(height: 10),
+        _BuildingList(controller: controller),
+      ],
+    );
+  }
+}
+
+class _SupplyRow extends StatelessWidget {
+  const _SupplyRow({required this.controller});
+
+  final StudioController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = controller.supply;
+    final blocked = s.remaining <= 0;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: StudioColors.panel,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: blocked ? StudioColors.amber : StudioColors.border),
+      ),
+      child: Row(
+        children: [
+          Text('Supply', style: _S.label),
+          const SizedBox(width: 10),
+          Text(
+            '${s.used} / ${s.cap}',
+            style: _S.value.copyWith(
+              color: blocked ? StudioColors.amber : StudioColors.textPrimary,
+            ),
+          ),
+          const Spacer(),
+          if (blocked)
+            Text('at cap', style: _S.caption)
+          else
+            Text('${s.remaining} free', style: _S.caption),
+        ],
+      ),
+    );
+  }
+}
+
+/// Structures the player can place, with live affordability.
+class _BuildSection extends StatelessWidget {
+  const _BuildSection({required this.controller});
+
+  final StudioController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final options = controller.buildableStructures;
+    if (options.isEmpty) {
+      return Text('No structures available.', style: _S.caption);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('BUILD', style: _S.label),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final option in options)
+              _StructureButton(controller: controller, option: option),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _StructureButton extends StatelessWidget {
+  const _StructureButton({required this.controller, required this.option});
+
+  final StudioController controller;
+  final ProductionOption option;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = controller.pendingStructure?.defId == option.defId;
+    // Affordable is a UI hint; the engine has the final say and reports the
+    // exact reason on refusal, so this only decides whether to warn early.
+    final affordable =
+        controller.playerGold >= option.costGold &&
+        controller.playerAether >= option.costAether;
+
+    return Semantics(
+      button: true,
+      selected: active,
+      label: 'Build ${option.name}',
+      child: Tooltip(
+        message: affordable
+            ? '${option.costGold}g'
+                  '${option.costAether > 0 ? ' + ${option.costAether} aether' : ''}'
+                  '${option.supply > 0 ? ' · +${option.supply} supply' : ''}'
+            : 'Needs ${option.costGold}g'
+                  '${option.costAether > 0 ? ' + ${option.costAether} aether' : ''}',
+        child: OutlinedButton(
+          onPressed: () => active
+              ? controller.cancelPlacingStructure()
+              : controller.beginPlacingStructure(option),
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            foregroundColor: active ? StudioColors.violet : StudioColors.textPrimary,
+            side: BorderSide(
+              color: active
+                  ? StudioColors.violet
+                  : affordable
+                  ? StudioColors.border
+                  : StudioColors.amber.withValues(alpha: 0.6),
+            ),
+          ),
+          child: Text(option.name.replaceFirst('Vanguard ', ''), style: _S.caption),
+        ),
+      ),
+    );
+  }
+}
+
+class _BuildingList extends StatelessWidget {
+  const _BuildingList({required this.controller});
+
+  final StudioController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final buildings = controller.buildings;
+    if (buildings.isEmpty) {
+      return Text('No structures built.', style: _S.caption);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('STRUCTURES', style: _S.label),
+        const SizedBox(height: 6),
+        for (final b in buildings)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: _BuildingCard(controller: controller, building: b),
+          ),
+      ],
+    );
+  }
+}
+
+class _BuildingCard extends StatelessWidget {
+  const _BuildingCard({required this.controller, required this.building});
+
+  final StudioController controller;
+  final BuildingState building;
+
+  @override
+  Widget build(BuildContext context) {
+    final options = controller.productionOptionsForDef(building.defId);
+    final queue = building.queued;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: StudioColors.panel,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: StudioColors.border),
+      ),
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  building.name,
+                  style: _S.value,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (building.maxHp > 0)
+                Text(
+                  '${building.hp.round()}/${building.maxHp.round()}',
+                  style: _S.caption,
+                ),
+            ],
+          ),
+          if (queue.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            for (final item in queue)
+              _QueueRow(controller: controller, building: building, item: item),
+            const SizedBox(height: 4),
+          ],
+          if (options.isNotEmpty)
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final option in options)
+                  _TrainButton(
+                    controller: controller,
+                    building: building,
+                    option: option,
+                  ),
+              ],
+            ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: IconButton(
+              onPressed: () => controller.demolish(building),
+              icon: const Icon(Icons.delete_outline, size: 16),
+              color: StudioColors.amber,
+              tooltip: 'Demolish ${building.name}',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QueueRow extends StatelessWidget {
+  const _QueueRow({required this.controller, required this.building, required this.item});
+
+  final StudioController controller;
+  final BuildingState building;
+  final QueueEntry item;
+
+  @override
+  Widget build(BuildContext context) {
+    // The head of the queue is the one being built, so its bar reads as
+    // progress toward completion rather than time remaining.
+    final isHead = item == building.queued.first;
+    final fraction = item.buildTime <= 0
+        ? 0.0
+        : (1.0 - item.remaining / item.buildTime).clamp(0.0, 1.0);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(item.name, style: _S.caption),
+                const SizedBox(height: 2),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: LinearProgressIndicator(
+                    value: isHead ? fraction : 0.0,
+                    minHeight: 3,
+                    backgroundColor: StudioColors.border,
+                    valueColor: const AlwaysStoppedAnimation(StudioColors.violet),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: () => controller.cancelQueuedUnit(building),
+            icon: const Icon(Icons.close, size: 14),
+            tooltip: 'Cancel ${item.name}',
+            visualDensity: VisualDensity.compact,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TrainButton extends StatelessWidget {
+  const _TrainButton({
+    required this.controller,
+    required this.building,
+    required this.option,
+  });
+
+  final StudioController controller;
+  final BuildingState building;
+  final ProductionOption option;
+
+  @override
+  Widget build(BuildContext context) {
+    final gold = controller.playerGold;
+    final aether = controller.playerAether;
+    final affordable = gold >= option.costGold && aether >= option.costAether;
+    final supplyOk = option.supply == 0 || controller.supply.remaining >= option.supply;
+
+    // Disabled rather than hidden: the player can see the unit exists and learn
+    // what is missing instead of wondering where the button went.
+    final reason = !affordable
+        ? 'needs ${option.costGold}g'
+              '${option.costAether > 0 ? ' + ${option.costAether} aether' : ''}'
+        : !supplyOk
+        ? 'needs ${option.supply} supply'
+        : '';
+
+    return Semantics(
+      button: true,
+      enabled: affordable && supplyOk,
+      label: 'Train ${option.name}',
+      child: Tooltip(
+        message: reason.isEmpty
+            ? '${option.costGold}g · ${option.buildTime.round()}s'
+                  '${option.supply > 0 ? ' · ${option.supply} supply' : ''}'
+            : reason,
+        child: TextButton(
+          onPressed: affordable && supplyOk
+              ? () => controller.queueUnit(building, option)
+              : null,
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Text(option.name, style: _S.caption),
+        ),
+      ),
+    );
+  }
+}

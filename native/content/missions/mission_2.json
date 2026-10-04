@@ -1,0 +1,166 @@
+{
+  "format": "RTSMISSION1",
+  "id": "mission_2_the_long_road",
+  "name": "Mission 2: The Long Road",
+  "summary": "Escort the convoy east. The Obsidian Order is awake.",
+  "briefing": "Vanguard, the Obsidian Order has woken along the eastern approach.\n\nA supply convoy has to reach the forward position. It will not defend itself and it moves slower than your infantry, so if you run ahead it will fall behind. Keep it with you.\n\nBring two infantry to the eastern marker with the convoy. The convoy arriving alone is not a delivery -- it has to be escorted.\n\nYou start with a Headquarters and a Refinery. Build a Barracks if you intend to fight the whole way; supply will stop you otherwise.",
+  "player": {
+    "gold": 500,
+    "aether": 150
+  },
+  "terrain": {
+    "obstacles": [],
+    "elevation_paint": [
+      {
+        "x": 0.0,
+        "y": 0.1,
+        "radius": 0.4,
+        "amount": 1.4
+      },
+      {
+        "x": -0.4,
+        "y": -0.5,
+        "radius": 0.25,
+        "amount": 0.6
+      },
+      {
+        "x": 0.7,
+        "y": -0.68,
+        "radius": 0.26,
+        "amount": 0.8
+      },
+      {
+        "x": -0.74,
+        "y": 0.68,
+        "radius": 0.2,
+        "amount": 0.55
+      }
+    ],
+    "water_paint": [
+      {
+        "x": 0.78,
+        "y": 0.7,
+        "radius": 0.15,
+        "amount": 1.0
+      },
+      {
+        "x": -0.85,
+        "y": 0.55,
+        "radius": 0.11,
+        "amount": 1.0
+      }
+    ]
+  },
+  "spawns": [
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.7,
+      "y": -0.5
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.85,
+      "y": -0.75
+    },
+    {
+      "def_id": "vanguard_commander",
+      "x": -0.85,
+      "y": -0.6
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.7,
+      "y": -0.6,
+      "count": 4,
+      "spread": 0.1
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.8,
+      "y": -0.7,
+      "count": 2,
+      "spread": 0.08
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.5,
+      "y": 0.0,
+      "count": 2,
+      "spread": 0.12
+    },
+    {
+      "def_id": "obsidian_sentinel",
+      "x": 0.7,
+      "y": 0.5,
+      "count": 3,
+      "spread": 0.15
+    },
+    {
+      "def_id": "obsidian_tower",
+      "x": 0.8,
+      "y": 0.2
+    }
+  ],
+  "resources": [
+    {
+      "def_id": "gold_mine",
+      "x": -0.15,
+      "y": -0.3,
+      "amount": 1000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.4,
+      "y": -0.8,
+      "amount": 300
+    }
+  ],
+  "objectives": [
+    {
+      "type": "escort",
+      "label": "Escort the supply convoy east",
+      "x": 0.85,
+      "y": 0.1,
+      "escort_def": "vanguard_infantry",
+      "required": 2
+    },
+    {
+      "type": "survive",
+      "label": "Hold the position",
+      "seconds": 30.0
+    }
+  ],
+  "triggers": [
+    {
+      "action": "message",
+      "at_second": 2,
+      "text": "Convoy rolling east."
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 45,
+      "label": "Obsidian picket",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.5,
+            "y": 0.0,
+            "count": 4,
+            "spread": 0.16
+          }
+        ]
+      }
+    }
+  ],
+  "requires": [
+    "mission_1_siege_of_iron_pass"
+  ],
+  "escort": {
+    "def_id": "vanguard_commander",
+    "x": -0.45,
+    "y": 0.05,
+    "label": "supply convoy",
+    "speed_scale": 0.75
+  }
+}

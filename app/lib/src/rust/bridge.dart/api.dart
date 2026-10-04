@@ -6,6 +6,8 @@
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+// These functions are ignored because they are not marked as `pub`: `camera_out`, `json_err`, `migration_reply`, `objective_seconds`, `objectives_json`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ObjectiveState`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
 Future<String> pingBridge() => RustLib.instance.api.crateApiPingBridge();
@@ -113,8 +115,32 @@ BigInt getSimulationChecksum() =>
 Future<Uint8List> renderFrameToBytes() =>
     RustLib.instance.api.crateApiRenderFrameToBytes();
 
-Future<void> loadScenario({required String scenarioName}) =>
+Future<bool> loadScenario({required String scenarioName}) =>
     RustLib.instance.api.crateApiLoadScenario(scenarioName: scenarioName);
+
+/// Migrates a `.rtsmap` or `.rtsmission` payload to the current version.
+///
+/// Returns JSON `{"ok":true,"data":...}` or `{"ok":false,"error":...}`. A
+/// result type rather than a bare string so an empty output cannot be confused
+/// with a successful migration that produced nothing.
+String migratePayload({required String jsonStr, required String path}) =>
+    RustLib.instance.api.crateApiMigratePayload(jsonStr: jsonStr, path: path);
+
+/// Returns and clears the engine's structured diagnostics log as a JSON array.
+///
+/// Drained rather than snapshotted so the same warning cannot be replayed on
+/// every poll.
+/// Per-cell terrain colours as a flat JSON array of RGB triplets.
+///
+/// The minimap used to carry its own copy of the terrain palette, in Dart, with
+/// four hardcoded elevation bands. Two palettes in two languages is a thing that
+/// does not stay in step, and the symptom is a minimap that quietly lies about
+/// the map -- which is the one job a minimap has. This is the same numbers the
+/// battlefield is drawn with.
+String appearanceGridJson() =>
+    RustLib.instance.api.crateApiAppearanceGridJson();
+
+String drainDiagnostics() => RustLib.instance.api.crateApiDrainDiagnostics();
 
 String saveScene() => RustLib.instance.api.crateApiSaveScene();
 
@@ -130,6 +156,350 @@ Uint8List saveSnapshot() => RustLib.instance.api.crateApiSaveSnapshot();
 
 bool restoreSnapshot({required List<int> data}) =>
     RustLib.instance.api.crateApiRestoreSnapshot(data: data);
+
+/// What a building can train right now.
+List<ProductionOption> getProductionOptions({required BigInt buildingBits}) =>
+    RustLib.instance.api.crateApiGetProductionOptions(
+      buildingBits: buildingBits,
+    );
+
+SupplyState getSupplyState() => RustLib.instance.api.crateApiGetSupplyState();
+
+/// Queue a unit. Returns a refusal reason string, empty on success, so the UI
+/// can explain the click rather than failing silently.
+String queueProduction({required BigInt buildingBits, required String defId}) =>
+    RustLib.instance.api.crateApiQueueProduction(
+      buildingBits: buildingBits,
+      defId: defId,
+    );
+
+bool cancelProduction({required BigInt buildingBits}) =>
+    RustLib.instance.api.crateApiCancelProduction(buildingBits: buildingBits);
+
+bool setRallyPoint({
+  required BigInt buildingBits,
+  required double x,
+  required double y,
+}) => RustLib.instance.api.crateApiSetRallyPoint(
+  buildingBits: buildingBits,
+  x: x,
+  y: y,
+);
+
+List<BuildingState> getBuildings() =>
+    RustLib.instance.api.crateApiGetBuildings();
+
+/// Can this structure be placed here, and why not?
+Placeability checkStructurePlacement({
+  required String defId,
+  required double x,
+  required double y,
+}) => RustLib.instance.api.crateApiCheckStructurePlacement(
+  defId: defId,
+  x: x,
+  y: y,
+);
+
+String placeStructure({
+  required String defId,
+  required double x,
+  required double y,
+}) => RustLib.instance.api.crateApiPlaceStructure(defId: defId, x: x, y: y);
+
+bool demolishBuilding({required BigInt buildingBits}) =>
+    RustLib.instance.api.crateApiDemolishBuilding(buildingBits: buildingBits);
+
+/// Structures the player can currently afford to build.
+List<ProductionOption> getBuildableStructures() =>
+    RustLib.instance.api.crateApiGetBuildableStructures();
+
+bool assignWorkerToNode({
+  required BigInt workerBits,
+  required BigInt nodeBits,
+}) => RustLib.instance.api.crateApiAssignWorkerToNode(
+  workerBits: workerBits,
+  nodeBits: nodeBits,
+);
+
+CameraState getCamera() => RustLib.instance.api.crateApiGetCamera();
+
+/// The single mutator. The engine clamps, and the caller adopts the result.
+CameraState setCamera({
+  required double x,
+  required double y,
+  required double zoom,
+}) => RustLib.instance.api.crateApiSetCamera(x: x, y: y, zoom: zoom);
+
+CameraState panCamera({required double dx, required double dy}) =>
+    RustLib.instance.api.crateApiPanCamera(dx: dx, dy: dy);
+
+/// Zoom toward a world point (the cursor), so the point under the pointer
+/// stays put.
+CameraState zoomCamera({
+  required double factor,
+  required double focusX,
+  required double focusY,
+}) => RustLib.instance.api.crateApiZoomCamera(
+  factor: factor,
+  focusX: focusX,
+  focusY: focusY,
+);
+
+/// Frame a world point at a zoom level. Used by minimap clicks and by
+/// "jump to my base".
+CameraState focusCamera({
+  required double x,
+  required double y,
+  required double zoom,
+}) => RustLib.instance.api.crateApiFocusCamera(x: x, y: y, zoom: zoom);
+
+BigInt orderStop() => RustLib.instance.api.crateApiOrderStop();
+
+BigInt orderHold() => RustLib.instance.api.crateApiOrderHold();
+
+BigInt orderAttackMove({required double x, required double y}) =>
+    RustLib.instance.api.crateApiOrderAttackMove(x: x, y: y);
+
+void selectAddAt({required double x, required double y}) =>
+    RustLib.instance.api.crateApiSelectAddAt(x: x, y: y);
+
+void selectRemoveAt({required double x, required double y}) =>
+    RustLib.instance.api.crateApiSelectRemoveAt(x: x, y: y);
+
+void selectAddArea({
+  required double x1,
+  required double y1,
+  required double x2,
+  required double y2,
+}) =>
+    RustLib.instance.api.crateApiSelectAddArea(x1: x1, y1: y1, x2: x2, y2: y2);
+
+void selectSameTypeAt({required double x, required double y}) =>
+    RustLib.instance.api.crateApiSelectSameTypeAt(x: x, y: y);
+
+void clearSelection() => RustLib.instance.api.crateApiClearSelection();
+
+/// Stance of each selected unit, for the command card.
+String selectedStancesJson() =>
+    RustLib.instance.api.crateApiSelectedStancesJson();
+
+String getMissionListJson() =>
+    RustLib.instance.api.crateApiGetMissionListJson();
+
+/// Load a mission by index and report what it wants the player to do.
+String loadMission({required int index}) =>
+    RustLib.instance.api.crateApiLoadMission(index: index);
+
+/// Live objective state for the HUD.
+String getObjectivesJson() => RustLib.instance.api.crateApiGetObjectivesJson();
+
+/// A `message` trigger's text, consumed once by the HUD.
+String takeMissionMessage() =>
+    RustLib.instance.api.crateApiTakeMissionMessage();
+
+class BuildingState {
+  final BigInt entityBits;
+  final String defId;
+  final String name;
+  final List<QueueEntry> queued;
+  final double progress;
+  final double? rallyX;
+  final double? rallyY;
+  final double hp;
+  final double maxHp;
+
+  const BuildingState({
+    required this.entityBits,
+    required this.defId,
+    required this.name,
+    required this.queued,
+    required this.progress,
+    this.rallyX,
+    this.rallyY,
+    required this.hp,
+    required this.maxHp,
+  });
+
+  @override
+  int get hashCode =>
+      entityBits.hashCode ^
+      defId.hashCode ^
+      name.hashCode ^
+      queued.hashCode ^
+      progress.hashCode ^
+      rallyX.hashCode ^
+      rallyY.hashCode ^
+      hp.hashCode ^
+      maxHp.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BuildingState &&
+          runtimeType == other.runtimeType &&
+          entityBits == other.entityBits &&
+          defId == other.defId &&
+          name == other.name &&
+          queued == other.queued &&
+          progress == other.progress &&
+          rallyX == other.rallyX &&
+          rallyY == other.rallyY &&
+          hp == other.hp &&
+          maxHp == other.maxHp;
+}
+
+class CameraState {
+  final double x;
+  final double y;
+  final double zoom;
+
+  /// Half the visible world extent. Everything else derives from this.
+  final double halfExtent;
+
+  const CameraState({
+    required this.x,
+    required this.y,
+    required this.zoom,
+    required this.halfExtent,
+  });
+
+  @override
+  int get hashCode =>
+      x.hashCode ^ y.hashCode ^ zoom.hashCode ^ halfExtent.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CameraState &&
+          runtimeType == other.runtimeType &&
+          x == other.x &&
+          y == other.y &&
+          zoom == other.zoom &&
+          halfExtent == other.halfExtent;
+}
+
+class Placeability {
+  final bool allowed;
+  final String reason;
+  final int costGold;
+  final int costAether;
+
+  const Placeability({
+    required this.allowed,
+    required this.reason,
+    required this.costGold,
+    required this.costAether,
+  });
+
+  @override
+  int get hashCode =>
+      allowed.hashCode ^
+      reason.hashCode ^
+      costGold.hashCode ^
+      costAether.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Placeability &&
+          runtimeType == other.runtimeType &&
+          allowed == other.allowed &&
+          reason == other.reason &&
+          costGold == other.costGold &&
+          costAether == other.costAether;
+}
+
+/// A buildable option as the UI needs to show it.
+class ProductionOption {
+  final String defId;
+  final String name;
+  final int costGold;
+  final int costAether;
+  final int supply;
+  final double buildTime;
+
+  const ProductionOption({
+    required this.defId,
+    required this.name,
+    required this.costGold,
+    required this.costAether,
+    required this.supply,
+    required this.buildTime,
+  });
+
+  @override
+  int get hashCode =>
+      defId.hashCode ^
+      name.hashCode ^
+      costGold.hashCode ^
+      costAether.hashCode ^
+      supply.hashCode ^
+      buildTime.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProductionOption &&
+          runtimeType == other.runtimeType &&
+          defId == other.defId &&
+          name == other.name &&
+          costGold == other.costGold &&
+          costAether == other.costAether &&
+          supply == other.supply &&
+          buildTime == other.buildTime;
+}
+
+class QueueEntry {
+  final String defId;
+  final String name;
+  final double remaining;
+  final double buildTime;
+
+  const QueueEntry({
+    required this.defId,
+    required this.name,
+    required this.remaining,
+    required this.buildTime,
+  });
+
+  @override
+  int get hashCode =>
+      defId.hashCode ^ name.hashCode ^ remaining.hashCode ^ buildTime.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is QueueEntry &&
+          runtimeType == other.runtimeType &&
+          defId == other.defId &&
+          name == other.name &&
+          remaining == other.remaining &&
+          buildTime == other.buildTime;
+}
+
+class SupplyState {
+  final int cap;
+  final int used;
+  final int remaining;
+
+  const SupplyState({
+    required this.cap,
+    required this.used,
+    required this.remaining,
+  });
+
+  @override
+  int get hashCode => cap.hashCode ^ used.hashCode ^ remaining.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SupplyState &&
+          runtimeType == other.runtimeType &&
+          cap == other.cap &&
+          used == other.used &&
+          remaining == other.remaining;
+}
 
 class UnitBridge {
   final BigInt id;

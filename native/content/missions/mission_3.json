@@ -1,0 +1,192 @@
+{
+  "format": "RTSMISSION1",
+  "id": "mission_3_hold_the_line",
+  "name": "Mission 3: Hold the Line",
+  "summary": "Outnumbered. Survive ninety seconds.",
+  "briefing": "Vanguard, they have your strength on their side of the ridge.\n\nYou cannot win this by attrition. Hold for ninety seconds, reinforce the line as\nfast as you can produce, and do not let the flank collapse.",
+  "player": {
+    "gold": 450,
+    "aether": 100
+  },
+  "terrain": {
+    "obstacles": [],
+    "elevation_paint": [
+      {
+        "x": 0.0,
+        "y": 0.0,
+        "radius": 0.5,
+        "amount": 1.6
+      },
+      {
+        "x": -0.5,
+        "y": 0.4,
+        "radius": 0.3,
+        "amount": 0.9
+      },
+      {
+        "x": 0.74,
+        "y": 0.7,
+        "radius": 0.3,
+        "amount": 0.95
+      },
+      {
+        "x": -0.72,
+        "y": -0.7,
+        "radius": 0.24,
+        "amount": 0.7
+      }
+    ],
+    "water_paint": [
+      {
+        "x": -0.85,
+        "y": 0.8,
+        "radius": 0.17,
+        "amount": 1.0
+      },
+      {
+        "x": 0.62,
+        "y": -0.72,
+        "radius": 0.14,
+        "amount": 1.0
+      }
+    ]
+  },
+  "spawns": [
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.65,
+      "y": -0.4
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.3,
+      "y": -0.85
+    },
+    {
+      "def_id": "vanguard_commander",
+      "x": -0.75,
+      "y": -0.6
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.6,
+      "y": -0.55,
+      "count": 4,
+      "spread": 0.12
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.7,
+      "y": -0.75,
+      "count": 3,
+      "spread": 0.1
+    },
+    {
+      "def_id": "swarm_spawnling",
+      "x": 0.3,
+      "y": 0.4,
+      "count": 3,
+      "spread": 0.15
+    }
+  ],
+  "resources": [
+    {
+      "def_id": "gold_mine",
+      "x": -0.15,
+      "y": -0.55,
+      "amount": 900
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.55,
+      "y": -0.85,
+      "amount": 250
+    }
+  ],
+  "objectives": [
+    {
+      "type": "survive",
+      "label": "Survive ninety seconds",
+      "seconds": 90
+    }
+  ],
+  "triggers": [
+    {
+      "action": "message",
+      "at_second": 2,
+      "text": "The Swarm is committing."
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 12,
+      "label": "First push",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.3,
+            "y": 0.4,
+            "count": 6,
+            "spread": 0.2
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 35,
+      "label": "Second push",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.4,
+            "y": 0.5,
+            "count": 8,
+            "spread": 0.22
+          },
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.55,
+            "y": 0.6,
+            "count": 3,
+            "spread": 0.15
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 62,
+      "label": "Final push",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.35,
+            "y": 0.55,
+            "count": 12,
+            "spread": 0.26
+          },
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.6,
+            "y": 0.65,
+            "count": 6,
+            "spread": 0.18
+          },
+          {
+            "def_id": "swarm_mite",
+            "x": 0.25,
+            "y": 0.45,
+            "count": 8,
+            "spread": 0.24
+          }
+        ]
+      }
+    }
+  ],
+  "requires": [
+    "mission_2_the_long_road"
+  ]
+}

@@ -1,0 +1,236 @@
+{
+  "format": "RTSMISSION1",
+  "id": "mission_5_last_stand",
+  "name": "Mission 5: Last Stand",
+  "summary": "Everything they have, against what you can build.",
+  "briefing": "Vanguard Command, this is the last line.\n\nThey are sending everything. Hold the pass for two minutes, let your workers feed\nyour factory, and do not stop producing.\n\nIf the pass falls, there is nothing behind you.",
+  "player": {
+    "gold": 800,
+    "aether": 400
+  },
+  "terrain": {
+    "obstacles": [],
+    "elevation_paint": [
+      {
+        "x": 0.0,
+        "y": 0.0,
+        "radius": 0.5,
+        "amount": 1.6
+      },
+      {
+        "x": -0.5,
+        "y": 0.4,
+        "radius": 0.3,
+        "amount": 0.9
+      },
+      {
+        "x": 0.74,
+        "y": -0.7,
+        "radius": 0.28,
+        "amount": 1.0
+      },
+      {
+        "x": -0.72,
+        "y": 0.7,
+        "radius": 0.22,
+        "amount": 0.6
+      }
+    ],
+    "water_paint": [
+      {
+        "x": -0.86,
+        "y": 0.74,
+        "radius": 0.16,
+        "amount": 1.0
+      },
+      {
+        "x": 0.74,
+        "y": 0.76,
+        "radius": 0.14,
+        "amount": 1.0
+      }
+    ]
+  },
+  "spawns": [
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.7,
+      "y": -0.35
+    },
+    {
+      "def_id": "vanguard_barracks",
+      "x": -0.9,
+      "y": -0.6
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.25,
+      "y": -0.85
+    },
+    {
+      "def_id": "vanguard_commander",
+      "x": -0.8,
+      "y": -0.5
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.6,
+      "y": -0.45,
+      "count": 4,
+      "spread": 0.1
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.75,
+      "y": -0.7,
+      "count": 4,
+      "spread": 0.12
+    },
+    {
+      "def_id": "swarm_spawnling",
+      "x": 0.4,
+      "y": 0.45,
+      "count": 4,
+      "spread": 0.18
+    }
+  ],
+  "resources": [
+    {
+      "def_id": "gold_mine",
+      "x": -0.15,
+      "y": -0.2,
+      "amount": 2000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.35,
+      "y": -0.6,
+      "amount": 1500
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.5,
+      "y": -0.85,
+      "amount": 500
+    }
+  ],
+  "objectives": [
+    {
+      "type": "hold_zone",
+      "label": "Hold the final pass",
+      "zone": {
+        "x0": -0.55,
+        "y0": -0.2,
+        "x1": 0.55,
+        "y1": 0.4
+      },
+      "seconds": 120
+    },
+    {
+      "type": "eliminate",
+      "label": "Destroy what follows",
+      "alliances": [
+        1,
+        2
+      ]
+    },
+    {
+      "type": "spend",
+      "label": "Commit 1500 gold to the war effort",
+      "gold": 1500
+    }
+  ],
+  "triggers": [
+    {
+      "action": "message",
+      "at_second": 2,
+      "text": "All contacts closing."
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 20,
+      "label": "Vanguard screen",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.3,
+            "y": 0.3,
+            "count": 8,
+            "spread": 0.24
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 55,
+      "label": "Obsidian spearhead",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.5,
+            "y": 0.4,
+            "count": 5,
+            "spread": 0.18
+          },
+          {
+            "def_id": "obsidian_warden",
+            "x": 0.7,
+            "y": 0.6,
+            "count": 2,
+            "spread": 0.14
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 95,
+      "label": "The last wave",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.35,
+            "y": 0.5,
+            "count": 14,
+            "spread": 0.28
+          },
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.55,
+            "y": 0.55,
+            "count": 8,
+            "spread": 0.2
+          },
+          {
+            "def_id": "swarm_mite",
+            "x": 0.25,
+            "y": 0.45,
+            "count": 10,
+            "spread": 0.26
+          },
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.6,
+            "y": 0.3,
+            "count": 6,
+            "spread": 0.2
+          },
+          {
+            "def_id": "obsidian_tower",
+            "x": 0.75,
+            "y": 0.45,
+            "count": 2,
+            "spread": 0.16
+          }
+        ]
+      }
+    }
+  ],
+  "requires": [
+    "mission_4_obsidian_spire"
+  ]
+}

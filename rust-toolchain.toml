@@ -1,0 +1,17 @@
+# The Rust toolchain is pinned rather than floating.
+#
+# Two reasons, both learned the hard way:
+#
+#   * `native/Cargo.toml` is edition 2024, so an older toolchain fails to parse
+#     it outright.
+#   * The cross-target determinism check pins a 600-tick checksum. A compiler
+#     upgrade is entitled to change floating-point codegen, which would fail
+#     that check for a reason that has nothing to do with the game.
+#
+# Bumping this is a deliberate act: bump it, run the determinism check, and
+# update the pinned checksum if the change is intended.
+[toolchain]
+channel = "1.98.1"
+# The web target is a first-class build here, not an afterthought, so the
+# toolchain that runs `cargo test` is the one that can also build it.
+targets = ["wasm32-unknown-unknown"]

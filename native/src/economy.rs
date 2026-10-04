@@ -1,0 +1,805 @@
+//! Slice 4 — economy and production.
+//!
+//! Three systems that make resources mean something:
+//!
+//! * **supply** — a cap derived from owned production buildings, so expanding
+//!   the base is what lets you field more units.
+//! * **production** — a per-building queue that charges gold up front, takes
+//!   real time, and delivers the finished unit to the building's rally point.
+//! * **harvest** — a worker is a delivery loop, not a stat: mine, carry,
+//!   return to a refinery, deposit. Interrupted cargo is lost, which is what
+//!   makes a raid on your miners actually hurt.
+//!
+//! Identity always comes from `DefinitionRef`, never from colour, so a system
+//! asking "is this a refinery" reads a field instead of scanning the world.
+
+use std::collections::BTreeSet;
+
+use crate::content::{self, FactionId, UnitDefinition};
+use crate::diagnostics;
+use crate::game::{
+    CombatStats, DefinitionRef, FreeUnit, GameState, Gatherer, MAP_SIZE, PLAYER_ALLIANCE,
+    ResourceNode, ResourceType, Unit,
+};
+use glam::Vec3;
+
+/// A structure that can produce units.
+#[derive(Debug, Clone)]
+pub struct Building {
+    /// Stable content ID, duplicated from `DefinitionRef` so the queue can be
+    /// read without a second world lookup.
+    pub def_id: &'static str,
+    /// Where finished units walk to before taking orders.
+    pub rally: Option<Vec3>,
+    /// Upcoming units, oldest first. Always at most `MAX_QUEUE`.
+    pub queue: Vec<ProductionItem>,
+    /// Seconds of build time already banked on the head of the queue.
+    pub build_progress: f32,
+}
+
+/// What a harvest tick needs to remember about one worker, gathered up front so
+/// the simulation is not mutably borrowed while it is being updated.
+type HarvesterSnapshot = (
+    hecs::Entity,
+    Vec3,
+    Option<hecs::Entity>,
+    f32,
+    ResourceKind,
+    u32,
+    Option<hecs::Entity>,
+);
+
+impl Building {
+    pub fn new(def_id: &'static str) -> Self {
+        Self {
+            def_id,
+            rally: None,
+            queue: Vec::new(),
+            build_progress: 0.0,
+        }
+    }
+}
+
+/// One queued unit.
+#[derive(Debug, Clone)]
+pub struct ProductionItem {
+    pub def_id: &'static str,
+    /// Build time not yet banked.
+    pub remaining: f32,
+    pub paid_gold: u32,
+    pub paid_aether: u32,
+}
+
+impl Building {
+    /// Is this a resource drop-off point?
+    ///
+    /// Asked through the building rather than by comparing a string at the
+    /// call site, so renaming the definition cannot silently orphan workers.
+    pub fn is_refinery(&self) -> bool {
+        self.def_id == REFINERY_DEF_ID
+    }
+}
+
+/// The one definition workers deliver to.
+pub const REFINERY_DEF_ID: &str = "vanguard_refinery";
+
+/// Queue depth: one item building plus this many waiting.
+pub const MAX_QUEUE: usize = 5;
+
+/// How much one trip carries.
+pub const CARGO_CAPACITY: u32 = 10;
+
+/// Slack, in cells, added around a structure's footprint for delivery.
+///
+/// A worker routes to a walkable *neighbour*, so it legitimately stops one
+/// cell outside the footprint. Fixed constants get this wrong as soon as
+/// buildings differ in size, and a worker that has arrived but cannot unload
+/// oscillates at its destination forever.
+const HANDOFF_SLACK_CELLS: f32 = 1.5;
+
+/// Resource in transit. `amount == 0` means empty-handed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResourceKind {
+    Gold,
+    Aether,
+}
+
+impl ResourceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ResourceKind::Gold => "gold",
+            ResourceKind::Aether => "aether",
+        }
+    }
+}
+
+/// Harvested material a worker is carrying, and where it is headed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cargo {
+    pub kind: ResourceKind,
+    pub amount: u32,
+    /// Fixed once a trip starts so a worker cannot re-target mid-journey.
+    pub delivery_target: Option<hecs::Entity>,
+}
+
+/// Why a production order was refused.
+///
+/// Refusals are named rather than silently dropped: the UI has to be able to
+/// tell the player *why* the button did nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProductionError {
+    InsufficientGold,
+    InsufficientAether,
+    SupplyBlocked,
+    NotProducible,
+    QueueFull,
+    NothingQueued,
+    NoSuchBuilding,
+    BlockedTerrain,
+}
+
+impl ProductionError {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProductionError::InsufficientGold => "insufficient gold",
+            ProductionError::InsufficientAether => "insufficient aether",
+            ProductionError::SupplyBlocked => "supply cap reached",
+            ProductionError::NotProducible => "building cannot produce that",
+            ProductionError::QueueFull => "production queue is full",
+            ProductionError::NothingQueued => "nothing to cancel",
+            ProductionError::NoSuchBuilding => "no such building",
+            ProductionError::BlockedTerrain => "cannot build there",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProductionRequest {
+    Accepted,
+    Refused(ProductionError),
+}
+
+impl ProductionRequest {
+    pub fn is_accepted(self) -> bool {
+        matches!(self, ProductionRequest::Accepted)
+    }
+    pub fn refused(self) -> bool {
+        matches!(self, ProductionRequest::Refused(_))
+    }
+    pub fn error(self) -> Option<ProductionError> {
+        match self {
+            ProductionRequest::Accepted => None,
+            ProductionRequest::Refused(e) => Some(e),
+        }
+    }
+}
+
+impl GameState {
+    /// Supply cap granted by friendly buildings, recomputed every call.
+    ///
+    /// Not cached: buildings are destroyed mid-fight and the cap has to drop
+    /// on the same tick.
+    pub fn supply_cap(&self) -> u32 {
+        let content = content::content();
+        self.world
+            .query::<&DefinitionRef>()
+            .iter()
+            .map(|(_, def)| def.0)
+            .filter(|id| is_player_definition(id))
+            .map(|id| content.supply_provided(id))
+            .sum()
+    }
+
+    /// Supply consumed by live player units the player actually built.
+    ///
+    /// Scenario-given units are excluded: supply is paid when a unit is
+    /// trained, so a mission that starts the player with an army must not open
+    /// with the cap already exceeded.
+    pub fn supply_used(&self) -> u32 {
+        let content = content::content();
+
+        // Collected separately rather than queried as `Option<&FreeUnit>`: a
+        // query for a component the entity may or may not have is not something
+        // hecs expresses, and asking for `&Option<FreeUnit>` instead matches
+        // only entities holding an actual `Option` component, which is none.
+        let free: BTreeSet<hecs::Entity> = self
+            .world
+            .query::<&FreeUnit>()
+            .iter()
+            .map(|(id, _)| id)
+            .collect();
+
+        self.world
+            .query::<(&DefinitionRef, &CombatStats)>()
+            .iter()
+            .filter(|(id, (_, stats))| stats.alliance == PLAYER_ALLIANCE && !free.contains(id))
+            .map(|(_, (def, _))| content.require(def.0).supply)
+            .sum()
+    }
+
+    pub fn supply_remaining(&self) -> u32 {
+        self.supply_cap().saturating_sub(self.supply_used())
+    }
+
+    /// Queue a unit in a building, charging gold and aether immediately.
+    ///
+    /// Charging up front makes a queue a commitment. The supply check happens
+    /// before payment so a refused order never touches the treasury.
+    pub fn queue_production(&mut self, building: hecs::Entity, def_id: &str) -> ProductionRequest {
+        let table = content::content();
+        let Some(def) = table.get(def_id) else {
+            return ProductionRequest::Refused(ProductionError::NotProducible);
+        };
+
+        let Some((actual_id, rally_queue_len)) = self
+            .world
+            .get::<&Building>(building)
+            .ok()
+            .map(|b| (b.def_id, b.queue.len()))
+        else {
+            return ProductionRequest::Refused(ProductionError::NoSuchBuilding);
+        };
+
+        if !table.can_produce(actual_id, def_id) {
+            return ProductionRequest::Refused(ProductionError::NotProducible);
+        }
+        if rally_queue_len >= MAX_QUEUE {
+            return ProductionRequest::Refused(ProductionError::QueueFull);
+        }
+        if self.player_gold < def.cost_gold {
+            return ProductionRequest::Refused(ProductionError::InsufficientGold);
+        }
+        if self.player_aether < def.cost_aether {
+            return ProductionRequest::Refused(ProductionError::InsufficientAether);
+        }
+        if def.supply > 0 && self.supply_remaining() < def.supply {
+            return ProductionRequest::Refused(ProductionError::SupplyBlocked);
+        }
+
+        let cost_gold = def.cost_gold;
+        let cost_aether = def.cost_aether;
+        let build_time = def.build_time;
+        let stable_id: &'static str = table.require(def_id).id.as_str();
+
+        if let Ok(mut b) = self.world.get::<&mut Building>(building) {
+            b.queue.push(ProductionItem {
+                def_id: stable_id,
+                remaining: build_time,
+                paid_gold: cost_gold,
+                paid_aether: cost_aether,
+            });
+        }
+        self.player_gold -= cost_gold;
+        self.player_gold_spent += cost_gold as u64;
+        self.player_aether -= cost_aether;
+        ProductionRequest::Accepted
+    }
+
+    /// Cancel the head of a queue, refunding the unbuilt fraction.
+    ///
+    /// A nearly-finished unit refunds almost nothing, so the queue is a
+    /// commitment but not a trap.
+    pub fn cancel_production(&mut self, building: hecs::Entity) -> ProductionRequest {
+        let Some(item) = self
+            .world
+            .get::<&Building>(building)
+            .ok()
+            .and_then(|b| b.queue.first().cloned())
+        else {
+            return ProductionRequest::Refused(if self.world.get::<&Building>(building).is_ok() {
+                ProductionError::NothingQueued
+            } else {
+                ProductionError::NoSuchBuilding
+            });
+        };
+
+        let def = content::content().require(item.def_id);
+        let built_fraction = if def.build_time > 0.0 {
+            ((def.build_time - item.remaining) / def.build_time).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let refund_gold = (item.paid_gold as f32 * (1.0 - built_fraction)) as u32;
+        let refund_aether = (item.paid_aether as f32 * (1.0 - built_fraction)) as u32;
+
+        if let Ok(mut b) = self.world.get::<&mut Building>(building) {
+            b.queue.remove(0);
+            if b.queue.is_empty() {
+                b.build_progress = 0.0;
+            }
+        }
+        self.player_gold += refund_gold;
+        // Give the unspent portion back as "not spent", so cancelling a unit
+        // does not leave the objective counting money that was never used.
+        self.player_gold_spent = self.player_gold_spent.saturating_sub(refund_gold as u64);
+        self.player_aether += refund_aether;
+        ProductionRequest::Accepted
+    }
+
+    pub fn set_rally_point(&mut self, building: hecs::Entity, x: f32, y: f32) -> ProductionRequest {
+        match self.world.get::<&mut Building>(building) {
+            Ok(mut b) => {
+                b.rally = Some(Vec3::new(x, y, 0.0));
+                ProductionRequest::Accepted
+            }
+            Err(_) => ProductionRequest::Refused(ProductionError::NoSuchBuilding),
+        }
+    }
+
+    /// Is this footprint clear of terrain, other structures and resource nodes?
+    pub fn can_place_at(&self, def: &UnitDefinition, x: f32, y: f32) -> bool {
+        let (cx, cy) = self.world_to_grid(Vec3::new(x, y, 0.0));
+        let r = footprint_radius_cells(def.radius);
+        if cx - r < 0 || cy - r < 0 || cx + r >= MAP_SIZE as i32 || cy + r >= MAP_SIZE as i32 {
+            return false;
+        }
+        for dx in -r..=r {
+            for dy in -r..=r {
+                let (gx, gy) = (cx + dx, cy + dy);
+                // Terrain only: an occupied cell is caught by the node check
+                // below, and refusing on `is_walkable` would also refuse on
+                // terrain that is legal to build on top of.
+                if !self.map.grid[gx as usize][gy as usize] {
+                    return false;
+                }
+            }
+        }
+        !self.structure_at(x, y, def.radius)
+    }
+
+    /// Is any structure or resource node overlapping this footprint?
+    fn structure_at(&self, x: f32, y: f32, radius: f32) -> bool {
+        let center = Vec3::new(x, y, 0.0);
+        let mut hit = false;
+        for (_, (other, def_ref)) in self.world.query::<(&Unit, &DefinitionRef)>().iter() {
+            let def = content::content().require(def_ref.0);
+            if !def.is_structure() {
+                continue;
+            }
+            let combined = def.radius + radius;
+            if other.position.distance(center) < combined {
+                hit = true;
+                break;
+            }
+        }
+        hit
+    }
+
+    /// Place a player structure. Structures bypass the queue: you position
+    /// them yourself, so there is nothing to wait for.
+    pub fn place_structure(&mut self, def_id: &str, x: f32, y: f32) -> ProductionRequest {
+        let table = content::content();
+        let Some(def) = table.get(def_id) else {
+            return ProductionRequest::Refused(ProductionError::NotProducible);
+        };
+        if !def.is_structure() {
+            return ProductionRequest::Refused(ProductionError::NotProducible);
+        }
+        if self.player_gold < def.cost_gold {
+            return ProductionRequest::Refused(ProductionError::InsufficientGold);
+        }
+        if self.player_aether < def.cost_aether {
+            return ProductionRequest::Refused(ProductionError::InsufficientAether);
+        }
+        if !self.can_place_at(def, x, y) {
+            return ProductionRequest::Refused(ProductionError::BlockedTerrain);
+        }
+
+        self.player_gold -= def.cost_gold;
+        self.player_gold_spent += def.cost_gold as u64;
+        self.player_aether -= def.cost_aether;
+        let stable_id: &'static str = table.require(def_id).id.as_str();
+        self.spawn_definition(stable_id, x, y, Some(Building::new(stable_id)));
+        ProductionRequest::Accepted
+    }
+
+    /// Remove a building and hand its cells back to the terrain.
+    pub fn demolish_building(&mut self, building: hecs::Entity) -> bool {
+        let Some((pos, alliance, def_id)) = self
+            .world
+            .get::<&Unit>(building)
+            .ok()
+            .zip(self.world.get::<&CombatStats>(building).ok())
+            .zip(self.world.get::<&DefinitionRef>(building).ok())
+            .map(|((u, c), d)| (u.position, c.alliance, d.0))
+        else {
+            return false;
+        };
+        if alliance != PLAYER_ALLIANCE {
+            return false;
+        }
+
+        let def = content::content().require(def_id);
+        let (cx, cy) = self.world_to_grid(pos);
+        let r = footprint_radius_cells(def.radius);
+
+        // Despawn first, and only release the footprint if it actually worked.
+        //
+        // The order matters. Releasing occupancy before the despawn means a
+        // failed despawn leaves a building standing on ground the map believes
+        // is free -- so the player could place a second structure on top of the
+        // first, and neither would be visible to the other. That is worse than
+        // refusing the demolition, so this propagates the failure instead.
+        if self.world.despawn(building).is_err() {
+            diagnostics::error(
+                "economy",
+                format!("could not despawn building {building:?}; keeping its footprint reserved"),
+            );
+            return false;
+        }
+
+        for dx in -r..=r {
+            for dy in -r..=r {
+                let (gx, gy) = (cx + dx, cy + dy);
+                if gx < 0 || gx >= MAP_SIZE as i32 || gy < 0 || gy >= MAP_SIZE as i32 {
+                    continue;
+                }
+                self.map.occupied[gx as usize][gy as usize] = false;
+            }
+        }
+
+        // Walkability changed, so every cached route is now suspect.
+        self.invalidate_flow_fields();
+        true
+    }
+}
+
+/// Cells a radius covers, given a 20x20 grid over the [-1, 1] world.
+pub fn footprint_radius_cells(radius: f32) -> i32 {
+    let cell = 2.0 / MAP_SIZE as f32;
+    (radius / cell).ceil() as i32
+}
+
+pub fn is_player_definition(def_id: &str) -> bool {
+    let table = content::content();
+    table
+        .get(def_id)
+        .map(|d| d.faction == FactionId::Vanguard)
+        .unwrap_or(false)
+}
+
+impl GameState {
+    /// Advance every production queue and deliver finished units to the rally.
+    ///
+    /// One item builds at a time per building; the rest wait. Payment already
+    /// happened at queue time, so this only moves the clock and spawns.
+    pub fn tick_production(&mut self, dt: f32) {
+        let buildings: Vec<hecs::Entity> = self
+            .world
+            .query::<&mut Building>()
+            .iter()
+            .map(|(id, _)| id)
+            .collect();
+
+        for building in buildings {
+            // Collect what completes this tick before mutating, so the world
+            // is not borrowed across the spawn.
+            let mut completed: Option<(hecs::Entity, &'static str, Option<Vec3>)> = None;
+
+            if let Ok(mut b) = self.world.get::<&mut Building>(building) {
+                if b.queue.is_empty() {
+                    b.build_progress = 0.0;
+                } else {
+                    // Bank progress on the head, then see if it is done.
+                    // Scoped borrows so the head and the building's own fields
+                    // are not both mutably borrowed at once.
+                    b.queue[0].remaining -= dt;
+                    b.build_progress += dt;
+                    if b.queue[0].remaining <= 0.0 {
+                        let done = b.queue.remove(0);
+                        let rally = b.rally;
+                        if b.queue.is_empty() {
+                            b.build_progress = 0.0;
+                        }
+                        completed = Some((building, done.def_id, rally));
+                    }
+                }
+            }
+
+            if let Some((_, def_id, rally)) = completed {
+                self.deliver_from_building(def_id, rally);
+            }
+        }
+    }
+
+    /// Put a finished unit into the world at the rally point, or at the
+    /// building itself when no rally is set.
+    fn deliver_from_building(&mut self, def_id: &'static str, rally: Option<Vec3>) {
+        let table = content::content();
+        let def = table.require(def_id);
+        if def.is_structure() {
+            return; // structures are placed, never delivered
+        }
+
+        let spawn_at = match rally {
+            Some(p)
+                if self
+                    .map
+                    .is_walkable(self.world_to_grid(p).0, self.world_to_grid(p).1) =>
+            {
+                p
+            }
+            _ => self.nearest_walkable_near(def_id),
+        };
+        self.spawn_definition(def_id, spawn_at.x, spawn_at.y, None);
+    }
+
+    /// Somewhere legal to appear, used when the rally is blocked.
+    fn nearest_walkable_near(&self, def_id: &str) -> Vec3 {
+        let table = content::content();
+        let def = table.require(def_id);
+        // Look for any already-placed friendly building to spawn beside.
+        let anchor = self
+            .world
+            .query::<(&Unit, &DefinitionRef)>()
+            .iter()
+            .find(|(_, (_, d))| is_player_definition(d.0))
+            .map(|(_, (u, _))| u.position);
+
+        if let Some(a) = anchor {
+            let (cx, cy) = self.world_to_grid(a);
+            for radius in 1..4i32 {
+                for dx in -radius..=radius {
+                    for dy in -radius..=radius {
+                        let (gx, gy) = (cx + dx, cy + dy);
+                        if gx < 0 || gx >= MAP_SIZE as i32 || gy < 0 || gy >= MAP_SIZE as i32 {
+                            continue;
+                        }
+                        if self.map.is_walkable(gx, gy) {
+                            return self.grid_to_world((gx, gy));
+                        }
+                    }
+                }
+            }
+        }
+        let _ = def;
+        Vec3::new(0.0, 0.0, 0.0)
+    }
+
+    /// Worker delivery loop.
+    ///
+    /// Mine -> carry -> walk to a refinery -> deposit. Cargo is credited to the
+    /// treasury only on arrival, so a worker killed in transit loses the load,
+    /// and a worker with no refinery left is stuck carrying it. That is the
+    /// point: defending the trip is a real decision.
+    pub fn tick_harvest(&mut self, dt: f32) {
+        // Named, because a seven-field anonymous tuple is unreviewable. The
+        // order is: entity, position, mine, capacity, kind, resource, home.
+        let workers: Vec<HarvesterSnapshot> = self
+            .world
+            .query::<(&Unit, &Gatherer, &Cargo)>()
+            .iter()
+            .map(|(id, (u, g, c))| {
+                (
+                    id,
+                    u.position,
+                    g.target_mine,
+                    g.harvest_cooldown,
+                    c.kind,
+                    c.amount,
+                    c.delivery_target,
+                )
+            })
+            .collect();
+
+        let mut take_from_mine: Vec<(hecs::Entity, u32, ResourceKind)> = Vec::new();
+        let mut set_path: Vec<(hecs::Entity, Vec3, Vec<Vec3>)> = Vec::new();
+        let mut deposit = Vec::new();
+        let mut cargo_updates = Vec::new();
+        let mut gatherer_updates = Vec::new();
+
+        for (id, pos, target_mine, cooldown, kind, amount, delivery) in workers {
+            // Carrying something: get it home.
+            if amount > 0 {
+                if let Some(refinery) = delivery {
+                    let refinery_pos = self.world.get::<&Unit>(refinery).ok().map(|u| u.position);
+                    let range = self.handoff_range(refinery);
+                    match refinery_pos {
+                        Some(rp) if (rp - pos).length() <= range => {
+                            deposit.push((id, kind, amount));
+                            cargo_updates.push((
+                                id,
+                                Cargo {
+                                    kind,
+                                    amount: 0,
+                                    delivery_target: None,
+                                },
+                            ));
+                            // Cooldown resets because mining rate is limited by
+                            // the round trip, not by a timer at the face: one
+                            // load per visit, then walk home.
+                            gatherer_updates.push((id, None, 0.0));
+                        }
+                        Some(rp) => {
+                            if self.needs_route(id, rp)
+                                && let Some((_, path)) = self.route_to_structure(pos, rp)
+                            {
+                                // Record the intent (the refinery), not the
+                                // resolved waypoint, so later ticks can tell
+                                // "still walking" from "wrong destination".
+                                set_path.push((id, rp, path));
+                            }
+                        }
+                        None => {
+                            // Refinery destroyed mid-trip: cargo is lost.
+                            cargo_updates.push((
+                                id,
+                                Cargo {
+                                    kind,
+                                    amount: 0,
+                                    delivery_target: None,
+                                },
+                            ));
+                            gatherer_updates.push((id, None, 0.0));
+                        }
+                    }
+                    continue;
+                }
+
+                // Full (or mine gone) but no refinery chosen yet.
+                let refinery = self.nearest_refinery(pos);
+                match refinery {
+                    Some(r) => {
+                        cargo_updates.push((
+                            id,
+                            Cargo {
+                                kind,
+                                amount,
+                                delivery_target: Some(r),
+                            },
+                        ));
+                        let rp = self
+                            .world
+                            .get::<&Unit>(r)
+                            .map(|u| u.position)
+                            .unwrap_or(pos);
+                        if self.needs_route(id, rp)
+                            && let Some((_, path)) = self.route_to_structure(pos, rp)
+                        {
+                            set_path.push((id, rp, path));
+                        }
+                    }
+                    None => {
+                        // Nowhere to unload; hold the load until a refinery exists.
+                        cargo_updates.push((
+                            id,
+                            Cargo {
+                                kind,
+                                amount,
+                                delivery_target: None,
+                            },
+                        ));
+                    }
+                }
+                continue;
+            }
+
+            // Empty-handed: mine.
+            let mine = match target_mine {
+                Some(m) => m,
+                None => {
+                    // Self-start: an idle worker finds its own mine, so a
+                    // scenario that just places workers still has an economy.
+                    match self.nearest_resource_node(pos) {
+                        Some(m) => {
+                            gatherer_updates.push((id, Some(m), 0.0));
+                            m
+                        }
+                        None => continue,
+                    }
+                }
+            };
+            let mine_pos = self.world.get::<&Unit>(mine).ok().map(|u| u.position);
+            let Some(mine_pos) = mine_pos else {
+                gatherer_updates.push((id, None, 0.0));
+                continue;
+            };
+
+            if (mine_pos - pos).length() < 0.15 {
+                let res_type = self
+                    .world
+                    .get::<&ResourceNode>(mine)
+                    .map(|r| r.resource_type)
+                    .unwrap_or(ResourceType::Gold);
+                let next_cooldown = cooldown - dt;
+                if next_cooldown <= 0.0 {
+                    let per_trip = match res_type {
+                        ResourceType::Gold => CARGO_CAPACITY,
+                        ResourceType::Aether => CARGO_CAPACITY / 2,
+                    };
+                    let mined_kind = match res_type {
+                        ResourceType::Gold => ResourceKind::Gold,
+                        ResourceType::Aether => ResourceKind::Aether,
+                    };
+                    take_from_mine.push((mine, per_trip, mined_kind));
+                    cargo_updates.push((
+                        id,
+                        Cargo {
+                            kind: mined_kind,
+                            amount: per_trip,
+                            delivery_target: None,
+                        },
+                    ));
+                    gatherer_updates.push((id, Some(mine), 1.0));
+                } else {
+                    gatherer_updates.push((id, Some(mine), next_cooldown));
+                }
+            } else {
+                if self.needs_route(id, mine_pos) {
+                    if let Some(path) = self.find_path(pos, mine_pos) {
+                        set_path.push((id, mine_pos, path));
+                    } else if let Some((_, path)) = self.route_to_structure(pos, mine_pos) {
+                        set_path.push((id, mine_pos, path));
+                    }
+                }
+                gatherer_updates.push((id, Some(mine), cooldown));
+            }
+        }
+
+        // Apply, after all reads.
+        for (id, goal, path) in set_path {
+            // Replace rather than append: an existing path for a different
+            // destination is exactly what strands units. Record what this route
+            // was for so `needs_route` can tell "in progress" from "obsolete".
+            let _ = self.world.insert_one(id, crate::game::Path(path));
+            let _ = self.world.insert_one(id, crate::game::RouteGoal(goal));
+        }
+        for (id, cargo) in cargo_updates {
+            let _ = self.world.insert_one(id, cargo);
+        }
+        for (id, mine, cooldown) in gatherer_updates {
+            if let Ok(mut g) = self.world.get::<&mut Gatherer>(id) {
+                g.target_mine = mine;
+                g.harvest_cooldown = cooldown;
+            }
+        }
+        let mut depleted = Vec::new();
+        for (mine, amount, _kind) in take_from_mine {
+            if let Ok(mut res) = self.world.get::<&mut ResourceNode>(mine) {
+                if res.amount_remaining > amount {
+                    res.amount_remaining -= amount;
+                    res.gold_remaining = res.amount_remaining;
+                } else {
+                    res.amount_remaining = 0;
+                    res.gold_remaining = 0;
+                    depleted.push(mine);
+                }
+            }
+        }
+        for m in depleted {
+            let _ = self.world.despawn(m);
+        }
+        for (_id, kind, amount) in deposit {
+            match kind {
+                ResourceKind::Gold => self.player_gold += amount,
+                ResourceKind::Aether => self.player_aether += amount,
+            }
+        }
+    }
+
+    /// How close a worker must get to this structure to unload.
+    pub fn handoff_range(&self, structure: hecs::Entity) -> f32 {
+        let cell = 2.0 / MAP_SIZE as f32;
+        let radius = self
+            .world
+            .get::<&DefinitionRef>(structure)
+            .map(|d| content::content().require(d.0).radius)
+            .unwrap_or(0.15);
+        radius + HANDOFF_SLACK_CELLS * cell
+    }
+
+    /// Nearest friendly refinery, used by workers and by the UI preview.
+    pub fn nearest_refinery(&self, from: Vec3) -> Option<hecs::Entity> {
+        let mut best: Option<(hecs::Entity, f32)> = None;
+        for (id, (unit, def)) in self.world.query::<(&Unit, &DefinitionRef)>().iter() {
+            if def.0 != REFINERY_DEF_ID {
+                continue;
+            }
+            let d = (unit.position - from).length();
+            if best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                best = Some((id, d));
+            }
+        }
+        best.map(|(id, _)| id)
+    }
+}

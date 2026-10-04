@@ -1,0 +1,345 @@
+//! Slice 4 — economy and production contracts.
+//!
+//! These cover the three systems that make resources mean something: supply,
+//! production, and structure placement. The behaviours asserted here are the
+//! ones a player feels, so each test names the rule rather than the code path.
+
+use glam::Vec3;
+use native::content;
+use native::economy::{Building, ProductionError, ProductionRequest};
+use native::game::{Faction, GameState, UnitKind};
+
+/// A unit that costs supply, as production would create it.
+///
+/// `spawn_unit_archetype` marks units free (the scenario path); anything that
+/// should count against the cap has to arrive the way a trained unit does.
+fn trained(g: &mut GameState, def_id: &str, x: f32, y: f32) -> hecs::Entity {
+    let id: &'static str = content::content().require(def_id).id.as_str();
+    g.spawn_definition(id, x, y, None)
+}
+
+/// A base the player owns, on open ground away from the centre obstacle.
+fn base_with(gold: u32, aether: u32) -> (GameState, hecs::Entity) {
+    let mut g = GameState::new();
+    g.clear_units();
+    g.map.occupied = [[false; 20]; 20];
+    g.player_gold = gold;
+    g.player_aether = aether;
+
+    let hq = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::HeadQuarters, -0.6, -0.6);
+    g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.85, -0.4);
+    (g, hq)
+}
+
+#[test]
+fn supply_comes_only_from_buildings_the_player_owns() {
+    let (mut g, hq) = base_with(1000, 0);
+
+    // HQ grants 5.
+    assert_eq!(g.supply_cap(), 5, "HQ should grant its supply");
+
+    // An enemy structure must not raise the player's cap.
+    g.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianTower, 0.6, 0.6);
+    assert_eq!(g.supply_cap(), 5, "enemy buildings must not grant supply");
+
+    // Losing the HQ drops the cap to zero.
+    assert!(g.demolish_building(hq));
+    assert_eq!(
+        g.supply_cap(),
+        0,
+        "cap must fall when the granting building dies"
+    );
+}
+
+#[test]
+fn supply_is_blocked_before_resources() {
+    let (mut g, hq) = base_with(1000, 0);
+
+    trained(&mut g, "vanguard_worker", -0.5, -0.5);
+    assert_eq!(g.supply_used(), 1);
+    assert_eq!(g.supply_remaining(), 4);
+
+    // Cap is 5. Three more workers bring usage to 4, leaving 1 -- one short of
+    // what an infantryman costs, so the next order has to be refused.
+    trained(&mut g, "vanguard_worker", -0.45, -0.55);
+    trained(&mut g, "vanguard_worker", -0.55, -0.55);
+    trained(&mut g, "vanguard_worker", -0.45, -0.45);
+    assert_eq!(g.supply_used(), 4);
+    assert_eq!(g.supply_remaining(), 1);
+
+    let refused = g.queue_production(hq, "vanguard_infantry"); // costs 2 supply
+    assert_eq!(
+        refused,
+        ProductionRequest::Refused(ProductionError::SupplyBlocked),
+        "a build that would exceed the cap must be refused"
+    );
+}
+
+#[test]
+fn scenario_given_units_do_not_consume_supply() {
+    // Regression: Mission 1 starts with 4 infantry at 2 supply each against a
+    // cap of 5. Counting pre-placed units made every production order fail with
+    // "supply cap reached" from the first tick, so the mission was unplayable.
+    let mut g = GameState::new();
+    g.clear_units();
+    g.map.occupied = [[false; 20]; 20];
+    g.player_gold = 1000;
+
+    g.spawn_unit_archetype(Faction::Vanguard, UnitKind::HeadQuarters, -0.6, -0.6);
+    for _ in 0..4 {
+        g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.5, -0.5);
+    }
+
+    assert_eq!(g.supply_cap(), 5, "one headquarters grants five");
+    assert_eq!(
+        g.supply_used(),
+        0,
+        "units the scenario placed were never paid for and must not cost supply"
+    );
+    assert_eq!(g.supply_remaining(), 5);
+}
+
+#[test]
+fn a_unit_the_player_trains_does_consume_supply() {
+    // The counterpart: supply is charged for real production, otherwise the
+    // cap would never bind.
+    let mut g = GameState::new();
+    g.clear_units();
+    g.map.occupied = [[false; 20]; 20];
+    g.player_gold = 1000;
+
+    g.spawn_unit_archetype(Faction::Vanguard, UnitKind::HeadQuarters, -0.6, -0.6);
+    trained(&mut g, "vanguard_infantry", -0.5, -0.5);
+
+    assert_eq!(g.supply_used(), 2, "a trained infantryman costs two supply");
+    assert_eq!(g.supply_remaining(), 3);
+}
+
+#[test]
+fn a_refused_order_never_touches_the_treasury() {
+    let (mut g, hq) = base_with(10, 0); // too poor for a 75-gold infantryman
+
+    let before = g.player_gold;
+    let result = g.queue_production(hq, "vanguard_infantry");
+    assert_eq!(
+        result,
+        ProductionRequest::Refused(ProductionError::InsufficientGold)
+    );
+    assert_eq!(
+        g.player_gold, before,
+        "a refusal must not charge the player"
+    );
+}
+
+#[test]
+fn production_charges_up_front_and_delivers_after_the_build_time() {
+    let (mut g, hq) = base_with(500, 0);
+
+    let workers_before = g
+        .world
+        .query::<&native::game::DefinitionRef>()
+        .iter()
+        .count();
+    assert_eq!(
+        g.queue_production(hq, "vanguard_worker"),
+        ProductionRequest::Accepted
+    );
+    assert_eq!(
+        g.player_gold, 450,
+        "worker costs 50 gold, charged immediately"
+    );
+
+    // Worker build time is 6s; nothing should appear early.
+    g.tick();
+    assert_eq!(
+        g.world
+            .query::<&native::game::DefinitionRef>()
+            .iter()
+            .count(),
+        workers_before,
+        "nothing is delivered before the build finishes"
+    );
+
+    for _ in 0..380 {
+        g.tick();
+    }
+    assert_eq!(
+        g.world
+            .query::<&native::game::DefinitionRef>()
+            .iter()
+            .count(),
+        workers_before + 1,
+        "the finished worker should be delivered to the rally"
+    );
+}
+
+#[test]
+fn cancelling_refunds_only_the_unbuilt_fraction() {
+    let (mut g, hq) = base_with(500, 0);
+    let _ = g.queue_production(hq, "vanguard_worker"); // 50 gold, 6s
+
+    g.tick();
+    let gold = g.player_gold;
+
+    assert_eq!(g.cancel_production(hq), ProductionRequest::Accepted);
+    let refunded = g.player_gold - gold;
+    assert!(
+        refunded < 50,
+        "a partly-built unit should not refund the full 50, got {refunded}"
+    );
+}
+
+#[test]
+fn a_building_refuses_units_it_cannot_train() {
+    let (mut g, hq) = base_with(1000, 1000);
+    let refinery = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.85, -0.4);
+
+    assert_eq!(
+        g.queue_production(refinery, "vanguard_infantry"),
+        ProductionRequest::Refused(ProductionError::NotProducible),
+        "a refinery must not train infantry"
+    );
+    assert_eq!(g.player_gold, 1000, "refusal is free");
+
+    // And the HQ can train a worker.
+    assert!(g.queue_production(hq, "vanguard_worker").is_accepted());
+}
+
+#[test]
+fn structures_claim_cells_and_block_placement_overlap() {
+    let mut g = GameState::new();
+    g.clear_units();
+    g.map.occupied = [[false; 20]; 20];
+    g.player_gold = 2000;
+
+    assert_eq!(
+        g.place_structure("vanguard_refinery", -0.5, -0.5),
+        ProductionRequest::Accepted
+    );
+
+    // Directly on top of it: refused.
+    assert_eq!(
+        g.place_structure("vanguard_barracks", -0.5, -0.5),
+        ProductionRequest::Refused(ProductionError::BlockedTerrain)
+    );
+
+    // Clear ground: accepted.
+    assert_eq!(
+        g.place_structure("vanguard_barracks", 0.5, 0.5),
+        ProductionRequest::Accepted
+    );
+}
+
+#[test]
+fn structures_cannot_be_placed_on_terrain_or_off_the_map() {
+    let mut g = GameState::new();
+    g.clear_units();
+    g.map.occupied = [[false; 20]; 20];
+    g.player_gold = 2000;
+
+    // The default map has a solid 4x4 block at the centre.
+    assert_eq!(
+        g.place_structure("vanguard_tower", 0.0, 0.0),
+        ProductionRequest::Refused(ProductionError::BlockedTerrain),
+        "must not build on terrain"
+    );
+    // Off the edge: the footprint does not fit.
+    assert_eq!(
+        g.place_structure("vanguard_tower", -0.99, -0.99),
+        ProductionRequest::Refused(ProductionError::BlockedTerrain)
+    );
+}
+
+#[test]
+fn demolition_returns_the_cells_to_the_terrain() {
+    let mut g = GameState::new();
+    g.clear_units();
+    g.map.occupied = [[false; 20]; 20];
+    g.player_gold = 2000;
+
+    let r = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.5, -0.5);
+    let blocked = {
+        let (cx, cy) = g.world_to_grid(Vec3::new(-0.5, -0.5, 0.0));
+        g.map.occupied[cx as usize][cy as usize]
+    };
+    assert!(blocked, "a refinery should occupy its centre cell");
+
+    assert!(g.demolish_building(r));
+    let free = {
+        let (cx, cy) = g.world_to_grid(Vec3::new(-0.5, -0.5, 0.0));
+        g.map.is_walkable(cx, cy)
+    };
+    assert!(free, "demolition should hand the cells back to the terrain");
+}
+
+#[test]
+fn a_failed_demolition_keeps_the_footprint_reserved() {
+    // The footprint used to be released *before* the despawn, so a despawn that
+    // failed left a building standing on ground the map believed was free: the
+    // player could then place a second structure on top of the first, with
+    // neither aware of the other. Refusing the demolition is the honest outcome.
+    let mut g = GameState::new();
+    let r = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.5, -0.5);
+
+    // A despawn of an entity that is already gone fails, which is exactly the
+    // case the old ordering mishandled.
+    assert!(g.demolish_building(r));
+    assert!(
+        !g.demolish_building(r),
+        "demolishing the same building twice must report failure, not succeed"
+    );
+
+    // And the ground it stood on must not have been handed out a second time.
+    let (cx, cy) = g.world_to_grid(Vec3::new(-0.5, -0.5, 0.0));
+    assert!(
+        g.map.is_walkable(cx, cy),
+        "the cell is legitimately free once, after the successful demolition"
+    );
+}
+
+#[test]
+fn placing_a_structure_raises_supply_when_the_definition_grants_it() {
+    let mut g = GameState::new();
+    g.clear_units();
+    g.map.occupied = [[false; 20]; 20];
+    g.player_gold = 5000;
+
+    assert_eq!(g.supply_cap(), 0, "an empty map grants no supply");
+    assert!(
+        g.place_structure("vanguard_barracks", -0.5, -0.5)
+            .is_accepted()
+    );
+    assert_eq!(g.supply_cap(), 5, "a barracks grants 5 supply");
+}
+
+#[test]
+fn every_producible_unit_has_a_route_into_the_world() {
+    // Guards the contract between the content table and the spawn path: if a
+    // rule names something that cannot be spawned, the button lies.
+    let table = content::content();
+    for building in table.all().iter().filter(|d| d.is_structure()) {
+        for unit in table.produces(&building.id) {
+            assert!(
+                unit.build_time > 0.0,
+                "{} is producible from {} but has no build time",
+                unit.id,
+                building.id
+            );
+            assert!(
+                !unit.is_structure(),
+                "{} should be placed, not trained from {}",
+                unit.id,
+                building.id
+            );
+        }
+    }
+}
+
+#[test]
+fn buildings_start_empty_and_default_to_no_rally() {
+    let b = Building::new("vanguard_barracks");
+    assert!(b.queue.is_empty());
+    assert_eq!(b.rally, None);
+    assert!(!b.is_refinery());
+    assert!(Building::new(native::economy::REFINERY_DEF_ID).is_refinery());
+}

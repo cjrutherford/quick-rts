@@ -1,0 +1,207 @@
+import 'package:flutter/material.dart';
+
+import '../../state/studio_controller.dart';
+import '../shared.dart';
+
+/// Standalone player HUD.
+///
+/// This is the whole game-mode interface: mission name, objective, two resource
+/// counters, headcounts, pause and a way back to the editor. There is no build
+/// control, no minimap and no unit panel, because the simulation has nothing to
+/// offer there yet — see production plan Slice 4 (economy) and Slice 5
+/// (camera/orders/minimap).
+class GameHud extends StatelessWidget {
+  const GameHud({required this.controller, super.key});
+
+  final StudioController controller;
+
+  /// The objective, read from the loaded mission.
+  ///
+  /// This used to be a hardcoded map keyed by mission name. Two of its three
+  /// entries named missions that do not exist, which is precisely the
+  /// fabricated content the readiness plan called out -- the HUD was promising
+  /// the player objectives that were never checked.
+  String get _objectiveText {
+    final objectives = controller.objectives;
+    if (objectives.isEmpty) return 'No objective';
+    return objectives.map((o) => o.complete ? '${o.label} (done)' : o.label).join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // The loaded mission, not the editor's scenario dropdown: those can differ,
+    // and a HUD titled with the wrong mission is a lie in the one place the
+    // player looks during a fight.
+    final title = controller.missionTitle.isEmpty
+        ? controller.selectedScenario
+        : controller.missionTitle;
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: const BoxDecoration(
+        color: Color(0xFF111115),
+        border: Border(bottom: BorderSide(color: StudioColors.border)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.shield, color: StudioColors.emerald, size: 18),
+          const SizedBox(width: 8),
+          Text(
+            title.toUpperCase(),
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 12,
+              color: Colors.white,
+              letterSpacing: 0.8,
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: StudioColors.surfaceAlt,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: StudioColors.borderStrong),
+              ),
+              child: Text(
+                'OBJECTIVE: $_objectiveText',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFD1D5DB),
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          const SizedBox(width: 16),
+          _ResourceChip(
+            icon: Icons.monetization_on,
+            iconColor: StudioColors.amber,
+            value: controller.playerGold,
+            background: const Color(0xFF1C1917),
+            border: const Color(0xFF78350F),
+          ),
+          const SizedBox(width: 8),
+          _ResourceChip(
+            icon: Icons.diamond,
+            iconColor: StudioColors.cyan,
+            value: controller.playerAether,
+            background: const Color(0xFF0C1929),
+            border: const Color(0xFF0284C7),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            'Vanguard: ${controller.vanguardCount}',
+            style: const TextStyle(
+              color: StudioColors.emerald,
+              fontWeight: FontWeight.bold,
+              fontSize: 11,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            'Hostiles: ${controller.hostileCount}',
+            style: const TextStyle(
+              color: StudioColors.crimson,
+              fontWeight: FontWeight.bold,
+              fontSize: 11,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Semantics(
+            button: true,
+            label: controller.isPlaying ? 'Pause simulation' : 'Resume simulation',
+            child: ElevatedButton.icon(
+              onPressed: () => controller.isPlaying
+                  ? controller.togglePlay()
+                  : controller.togglePlay(),
+              icon: Icon(
+                controller.isPlaying ? Icons.pause : Icons.play_arrow,
+                size: 14,
+                color: Colors.white,
+              ),
+              label: Text(
+                controller.isPlaying ? 'PAUSE' : 'PLAY',
+                style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: controller.isPlaying
+                    ? Colors.red.shade700
+                    : const Color(0xFF047857),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Semantics(
+            button: true,
+            label: 'Return to the Studio editor',
+            child: ElevatedButton.icon(
+              onPressed: controller.exitGameMode,
+              icon: const Icon(Icons.edit, size: 14, color: Colors.white),
+              label: const Text(
+                'EDITOR',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: StudioColors.violet,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ResourceChip extends StatelessWidget {
+  const _ResourceChip({
+    required this.icon,
+    required this.iconColor,
+    required this.value,
+    required this.background,
+    required this.border,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final int value;
+  final Color background;
+  final Color border;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: iconColor, size: 14),
+          const SizedBox(width: 4),
+          Text(
+            '$value',
+            style: TextStyle(color: iconColor, fontWeight: FontWeight.bold, fontSize: 11),
+          ),
+        ],
+      ),
+    );
+  }
+}

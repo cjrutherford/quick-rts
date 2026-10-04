@@ -1,8 +1,8 @@
-use flutter_rust_bridge::frb;
-use crate::renderer::Renderer;
 use crate::game::GameState;
-use std::sync::RwLock;
+use crate::renderer::Renderer;
+use flutter_rust_bridge::frb;
 use once_cell::sync::Lazy;
+use std::sync::RwLock;
 
 #[cfg(target_arch = "wasm32")]
 unsafe impl Send for Renderer {}
@@ -54,19 +54,44 @@ pub fn spawn_unit_aligned(x: f32, y: f32, alliance: u8) {
     let mut game = GAME_STATE.write().unwrap();
     match alliance {
         0 => {
-            game.spawn_unit_archetype(crate::game::Faction::Vanguard, crate::game::UnitKind::Infantry, x, y);
+            game.spawn_unit_archetype(
+                crate::game::Faction::Vanguard,
+                crate::game::UnitKind::Infantry,
+                x,
+                y,
+            );
         }
         1 => {
-            game.spawn_unit_archetype(crate::game::Faction::CrimsonSwarm, crate::game::UnitKind::SwarmInfantry, x, y);
+            game.spawn_unit_archetype(
+                crate::game::Faction::CrimsonSwarm,
+                crate::game::UnitKind::SwarmInfantry,
+                x,
+                y,
+            );
         }
         2 => {
-            game.spawn_unit_archetype(crate::game::Faction::ObsidianOrder, crate::game::UnitKind::ObsidianSentinel, x, y);
+            game.spawn_unit_archetype(
+                crate::game::Faction::ObsidianOrder,
+                crate::game::UnitKind::ObsidianSentinel,
+                x,
+                y,
+            );
         }
         3 => {
-            game.spawn_unit_archetype(crate::game::Faction::Neutral, crate::game::UnitKind::Mine, x, y);
+            game.spawn_unit_archetype(
+                crate::game::Faction::Neutral,
+                crate::game::UnitKind::Mine,
+                x,
+                y,
+            );
         }
         4 => {
-            game.spawn_unit_archetype(crate::game::Faction::Neutral, crate::game::UnitKind::AetherRift, x, y);
+            game.spawn_unit_archetype(
+                crate::game::Faction::Neutral,
+                crate::game::UnitKind::AetherRift,
+                x,
+                y,
+            );
         }
         _ => {
             game.spawn_unit(x, y, alliance);
@@ -131,13 +156,7 @@ pub fn load_map(data: String) -> bool {
 
 pub fn get_map_grid() -> Vec<bool> {
     let game = GAME_STATE.read().unwrap();
-    let mut grid = Vec::with_capacity(crate::game::MAP_SIZE * crate::game::MAP_SIZE);
-    for x in 0..crate::game::MAP_SIZE {
-        for y in 0..crate::game::MAP_SIZE {
-            grid.push(game.map.grid[x][y]);
-        }
-    }
-    grid
+    game.map_grid_row_major()
 }
 
 #[derive(Debug, Clone)]
@@ -163,7 +182,7 @@ pub fn get_unit_list() -> Vec<UnitBridge> {
     let mut list = Vec::new();
     for (id, unit) in game.world.query::<&crate::game::Unit>().iter() {
         let is_selected = game.world.get::<&crate::game::Selected>(id).is_ok();
-        
+
         let mut hp = 0.0;
         let mut max_hp = 0.0;
         let mut alliance = 2; // neutral default
@@ -172,7 +191,7 @@ pub fn get_unit_list() -> Vec<UnitBridge> {
             max_hp = stats.max_hp;
             alliance = stats.alliance;
         }
-        
+
         let mut gold_remaining = 0;
         let mut resource_type = 0;
         let mut resource_remaining = 0;
@@ -185,7 +204,7 @@ pub fn get_unit_list() -> Vec<UnitBridge> {
             };
             alliance = if resource_type == 2 { 4 } else { 3 };
         }
-        
+
         list.push(UnitBridge {
             id: id.to_bits().get(),
             x: unit.position.x,
@@ -213,13 +232,7 @@ pub fn paint_elevation(x: f32, y: f32, radius: f32, amount: f32) {
 
 pub fn get_map_elevation() -> Vec<f32> {
     let game = GAME_STATE.read().unwrap();
-    let mut elev = Vec::with_capacity(crate::game::MAP_SIZE * crate::game::MAP_SIZE);
-    for x in 0..crate::game::MAP_SIZE {
-        for y in 0..crate::game::MAP_SIZE {
-            elev.push(game.map.elevation[x][y]);
-        }
-    }
-    elev
+    game.map_elevation_row_major()
 }
 
 pub fn render_frame() {
@@ -256,40 +269,81 @@ pub fn render_frame_to_bytes() -> Vec<u8> {
     }
 }
 
-pub fn load_scenario(scenario_name: String) {
+pub fn load_scenario(scenario_name: String) -> bool {
     let mut game = GAME_STATE.write().unwrap();
     match scenario_name.as_str() {
-        "Siege of Iron Pass" | "Mission 1: Siege of Iron Pass" => {
+        "Mission 1: Siege of Iron Pass" => {
             game.load_campaign_mission(0);
-        }
-        "The Obsidian Spires" | "Mission 2: The Obsidian Spires" => {
-            game.load_campaign_mission(1);
-        }
-        "Convergence at Crucible Vale" | "Mission 3: Convergence at Crucible Vale" => {
-            game.load_campaign_mission(2);
+            true
         }
         "Skirmish" => {
             game.load_campaign_mission(0);
+            true
         }
         "Mining Camp" => {
             game.clear_units();
             game.player_gold = 200;
+            game.player_aether = 0;
             game.spawn_unit(-0.5, -0.5, 0);
             game.spawn_unit(-0.5, -0.4, 0);
             game.spawn_unit(0.5, 0.5, 2);
             game.spawn_unit(0.4, 0.6, 2);
             game.spawn_unit(0.6, 0.4, 2);
+            true
         }
-        _ => {
-            game.load_campaign_mission(0);
+        other => {
+            // Silently substituting a mission for an unknown name makes the
+            // caller believe it loaded something it did not.
+            log::error!("load_scenario: unknown scenario {:?}", other);
+            false
         }
     }
+}
+
+/// Migrates a `.rtsmap` or `.rtsmission` payload to the current version.
+///
+/// Returns JSON `{"ok":true,"data":...}` or `{"ok":false,"error":...}`. A
+/// result type rather than a bare string so an empty output cannot be confused
+/// with a successful migration that produced nothing.
+#[frb(sync)]
+pub fn migrate_payload(json_str: String, path: String) -> String {
+    let result = crate::migrations::migrate_auto(&json_str, &path);
+    crate::migrations::report(&result, &path);
+    migration_reply(result)
+}
+
+/// Returns and clears the engine's structured diagnostics log as a JSON array.
+///
+/// Drained rather than snapshotted so the same warning cannot be replayed on
+/// every poll.
+/// Per-cell terrain colours as a flat JSON array of RGB triplets.
+///
+/// The minimap used to carry its own copy of the terrain palette, in Dart, with
+/// four hardcoded elevation bands. Two palettes in two languages is a thing that
+/// does not stay in step, and the symptom is a minimap that quietly lies about
+/// the map -- which is the one job a minimap has. This is the same numbers the
+/// battlefield is drawn with.
+#[frb(sync)]
+pub fn appearance_grid_json() -> String {
+    GAME_STATE.read().unwrap().appearance_grid_json()
+}
+
+#[frb(sync)]
+pub fn drain_diagnostics() -> String {
+    crate::diagnostics::drain_json()
 }
 
 #[frb(sync)]
 pub fn save_scene() -> String {
     let game = GAME_STATE.read().unwrap();
     game.save_scene()
+}
+
+fn migration_reply(result: Result<String, crate::migrations::MigrationError>) -> String {
+    match result {
+        Ok(data) => serde_json::json!({ "ok": true, "data": data }).to_string(),
+        Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+    }
 }
 
 #[frb(sync)]
@@ -327,3 +381,497 @@ pub fn restore_snapshot(data: Vec<u8>) -> bool {
     game.restore_snapshot(&data)
 }
 
+// ---------------------------------------------------------------------------
+// Slice 4 — economy surface.
+//
+// Both bridges expose the same commands in the same order. `binding_parity.rs`
+// fails the build if they drift apart, which is the only reason the browser
+// build can be trusted to behave like the desktop one.
+// ---------------------------------------------------------------------------
+
+/// A buildable option as the UI needs to show it.
+#[frb(sync)]
+pub struct ProductionOption {
+    pub def_id: String,
+    pub name: String,
+    pub cost_gold: u32,
+    pub cost_aether: u32,
+    pub supply: u32,
+    pub build_time: f32,
+}
+
+#[frb(sync)]
+pub struct SupplyState {
+    pub cap: u32,
+    pub used: u32,
+    pub remaining: u32,
+}
+
+#[frb(sync)]
+pub struct QueueEntry {
+    pub def_id: String,
+    pub name: String,
+    pub remaining: f32,
+    pub build_time: f32,
+}
+
+#[frb(sync)]
+pub struct BuildingState {
+    pub entity_bits: u64,
+    pub def_id: String,
+    pub name: String,
+    pub queued: Vec<QueueEntry>,
+    pub progress: f32,
+    pub rally_x: Option<f32>,
+    pub rally_y: Option<f32>,
+    pub hp: f32,
+    pub max_hp: f32,
+}
+
+#[frb(sync)]
+pub struct Placeability {
+    pub allowed: bool,
+    pub reason: String,
+    pub cost_gold: u32,
+    pub cost_aether: u32,
+}
+
+/// What a building can train right now.
+#[frb(sync)]
+pub fn get_production_options(building_bits: u64) -> Vec<ProductionOption> {
+    let game = GAME_STATE.read().unwrap();
+    let Some(entity) = hecs::Entity::from_bits(building_bits) else {
+        return Vec::new();
+    };
+    let Some(def_id) = game
+        .world
+        .get::<&crate::economy::Building>(entity)
+        .ok()
+        .map(|b| b.def_id)
+    else {
+        return Vec::new();
+    };
+
+    crate::content::content()
+        .produces(def_id)
+        .into_iter()
+        .map(|d| ProductionOption {
+            def_id: d.id.clone(),
+            name: d.name.clone(),
+            cost_gold: d.cost_gold,
+            cost_aether: d.cost_aether,
+            supply: d.supply,
+            build_time: d.build_time,
+        })
+        .collect()
+}
+
+#[frb(sync)]
+pub fn get_supply_state() -> SupplyState {
+    let game = GAME_STATE.read().unwrap();
+    SupplyState {
+        cap: game.supply_cap(),
+        used: game.supply_used(),
+        remaining: game.supply_remaining(),
+    }
+}
+
+/// Queue a unit. Returns a refusal reason string, empty on success, so the UI
+/// can explain the click rather than failing silently.
+#[frb(sync)]
+pub fn queue_production(building_bits: u64, def_id: String) -> String {
+    let mut game = GAME_STATE.write().unwrap();
+    let Some(entity) = hecs::Entity::from_bits(building_bits) else {
+        return "no such building".to_string();
+    };
+    match game.queue_production(entity, &def_id) {
+        crate::economy::ProductionRequest::Accepted => String::new(),
+        crate::economy::ProductionRequest::Refused(e) => e.as_str().to_string(),
+    }
+}
+
+#[frb(sync)]
+pub fn cancel_production(building_bits: u64) -> bool {
+    let mut game = GAME_STATE.write().unwrap();
+    let Some(entity) = hecs::Entity::from_bits(building_bits) else {
+        return false;
+    };
+    game.cancel_production(entity).is_accepted()
+}
+
+#[frb(sync)]
+pub fn set_rally_point(building_bits: u64, x: f32, y: f32) -> bool {
+    let mut game = GAME_STATE.write().unwrap();
+    let Some(entity) = hecs::Entity::from_bits(building_bits) else {
+        return false;
+    };
+    game.set_rally_point(entity, x, y).is_accepted()
+}
+
+#[frb(sync)]
+pub fn get_buildings() -> Vec<BuildingState> {
+    let game = GAME_STATE.read().unwrap();
+    let mut out = Vec::new();
+    for (entity, building) in game.world.query::<&crate::economy::Building>().iter() {
+        let Some(unit) = game.world.get::<&crate::game::Unit>(entity).ok() else {
+            continue;
+        };
+        let (hp, max_hp) = game
+            .world
+            .get::<&crate::game::CombatStats>(entity)
+            .map(|s| (s.hp, s.max_hp))
+            .unwrap_or((0.0, 0.0));
+        let table = crate::content::content();
+        out.push(BuildingState {
+            entity_bits: entity.to_bits().get(),
+            def_id: building.def_id.to_string(),
+            name: table
+                .get(building.def_id)
+                .map(|d| d.name.clone())
+                .unwrap_or_else(|| building.def_id.to_string()),
+            queued: building
+                .queue
+                .iter()
+                .map(|q| QueueEntry {
+                    def_id: q.def_id.to_string(),
+                    name: table
+                        .get(q.def_id)
+                        .map(|d| d.name.clone())
+                        .unwrap_or_else(|| q.def_id.to_string()),
+                    remaining: q.remaining,
+                    build_time: table.get(q.def_id).map(|d| d.build_time).unwrap_or(0.0),
+                })
+                .collect(),
+            progress: building.build_progress,
+            rally_x: building.rally.map(|p| p.x),
+            rally_y: building.rally.map(|p| p.y),
+            hp,
+            max_hp,
+        });
+        let _ = unit;
+    }
+    out
+}
+
+/// Can this structure be placed here, and why not?
+#[frb(sync)]
+pub fn check_structure_placement(def_id: String, x: f32, y: f32) -> Placeability {
+    let game = GAME_STATE.read().unwrap();
+    let table = crate::content::content();
+    let Some(def) = table.get(&def_id) else {
+        return Placeability {
+            allowed: false,
+            reason: "unknown structure".to_string(),
+            cost_gold: 0,
+            cost_aether: 0,
+        };
+    };
+    let (allowed, reason) = if !def.is_structure() {
+        (false, "not a structure".to_string())
+    } else if game.player_gold < def.cost_gold {
+        (
+            false,
+            crate::economy::ProductionError::InsufficientGold
+                .as_str()
+                .to_string(),
+        )
+    } else if game.player_aether < def.cost_aether {
+        (
+            false,
+            crate::economy::ProductionError::InsufficientAether
+                .as_str()
+                .to_string(),
+        )
+    } else if !game.can_place_at(def, x, y) {
+        (
+            false,
+            crate::economy::ProductionError::BlockedTerrain
+                .as_str()
+                .to_string(),
+        )
+    } else {
+        (true, String::new())
+    };
+    Placeability {
+        allowed,
+        reason,
+        cost_gold: def.cost_gold,
+        cost_aether: def.cost_aether,
+    }
+}
+
+#[frb(sync)]
+pub fn place_structure(def_id: String, x: f32, y: f32) -> String {
+    let mut game = GAME_STATE.write().unwrap();
+    match game.place_structure(&def_id, x, y) {
+        crate::economy::ProductionRequest::Accepted => String::new(),
+        crate::economy::ProductionRequest::Refused(e) => e.as_str().to_string(),
+    }
+}
+
+#[frb(sync)]
+pub fn demolish_building(building_bits: u64) -> bool {
+    let mut game = GAME_STATE.write().unwrap();
+    let Some(entity) = hecs::Entity::from_bits(building_bits) else {
+        return false;
+    };
+    game.demolish_building(entity)
+}
+
+/// Structures the player can currently afford to build.
+#[frb(sync)]
+pub fn get_buildable_structures() -> Vec<ProductionOption> {
+    let _game = GAME_STATE.read().unwrap();
+    crate::content::content()
+        .all()
+        .iter()
+        .filter(|d| d.is_structure() && d.id != crate::economy::REFINERY_DEF_ID)
+        .filter(|d| d.cost_gold > 0)
+        .map(|d| ProductionOption {
+            def_id: d.id.clone(),
+            name: d.name.clone(),
+            cost_gold: d.cost_gold,
+            cost_aether: d.cost_aether,
+            supply: d.supply_provided,
+            build_time: d.build_time,
+        })
+        .collect()
+}
+
+#[frb(sync)]
+pub fn assign_worker_to_node(worker_bits: u64, node_bits: u64) -> bool {
+    let mut game = GAME_STATE.write().unwrap();
+    let (Some(worker), Some(node)) = (
+        hecs::Entity::from_bits(worker_bits),
+        hecs::Entity::from_bits(node_bits),
+    ) else {
+        return false;
+    };
+    game.assign_worker_to_node(worker, node)
+}
+// ---------------------------------------------------------------------------
+// Slice 5 — camera, orders, selection.
+//
+// The camera lives in Rust; Dart mirrors the value the engine returns, so the
+// two cannot drift. Orders and selection modifiers return how many units they
+// touched, which is what the status bar reports back to the player.
+// ---------------------------------------------------------------------------
+
+#[frb(sync)]
+pub struct CameraState {
+    pub x: f32,
+    pub y: f32,
+    pub zoom: f32,
+    /// Half the visible world extent. Everything else derives from this.
+    pub half_extent: f32,
+}
+
+fn camera_out(c: crate::game::Camera) -> CameraState {
+    CameraState {
+        x: c.pos.x,
+        y: c.pos.y,
+        zoom: c.zoom,
+        half_extent: c.half_extent(),
+    }
+}
+
+#[frb(sync)]
+pub fn get_camera() -> CameraState {
+    camera_out(GAME_STATE.read().unwrap().camera_view())
+}
+
+/// The single mutator. The engine clamps, and the caller adopts the result.
+#[frb(sync)]
+pub fn set_camera(x: f32, y: f32, zoom: f32) -> CameraState {
+    camera_out(GAME_STATE.write().unwrap().set_camera(x, y, zoom))
+}
+
+#[frb(sync)]
+pub fn pan_camera(dx: f32, dy: f32) -> CameraState {
+    camera_out(GAME_STATE.write().unwrap().pan_camera(dx, dy))
+}
+
+/// Zoom toward a world point (the cursor), so the point under the pointer
+/// stays put.
+#[frb(sync)]
+pub fn zoom_camera(factor: f32, focus_x: f32, focus_y: f32) -> CameraState {
+    camera_out(
+        GAME_STATE
+            .write()
+            .unwrap()
+            .zoom_camera(factor, glam::Vec3::new(focus_x, focus_y, 0.0)),
+    )
+}
+
+/// Frame a world point at a zoom level. Used by minimap clicks and by
+/// "jump to my base".
+#[frb(sync)]
+pub fn focus_camera(x: f32, y: f32, zoom: f32) -> CameraState {
+    camera_out(GAME_STATE.write().unwrap().set_camera(x, y, zoom))
+}
+
+#[frb(sync)]
+pub fn order_stop() -> usize {
+    GAME_STATE.write().unwrap().order_stop()
+}
+
+#[frb(sync)]
+pub fn order_hold() -> usize {
+    GAME_STATE.write().unwrap().order_hold()
+}
+
+#[frb(sync)]
+pub fn order_attack_move(x: f32, y: f32) -> usize {
+    GAME_STATE.write().unwrap().order_attack_move(x, y)
+}
+
+#[frb(sync)]
+pub fn select_add_at(x: f32, y: f32) {
+    GAME_STATE.write().unwrap().select_add_at(x, y);
+}
+
+#[frb(sync)]
+pub fn select_remove_at(x: f32, y: f32) {
+    GAME_STATE.write().unwrap().select_remove_at(x, y);
+}
+
+#[frb(sync)]
+pub fn select_add_area(x1: f32, y1: f32, x2: f32, y2: f32) {
+    GAME_STATE.write().unwrap().select_add_area(x1, y1, x2, y2);
+}
+
+#[frb(sync)]
+pub fn select_same_type_at(x: f32, y: f32) {
+    GAME_STATE.write().unwrap().select_same_type_at(x, y);
+}
+
+#[frb(sync)]
+pub fn clear_selection() {
+    GAME_STATE.write().unwrap().clear_selection();
+}
+
+/// Stance of each selected unit, for the command card.
+#[frb(sync)]
+pub fn selected_stances_json() -> String {
+    let game = GAME_STATE.read().unwrap();
+    let out: Vec<serde_json::Value> = game
+        .world
+        .query::<(&crate::game::Selected, &crate::game::UnitStance)>()
+        .iter()
+        .map(|(id, (_sel, stance))| {
+            serde_json::json!({
+                "id": id.to_bits().get(),
+                "stance": stance.0.as_str(),
+            })
+        })
+        .collect();
+    serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string())
+}
+// ---------------------------------------------------------------------------
+// Slice 6 — missions.
+//
+// The catalogue is data; this is a read surface over it plus the commands the
+// briefing screen needs. `getMissionListJson` is the only call the campaign
+// screen makes before anything is loaded.
+// ---------------------------------------------------------------------------
+
+#[frb(sync)]
+pub struct ObjectiveState {
+    pub label: String,
+    pub complete: bool,
+    /// 0..1 where meaningful; 0 for objectives with no duration.
+    pub fraction: f32,
+    pub detail: String,
+}
+
+#[frb(sync)]
+pub fn get_mission_list_json() -> String {
+    let catalogue = crate::missions::catalogue();
+    let out: Vec<serde_json::Value> = catalogue
+        .all()
+        .iter()
+        .enumerate()
+        .map(|(index, m)| {
+            serde_json::json!({
+                "index": index,
+                "id": m.id,
+                "name": m.name,
+                "summary": m.summary,
+                "briefing": m.briefing,
+                "objectives": m.objectives.iter()
+                    .map(crate::missions::objective_label)
+                    .collect::<Vec<String>>(),
+                "seconds": objective_seconds(m),
+                "requires": m.requires.clone(),
+            })
+        })
+        .collect();
+    serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Longest declared duration across a mission's objectives, so the briefing can
+/// say how long it runs without hardcoding a number in the UI.
+fn objective_seconds(m: &crate::missions::MissionFile) -> f32 {
+    use crate::missions::Objective as O;
+    m.objectives
+        .iter()
+        .map(|o| match o {
+            O::Survive { seconds, .. } | O::HoldZone { seconds, .. } => *seconds,
+            _ => 0.0,
+        })
+        .fold(0.0f32, f32::max)
+}
+
+/// Load a mission by index and report what it wants the player to do.
+#[frb(sync)]
+pub fn load_mission(index: u32) -> String {
+    let mut game = GAME_STATE.write().unwrap();
+    if !game.load_campaign_mission(index as usize) {
+        return json_err("could not load mission");
+    }
+    serde_json::json!({
+        "id": game.mission.as_ref().map(|m| m.mission_id.clone()).unwrap_or_default(),
+        "objectives": objectives_json(&game),
+    })
+    .to_string()
+}
+
+fn objectives_json(game: &GameState) -> Vec<serde_json::Value> {
+    game.mission
+        .as_ref()
+        .map(|rt| {
+            rt.progress
+                .iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "label": p.label,
+                        "complete": p.complete,
+                        "fraction": p.fraction.unwrap_or(0.0),
+                        "detail": p.detail,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Live objective state for the HUD.
+#[frb(sync)]
+pub fn get_objectives_json() -> String {
+    let game = GAME_STATE.read().unwrap();
+    serde_json::to_string(&objectives_json(&game)).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// A `message` trigger's text, consumed once by the HUD.
+#[frb(sync)]
+pub fn take_mission_message() -> String {
+    let mut game = GAME_STATE.write().unwrap();
+    let Some(rt) = game.mission.as_mut() else {
+        return String::new();
+    };
+    rt.last_message.take().unwrap_or_default()
+}
+
+fn json_err(msg: &str) -> String {
+    format!("{{\"error\":\"{msg}\"}}")
+}

@@ -17,16 +17,22 @@ pub struct Vertex {
 impl Mesh {
     pub fn from_gltf(device: &wgpu::Device, bytes: &[u8]) -> anyhow::Result<Self> {
         let (doc, buffers, _) = gltf::import_slice(bytes)?;
-        
+
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
 
         for mesh in doc.meshes() {
             for primitive in mesh.primitives() {
                 let reader = primitive.reader(|buffer| Some(&buffers[buffer.index()]));
-                
-                let positions: Vec<_> = reader.read_positions().ok_or(anyhow::anyhow!("No positions"))?.collect();
-                let normals: Vec<_> = reader.read_normals().ok_or(anyhow::anyhow!("No normals"))?.collect();
+
+                let positions: Vec<_> = reader
+                    .read_positions()
+                    .ok_or(anyhow::anyhow!("No positions"))?
+                    .collect();
+                let normals: Vec<_> = reader
+                    .read_normals()
+                    .ok_or(anyhow::anyhow!("No normals"))?
+                    .collect();
                 let tex_coords: Vec<_> = if let Some(iter) = reader.read_tex_coords(0) {
                     iter.into_f32().collect()
                 } else {
@@ -71,43 +77,103 @@ impl Mesh {
     pub fn create_pyramid(device: &wgpu::Device) -> Self {
         let apex = [0.0, 0.0, 0.2]; // apex pointing up
         let base0 = [-0.05, -0.05, 0.0];
-        let base1 = [ 0.05, -0.05, 0.0];
-        let base2 = [ 0.05,  0.05, 0.0];
-        let base3 = [-0.05,  0.05, 0.0];
-        
+        let base1 = [0.05, -0.05, 0.0];
+        let base2 = [0.05, 0.05, 0.0];
+        let base3 = [-0.05, 0.05, 0.0];
+
         let vertices = vec![
             // Base face (2 triangles)
-            Vertex { position: base0, normal: [0.0, 0.0, -1.0], tex_coords: [0.0, 0.0] },
-            Vertex { position: base1, normal: [0.0, 0.0, -1.0], tex_coords: [1.0, 0.0] },
-            Vertex { position: base2, normal: [0.0, 0.0, -1.0], tex_coords: [1.0, 1.0] },
-            Vertex { position: base3, normal: [0.0, 0.0, -1.0], tex_coords: [0.0, 1.0] },
-            
+            Vertex {
+                position: base0,
+                normal: [0.0, 0.0, -1.0],
+                tex_coords: [0.0, 0.0],
+            },
+            Vertex {
+                position: base1,
+                normal: [0.0, 0.0, -1.0],
+                tex_coords: [1.0, 0.0],
+            },
+            Vertex {
+                position: base2,
+                normal: [0.0, 0.0, -1.0],
+                tex_coords: [1.0, 1.0],
+            },
+            Vertex {
+                position: base3,
+                normal: [0.0, 0.0, -1.0],
+                tex_coords: [0.0, 1.0],
+            },
             // Side faces
-            Vertex { position: base0, normal: [-0.7, 0.0, 0.7], tex_coords: [0.0, 0.0] },
-            Vertex { position: base1, normal: [0.0, -0.7, 0.7], tex_coords: [1.0, 0.0] },
-            Vertex { position: apex,  normal: [0.0, 0.0, 1.0],  tex_coords: [0.5, 1.0] },
-            
-            Vertex { position: base1, normal: [0.7, 0.0, 0.7],  tex_coords: [0.0, 0.0] },
-            Vertex { position: base2, normal: [0.0, 0.7, 0.7],  tex_coords: [1.0, 0.0] },
-            Vertex { position: apex,  normal: [0.0, 0.0, 1.0],  tex_coords: [0.5, 1.0] },
-            
-            Vertex { position: base2, normal: [0.0, 0.7, 0.7],  tex_coords: [0.0, 0.0] },
-            Vertex { position: base3, normal: [-0.7, 0.0, 0.7], tex_coords: [1.0, 0.0] },
-            Vertex { position: apex,  normal: [0.0, 0.0, 1.0],  tex_coords: [0.5, 1.0] },
-            
-            Vertex { position: base3, normal: [0.0, -0.7, 0.7], tex_coords: [0.0, 0.0] },
-            Vertex { position: base0, normal: [0.7, 0.0, 0.7],  tex_coords: [1.0, 0.0] },
-            Vertex { position: apex,  normal: [0.0, 0.0, 1.0],  tex_coords: [0.5, 1.0] },
+            Vertex {
+                position: base0,
+                normal: [-0.7, 0.0, 0.7],
+                tex_coords: [0.0, 0.0],
+            },
+            Vertex {
+                position: base1,
+                normal: [0.0, -0.7, 0.7],
+                tex_coords: [1.0, 0.0],
+            },
+            Vertex {
+                position: apex,
+                normal: [0.0, 0.0, 1.0],
+                tex_coords: [0.5, 1.0],
+            },
+            Vertex {
+                position: base1,
+                normal: [0.7, 0.0, 0.7],
+                tex_coords: [0.0, 0.0],
+            },
+            Vertex {
+                position: base2,
+                normal: [0.0, 0.7, 0.7],
+                tex_coords: [1.0, 0.0],
+            },
+            Vertex {
+                position: apex,
+                normal: [0.0, 0.0, 1.0],
+                tex_coords: [0.5, 1.0],
+            },
+            Vertex {
+                position: base2,
+                normal: [0.0, 0.7, 0.7],
+                tex_coords: [0.0, 0.0],
+            },
+            Vertex {
+                position: base3,
+                normal: [-0.7, 0.0, 0.7],
+                tex_coords: [1.0, 0.0],
+            },
+            Vertex {
+                position: apex,
+                normal: [0.0, 0.0, 1.0],
+                tex_coords: [0.5, 1.0],
+            },
+            Vertex {
+                position: base3,
+                normal: [0.0, -0.7, 0.7],
+                tex_coords: [0.0, 0.0],
+            },
+            Vertex {
+                position: base0,
+                normal: [0.7, 0.0, 0.7],
+                tex_coords: [1.0, 0.0],
+            },
+            Vertex {
+                position: apex,
+                normal: [0.0, 0.0, 1.0],
+                tex_coords: [0.5, 1.0],
+            },
         ];
-        
-        let indices = vec![
-            0, 2, 1,  0, 3, 2, // base
-            4, 5, 6,           // front side
-            7, 8, 9,           // right side
-            10, 11, 12,        // back side
-            13, 14, 15,        // left side
+
+        let indices: Vec<u32> = vec![
+            0, 2, 1, 0, 3, 2, // base
+            4, 5, 6, // front side
+            7, 8, 9, // right side
+            10, 11, 12, // back side
+            13, 14, 15, // left side
         ];
-        
+
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Pyramid Vertex Buffer"),
             contents: bytemuck::cast_slice(&vertices),
@@ -165,14 +231,16 @@ mod tests {
         }"#;
 
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()));
-        if let Some(adapter) = adapter {
-            if let Ok((device, _)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None)) {
-                let res = Mesh::from_gltf(&device, gltf_json.as_bytes());
-                match res {
-                    Ok(mesh) => assert_eq!(mesh.index_count, 3),
-                    Err(e) => panic!("GLTF loader failed to parse valid GLTF payload: {:?}", e),
-                }
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()));
+        if let Some(adapter) = adapter
+            && let Ok((device, _)) =
+                pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
+        {
+            let res = Mesh::from_gltf(&device, gltf_json.as_bytes());
+            match res {
+                Ok(mesh) => assert_eq!(mesh.index_count, 3),
+                Err(e) => panic!("GLTF loader failed to parse valid GLTF payload: {:?}", e),
             }
         }
     }
