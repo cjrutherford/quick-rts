@@ -144,8 +144,41 @@ class WebEngineApi implements RustLibApi {
 
   @override
   Future<void> crateApiCreateRenderer({required int width, required int height}) async {
-    // The browser build uses the Flutter 2D renderer; see web_api.rs.
     _invoke('createRenderer', [width, height]);
+
+    // Construction is asynchronous in a browser -- it awaits the adapter request,
+    // which only resolves on the JS event loop -- so `createRenderer` returns long
+    // before there is anything to draw with. Waiting here rather than letting the
+    // first frame discover it means the app reports a real failure at startup
+    // instead of silently rendering nothing forever.
+    const deadline = Duration(seconds: 20);
+    final started = DateTime.now();
+    String lastDetail = '';
+    while (DateTime.now().difference(started) < deadline) {
+      final status = _call<String>('rendererStatus');
+      if (status.contains('"ready":true')) return;
+      // Treat anything that is not an outright failure as "still starting".
+      //
+      // The first version threw on any detail it did not recognise, which threw on
+      // the very first poll: construction had begun but not finished, so the
+      // status described a renderer mid-build as a failed one. Only an explicit
+      // failure ends the wait early; everything else runs out the clock, and the
+      // clock's message includes the last status seen.
+      final detail = RegExp(r'"detail":"([^"]*)"').firstMatch(status)?.group(1) ?? '';
+      if (detail.isNotEmpty) lastDetail = detail;
+      final failed = detail.contains('failed') ||
+          detail.contains('no suitable') ||
+          detail.contains('error');
+      if (failed) {
+        throw StateError('Browser renderer failed to start: $status');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    throw StateError(
+      'Browser renderer did not become ready within ${deadline.inSeconds}s'
+      '${lastDetail.isEmpty ? '' : ' (last status: $lastDetail)'}. '
+      'This build needs WebGPU; check chrome://gpu.',
+    );
   }
 
   @override
@@ -300,10 +333,17 @@ class WebEngineApi implements RustLibApi {
   @override
   Future<void> crateApiRenderFrame() async {}
 
-  /// Always empty on this path, which is what makes `main.dart` select the
-  /// Flutter 2D painter instead of a GPU readback.
+  /// One frame from the Rust renderer, read back off the GPU.
+  ///
+  /// This is the single renderer on web: the same wgpu renderer that draws the
+  /// desktop build. It costs ~24.7 ms per frame at 768x576 on an RX 6600 XT
+  /// (40 fps), which clears 30 fps and misses 60 fps by about 8 ms. The
+  /// synchronous `renderFrameToBytes` export stays as an empty stub because a
+  /// browser cannot block on the GPU -- see `render_frame_to_bytes` in
+  /// `web_api.rs`.
   @override
-  Future<Uint8List> crateApiRenderFrameToBytes() async => Uint8List(0);
+  Future<Uint8List> crateApiRenderFrameToBytes() =>
+      _callAsync<Uint8List>('renderFrameToBytesAsync');
 
   @override
   Future<bool> crateApiLoadScenario({required String scenarioName}) async =>

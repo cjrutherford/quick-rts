@@ -381,7 +381,7 @@ pub fn now_seconds() -> f64 {
 /// the same task without ever letting the compositor or the GPU queue run, so a
 /// readback driven by it would spin forever.
 #[cfg(target_arch = "wasm32")]
-async fn yield_to_event_loop() {
+pub(crate) async fn yield_to_event_loop() {
     use wasm_bindgen::JsCast;
     use wasm_bindgen::prelude::Closure;
     let promise = js_sys::Promise::new(&mut |resolve, _reject| {
@@ -905,6 +905,41 @@ impl Renderer {
         self.draw_frame_into(game, elapsed as f32, &view);
         frame.present();
         Ok(())
+    }
+
+    /// Draws a frame and submits the readback, returning its generation.
+    ///
+    /// Split from [Self::poll_capture] so a caller holding the simulation lock can
+    /// release it before waiting. Holding a read guard across an `.await` on
+    /// single-threaded wasm is a hard deadlock, not a slowdown: the same thread
+    /// that would take the write lock is the one suspended inside the await.
+    #[cfg(target_arch = "wasm32")]
+    pub fn begin_capture(&self, game: &GameState) -> u64 {
+        let wanted = self.render_generation() + 1;
+        // Frozen clock, matching `capture`, so a frame is reproducible.
+        self.draw_frame(game, 0.0);
+        self.enqueue_capture(wanted);
+        wanted
+    }
+
+    /// Collects the frame submitted by [Self::begin_capture], if it has landed.
+    ///
+    /// Returns `None` while the mapping is still outstanding, so the caller can
+    /// yield to the event loop and try again. Never blocks and never holds a lock.
+    #[cfg(target_arch = "wasm32")]
+    pub fn poll_capture(&self, wanted: u64) -> Option<Vec<u8>> {
+        self.device.poll(wgpu::Maintain::Poll);
+        let slot = &self.capture_slot;
+        if slot.rendered_at() == wanted && matches!(slot.state(), ReadbackState::Ready) {
+            let mut pixels = Vec::new();
+            slot.copy_pixels_into(&mut pixels);
+            slot.mark_free();
+            // `unmap` is queued rather than immediate on the web, and the next
+            // capture's `map_async` asserts the buffer is not still mapped.
+            self.device.poll(wgpu::Maintain::Poll);
+            return Some(pixels);
+        }
+        None
     }
 
     /// The colour format the pipelines and surface were built with.

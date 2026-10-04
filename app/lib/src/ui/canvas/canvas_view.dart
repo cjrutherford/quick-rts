@@ -6,7 +6,6 @@ import '../../coords.dart';
 import '../../engine/game_engine.dart';
 import '../../state/studio_controller.dart';
 import '../shared.dart';
-import 'rts_canvas_painter.dart';
 
 /// The battlefield viewport.
 ///
@@ -328,24 +327,24 @@ class _CanvasViewState extends State<CanvasView> {
     );
   }
 
+  /// The battlefield surface: a frame from the Rust renderer, and nothing else.
+  ///
+  /// The `CustomPaint`/`RtsCanvasPainter` branch that used to live here is gone.
+  /// It was a second renderer -- its own terrain palette, its own elevation
+  /// projection, its own idea of what a unit looks like -- and it meant the web
+  /// build never showed the GPU art pass at all. One renderer now, on both targets.
+  ///
+  /// Shows nothing until the first frame arrives rather than falling back to a
+  /// second renderer: a brief blank is honest, a silently different picture is not.
   Widget _surface() {
     final image = c.pixelImage;
-    if (image != null) {
-      return RawImage(image: image, filterQuality: FilterQuality.none);
+    if (image == null) {
+      return SizedBox(
+        width: GameEngine.canvasWidth.toDouble(),
+        height: GameEngine.canvasHeight.toDouble(),
+      );
     }
-    return CustomPaint(
-      size: _canvasSize,
-      painter: RtsCanvasPainter(
-        units: c.units,
-        mapGrid: c.mapGrid,
-        mapElevation: c.mapElevation,
-        camX: c.camX,
-        camY: c.camY,
-        camHalfExtent: c.camHalfExtent,
-        showSelection: true,
-        orderPing: c.orderPing,
-      ),
-    );
+    return RawImage(image: image, filterQuality: FilterQuality.none);
   }
 }
 

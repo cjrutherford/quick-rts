@@ -431,10 +431,15 @@ pub fn create_renderer(width: u32, height: u32) -> bool {
                 // Set *inside* the future. Setting it before the spawn would only
                 // prove `create_renderer` ran, which is not the question.
                 BROWSER_RENDERER_ERROR.with(|slot| {
-                    *slot.borrow_mut() = format!(
-                        "in Renderer::new at stage: {}",
-                        crate::renderer::construction_stage()
-                    )
+                    // Plainly "starting".
+                    //
+                    // This used to interpolate the construction stage, read
+                    // *before* awaiting -- so it necessarily said "not started"
+                    // for a future that had provably started. That sent the Dart
+                    // readiness poll hunting a bug that did not exist. Stage detail
+                    // goes to the browser console instead, where it reads as a
+                    // progress trace rather than a verdict.
+                    *slot.borrow_mut() = "starting".to_string();
                 });
                 match crate::renderer::Renderer::new(width, height).await {
                     Ok(renderer) => BROWSER_RENDERER
@@ -761,7 +766,74 @@ pub fn get_texture_id() -> u32 {
 
 #[wasm_bindgen(js_name = renderFrameToBytes)]
 pub fn render_frame_to_bytes() -> Vec<u8> {
+    // Synchronous readback is impossible in a browser: it would have to block on
+    // the GPU, and `Maintain::Wait` panics on wasm because wgpu reaches for
+    // `parking_lot`'s thread parker, which has no implementation there. Dart
+    // awaits [Self::render_frame_to_bytes_async] instead.
     Vec::new()
+}
+
+/// Reads back the next frame from the browser renderer.
+///
+/// This is what the web app renders from. Measured warm cost is ~24.7 ms p50 at
+/// 768x576 on an RX 6600 XT -- 40 fps -- so it clears 30 fps and misses 60 by
+/// about 8 ms. See `docs/plans/one-renderer-plan.md`.
+///
+/// Renders the live [GAME_STATE], not a fresh scene: `spike_frame` builds its own
+/// because the spike only had to prove the renderer draws, whereas this is the
+/// app's actual frame.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = renderFrameToBytesAsync)]
+pub async fn render_frame_to_bytes_async() -> Result<Vec<u8>, JsValue> {
+    let Some(renderer) = BROWSER_RENDERER.with(|r| r.borrow().clone()) else {
+        return Err(JsValue::from_str(
+            "the browser renderer is not ready yet; await rendererStatus first",
+        ));
+    };
+
+    // Submitted under the lock, waited for without it. The guard must not survive
+    // the await: on single-threaded wasm a thread suspended in an await while
+    // holding a read guard cannot be the thread that later takes the write lock.
+    let wanted = {
+        let game = GAME_STATE.read().map_err(|_| {
+            JsValue::from_str("the simulation state lock was poisoned by an earlier panic")
+        })?;
+        renderer.begin_capture(&game)
+    };
+
+    let deadline = crate::renderer::now_seconds() + 10.0;
+    loop {
+        if let Some(pixels) = renderer.poll_capture(wanted) {
+            return Ok(pixels);
+        }
+        if crate::renderer::now_seconds() >= deadline {
+            crate::diagnostics::error(
+                "render",
+                format!("browser readback gave up after 10s waiting for generation {wanted}"),
+            );
+            return Ok(Vec::new());
+        }
+        crate::renderer::yield_to_event_loop().await;
+    }
+}
+
+/// Reports whether the browser renderer finished constructing, and why not.
+///
+/// Construction is asynchronous because it awaits the adapter request, which in a
+/// browser only resolves on the JS event loop. `create_renderer` therefore returns
+/// long before there is anything to draw with, so the Dart side has to be able to
+/// ask.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = rendererStatus)]
+pub fn renderer_status() -> String {
+    let ready = BROWSER_RENDERER.with(|r| r.borrow().is_some());
+    let detail = BROWSER_RENDERER_ERROR.with(|e| e.borrow().clone());
+    // Hand-rolled JSON, as elsewhere in this file.
+    format!(
+        "{{\"ready\":{},\"detail\":\"{}\"}}",
+        ready,
+        detail.replace('\\', "/").replace('"', "'")
+    )
 }
 // ---------------------------------------------------------------------------
 // Slice 4 — economy surface.

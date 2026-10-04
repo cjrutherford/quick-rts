@@ -187,9 +187,17 @@ const RENAMED_IN_FACADE: &[(&str, &str)] = &[
 /// for the one-renderer migration, not part of the app's surface, so there is
 /// nothing for the Dart facade to call.
 const ANSWERED_IN_DART: &[&str] = &[
+    // A GL texture id has no meaning in a browser, and `renderFrame` has never
+    // done anything on either target. Both exist so the generated
+    // `RustLibApi` contract is satisfied on both platforms.
     "getTextureId",
     "renderFrame",
+    // `renderFrameToBytes` is still an empty stub because a browser cannot block
+    // on the GPU. Dart reads frames through `renderFrameToBytesAsync` instead, so
+    // this one is genuinely never called.
     "renderFrameToBytes",
+    // Measurement tools for the one-renderer migration, driven straight off
+    // `window.__quickRtsEngine` by `tools/verify_web.mjs`.
     "spikeBench",
     "spikeSurface",
 ];

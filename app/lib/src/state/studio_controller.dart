@@ -300,16 +300,21 @@ class StudioController extends ChangeNotifier {
     // any user action is still visible.
     GameEngine.onDiagnostic = log;
 
-    if (isWeb) {
-      log('Web build: Rust/WASM engine with the Flutter 2D renderer.');
-    } else {
-      log('Initialising Rust renderer...');
-      try {
-        await engine.createRenderer(isWeb: isWeb);
-        log('Rust renderer ready.');
-      } catch (e) {
-        log('Rust renderer unavailable ($e); using the 2D renderer.');
-      }
+    // One renderer on every target. The web branch used to skip this entirely and
+    // draw the battlefield with a second renderer in Dart; both paths now go
+    // through the Rust/wgpu renderer and differ only in how frames reach the
+    // screen.
+    log('Initialising Rust renderer...');
+    try {
+      await engine.createRenderer(isWeb: isWeb);
+      log('Rust renderer ready.');
+    } catch (e) {
+      log('Rust renderer unavailable ($e).');
+      // Surfaced rather than swallowed: there is no fallback renderer any more, so
+      // a failure here means a blank battlefield and the operator needs to know why.
+      rethrow;
+    }
+    if (!isWeb) {
       await engine.registerNativeTexture();
       final id = engine.textureId;
       if (id != null) log('Native texture registered: $id');

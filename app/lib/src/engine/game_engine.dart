@@ -105,11 +105,13 @@ class GameEngine {
 
   // --- lifecycle ---------------------------------------------------------
 
-  /// Creates the engine renderer. Not called on web, where the 2D painter is
-  /// used and leaving the renderer uncreated is what makes
-  /// [renderFrameToBytes] return empty.
+  /// Creates the engine renderer.
+  ///
+  /// Called on web too, as of the one-renderer cutover. Previously this returned
+  /// immediately for web, which left the renderer uncreated and forced the whole
+  /// battlefield through the Dart 2D painter -- a second renderer, with its own
+  /// copy of the terrain palette and elevation projection.
   Future<void> createRenderer({required bool isWeb}) async {
-    if (isWeb) return;
     await bridge.createRenderer(width: canvasWidth, height: canvasHeight);
     _rendererReady = true;
   }
