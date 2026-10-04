@@ -367,6 +367,10 @@ class StudioController extends ChangeNotifier {
 
   DateTime _lastErrorAt = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// Whether the renderer was ready on the previous pass, so the transition can be
+  /// detected. See [_frame].
+  bool _rendererWasReady = false;
+
   Future<void> _frame() async {
     if (!initialized || _disposed) return;
     frames++;
@@ -375,6 +379,23 @@ class StudioController extends ChangeNotifier {
       await engine.tick();
       _sceneDirty = true;
     }
+
+    // Construction finishing is itself a reason to draw.
+    //
+    // In a browser the renderer takes a second or two to come up -- it awaits the
+    // adapter request -- so on the first pass `_sceneDirty` is cleared and
+    // `rendererReady` is still false, which means no frame is ever pulled. Nothing
+    // downstream sets the scene dirty again: the status tick only fires while
+    // playing or already stale, so a paused studio sits on a blank battlefield
+    // until the player happens to click something.
+    //
+    // This never showed up on the desktop, where the renderer exists before the
+    // loop starts and `rendererReady` is true on the very first frame.
+    final rendererUp = engine.rendererReady;
+    if (rendererUp && !_rendererWasReady) {
+      _sceneDirty = true;
+    }
+    _rendererWasReady = rendererUp;
 
     final now = DateTime.now();
     // Status is only worth reading when something could have changed: either

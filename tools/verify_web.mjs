@@ -974,6 +974,52 @@ async function main() {
     // This has to run inside the page: the exports live on the wasm global there,
     // not in Node.
     let budget = null;
+    // ---- Does the *app* get a frame? -------------------------------------
+    // The gap that let a blank battlefield pass verification.
+    //
+    // Everything else here proves the renderer works: the spike builds a scene
+    // and reads it back. The app renders the live simulation through a different
+    // path (`renderFrameToBytesAsync` on `GAME_STATE`), and nothing checked it.
+    // So a cutover that deleted the Dart painter and never drew a frame still
+    // reported "all checks passed".
+    //
+    // Asserted, not warned: a blank battlefield is a broken build.
+    const appFrame = await evaluate(`
+      (async () => {
+        const E = window.__quickRtsEngine;
+        if (!E || typeof E.renderFrameToBytesAsync !== 'function') {
+          return { error: 'renderFrameToBytesAsync is not exported' };
+        }
+        const status = typeof E.rendererStatus === 'function'
+          ? E.rendererStatus()
+          : 'no rendererStatus';
+        try {
+          const bytes = await E.renderFrameToBytesAsync();
+          return { status, bytes: bytes.length };
+        } catch (e) {
+          return { status, error: String(e) };
+        }
+      })()
+    `);
+
+    const EXPECTED_FRAME_BYTES = 768 * 576 * 4;
+    if (appFrame.error) {
+      fail('the app cannot get a frame from the engine: ' + appFrame.error);
+      console.log('   | renderer status: ' + appFrame.status);
+    } else if (appFrame.bytes === 0) {
+      fail(
+        'the engine returned an empty frame for the live simulation state ' +
+          '(renderer status: ' + appFrame.status + ')',
+      );
+    } else if (appFrame.bytes !== EXPECTED_FRAME_BYTES) {
+      fail(
+        'the engine returned ' + appFrame.bytes + ' bytes; expected ' +
+          EXPECTED_FRAME_BYTES + ' for 768x576 RGBA',
+      );
+    } else {
+      pass('the app gets a full frame from the engine (live game state)');
+    }
+
     // ---- Zero-copy prototype ----------------------------------------------
     // Verified by screenshotting *composited output*, not by reading the canvas.
     //
