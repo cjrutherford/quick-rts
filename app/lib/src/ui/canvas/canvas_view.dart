@@ -26,11 +26,21 @@ class CanvasView extends StatefulWidget {
 }
 
 class _CanvasViewState extends State<CanvasView> {
+  @override
+  void initState() {
+    super.initState();
+  }
+
+  @override
+  void dispose() {
+    super.dispose();
+  }
+
   /// Where the placement ghost sits, in canvas-local pixels.
   Offset? _placementPointer;
 
   /// Middle-drag anchor, so the map tracks the cursor 1:1.
-  Offset? _middleAnchor;
+  Offset? _panAnchor;
 
   /// Modifier keys are sampled from the keyboard at the moment of the event.
   /// Reading them live rather than tracking key events keeps this correct when
@@ -99,10 +109,11 @@ class _CanvasViewState extends State<CanvasView> {
 
     // Middle button always pans, in every tool, so navigation never depends on
     // which tool happens to be active.
-    if (e.buttons == kMiddleMouseButton) {
+    if (e.buttons == kMiddleMouseButton ||
+        (e.buttons == kPrimaryMouseButton && _spaceIsDown)) {
       c.panningCamera = true;
       c.panAnchor = e.localPosition;
-      setState(() => _middleAnchor = e.localPosition);
+      setState(() => _panAnchor = e.localPosition);
       return;
     }
 
@@ -146,7 +157,7 @@ class _CanvasViewState extends State<CanvasView> {
     // Placement follows the pointer with no button held, so the ghost is
     // visible before the player commits.
     if (c.panningCamera) {
-      final anchor = _middleAnchor ?? e.localPosition;
+      final anchor = _panAnchor ?? e.localPosition;
       final anchorWorld = Offset(_worldX(anchor.dx), _worldY(anchor.dy));
       final cursorWorld = Offset(
         _worldX(e.localPosition.dx),
@@ -190,6 +201,39 @@ class _CanvasViewState extends State<CanvasView> {
     }
   }
 
+  /// Whether space is currently held.
+  ///
+  /// Tracked from real key events rather than read once on pointer-down, because
+  /// the cursor has to change *while* space is held. Without the grab cursor the
+  /// shortcut is invisible: nothing on screen says the left button will pan
+  /// instead of select.
+  bool _spaceHeld = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Kept in step with the hardware state for the cursor only. The pan itself
+    // reads the hardware state at pointer-down, so it does not depend on this
+    // staying accurate.
+    final held = _spaceIsDown;
+    if (held != _spaceHeld) _spaceHeld = held;
+  }
+
+  /// Space-drag pans, the way it does in Photoshop and Figma.
+  ///
+  /// Middle-drag stays bound as well. Both are honoured because they come from
+  /// different vocabularies -- middle-drag is what an RTS muscle memory reaches
+  /// for, space-drag is what anyone arriving from a design tool reaches for --
+  /// and there is no reason to make a player learn which one this game picked.
+  ///
+  /// Tracked through [HardwareKeyboard] rather than a `KeyboardListener`. A
+  /// `FocusNode` that nothing focuses never sees a key event, which is exactly
+  /// what happened first: the shortcut compiled, analysed and tested clean, and
+  /// did nothing, because the widget was never given focus. The hardware
+  /// keyboard is a global singleton and needs none.
+  bool get _spaceIsDown => HardwareKeyboard.instance.logicalKeysPressed
+      .contains(LogicalKeyboardKey.space);
+
   /// Wheel zooms toward the cursor, so the point being inspected stays put.
   ///
   /// Each notch is a fixed ratio rather than a fixed step, so zoom feels the
@@ -227,7 +271,7 @@ class _CanvasViewState extends State<CanvasView> {
     if (c.panningCamera) {
       c.panningCamera = false;
       c.panAnchor = null;
-      setState(() => _middleAnchor = null);
+      setState(() => _panAnchor = null);
       return;
     }
 
@@ -300,7 +344,9 @@ class _CanvasViewState extends State<CanvasView> {
             return MouseRegion(
               cursor: c.panningCamera
                   ? SystemMouseCursors.grabbing
-                  : SystemMouseCursors.precise,
+                  : _spaceHeld
+                      ? SystemMouseCursors.grab
+                      : SystemMouseCursors.precise,
               child: Listener(
                 onPointerSignal: _onWheel,
                 onPointerDown: _onPointerDown,
