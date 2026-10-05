@@ -81,9 +81,9 @@
   linked against glibc 2.43. That single finding is the reason this report
   exists in its current form.</p>
   <div class="grid">
-    <div class="card"><div class="n">171</div><div class="l">Rust tests</div></div>
-    <div class="card"><div class="n">39</div><div class="l">Flutter tests</div></div>
-    <div class="card"><div class="n">53</div><div class="l">Browser checks</div></div>
+    <div class="card"><div class="n">175</div><div class="l">Rust tests</div></div>
+    <div class="card"><div class="n">44</div><div class="l">Flutter tests</div></div>
+    <div class="card"><div class="n">57</div><div class="l">Browser checks</div></div>
     <div class="card"><div class="n">283k</div><div class="l">Bytes alloc / frame</div></div>
     <div class="card"><div class="n">1.2&times;</div><div class="l">Cost scaling 1000/100</div></div>
     <div class="card"><div class="n">0.0000</div><div class="l">Zoom focus drift</div></div>
@@ -209,8 +209,8 @@
     <h3>Still open</h3>
     <div class="wrap"><table>
       <tr><th>Item</th><th>Status</th><th>Why</th></tr>
-      <tr><td><code>MAP_SIZE</code> 20 &#x2192; 64</td><td class="no">Deferred, now the
-        most visible flaw</td>
+      <tr><td><code>MAP_SIZE</code> 20 &#x2192; 64</td><td class="no">In progress;
+        two real bugs found first</td>
         <td>A compile-time constant threaded through the grid, both flow fields,
         A*, the scene format and the Dart <code>MapGrid</code>; raising it changes
         the on-disk format. It was deferred because zoom already made units
@@ -219,11 +219,21 @@
         viewport is the most obvious thing wrong with the picture.
         <code>./rts migrate</code> now exists to do the format change
         properly.</td></tr>
-      <tr><td>Water is runtime-only</td><td class="no">Not authored, not saved</td>
-        <td><code>paint_water</code> exists in the renderer and water is authored
-        into all five mission files, but there is no water brush in the editor and
-        no water in the map format &#x2014; no <code>RTSMAP2</code>, no save/load, no
-        migration arm. An author can neither place water nor keep it.</td></tr>
+      <tr><td>Flat terrain at high zoom</td><td class="no">Not addressed</td>
+        <td>At 20&#x215;20 a cell is roughly a twentieth of the map, so at 5.6&#215;
+        zoom a single cell fills a quarter of the viewport as one flat colour
+        field. This is a resolution problem before it is a texture problem:
+        detail painted inside a block becomes sub-pixel the moment the grid
+        quadruples. Breaking up the large uniform fields with world-space
+        detail in the fragment shader would survive the change; per-cell texture
+        would not.</td></tr>
+      <tr><td>Water</td><td class="ok">Authored and saved</td>
+        <td><code>RTSMAP2</code> carries a water mask as a fourth line, with a
+        migration arm from <code>RTSMAP1</code>; older maps still load, as maps
+        with no water. <code>paintWater</code> is in the bridge contract and wired
+        to a Paint Water / Erase Water brush. Painting water closes cells to
+        pathing, which is correct for an RTS but does mean painting over a
+        mission's land can strand units.</td></tr>
       <tr><td>No undo</td><td class="no">Not started</td>
         <td>There is no undo anywhere in the codebase. Every editor action is
         immediate and final. This is the largest single gap in the authoring

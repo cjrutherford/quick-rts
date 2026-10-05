@@ -209,7 +209,8 @@ class _MapOperationsTabState extends State<MapOperationsTab> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Format: "$mapFormatHint" header + 400 grid cells + 400 elevations.',
+            'Format: "$mapFormatHint" header + 400 grid cells + 400 elevations '
+            '+ 400 water cells.',
             style: const TextStyle(fontSize: 10, color: StudioColors.textMuted),
           ),
           const SizedBox(height: 8),
