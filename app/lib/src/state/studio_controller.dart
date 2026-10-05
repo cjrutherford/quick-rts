@@ -380,6 +380,19 @@ class StudioController extends ChangeNotifier {
       log('Failed to load scenario "$selectedScenario".');
     }
 
+    // A game build that has loaded a mission is in a mission.
+    //
+    // Without this the fresh-load path left `isPlaying` false, and `isPlaying` is
+    // what makes the frame loop tick the engine and mark itself dirty. The
+    // consequences were not subtle: the renderer drew the battlefield twice for
+    // the whole session and then stopped, so the view was frozen on an early
+    // frame -- no units, no structures, and zoom that moved the minimap because
+    // the minimap reads mirrored values while the canvas was never asked to
+    // redraw. Reported as three separate problems; one cause.
+    if (isGameMode) {
+      isPlaying = true;
+    }
+
     // Adopt the engine's camera before the first frame, so the painter never
     // renders a view the simulation has already moved away from.
     await syncCamera(notify: false);

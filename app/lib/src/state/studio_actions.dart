@@ -325,10 +325,26 @@ extension StudioCommands on StudioController {
   /// Adopt the engine's camera. Every camera path funnels through here, so the
   /// mirror can never hold a value the simulation rejected.
   void _adoptCamera(CameraMirror m, {bool notify = true}) {
+    // A camera that moved is a scene that changed.
+    //
+    // Without this, the frame loop's idle branch (`if (!_sceneDirty) return`) meant
+    // a camera change updated the mirrored values and then nothing was drawn: the
+    // minimap, which reads those values, tracked the zoom perfectly while the
+    // battlefield stayed frozen on the old frame. The loop only marks itself dirty
+    // from `engine.tick()`, which runs while playing -- so on a paused view, which
+    // is exactly where a player zooms in to inspect something, zoom did nothing.
+    final moved = camX != m.x ||
+        camY != m.y ||
+        camZoom != m.zoom ||
+        camHalfExtent != m.halfExtent;
     camX = m.x;
     camY = m.y;
     camZoom = m.zoom;
     camHalfExtent = m.halfExtent;
+    // Only when it actually moved: `syncCamera` runs on the status tick, and
+    // marking the scene dirty on an unchanged camera would spend a render on
+    // every tick of an idle view for no change.
+    if (moved) _sceneDirty = true;
     if (notify) notifyStateChanged();
   }
 
