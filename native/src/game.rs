@@ -1683,6 +1683,15 @@ impl GameState {
     }
 
     /// Hold position. Units keep fighting but will not walk.
+    /// Hold: stop and stand where you are.
+    ///
+    /// Returns the number of units given the order, and refuses without side
+    /// effects when nothing is selected: no orders cleared, no stance written.
+    ///
+    /// Asserted rather than assumed, because "hold with an empty selection" is
+    /// reachable in ordinary play -- a click that emptied the selection, a hotkey
+    /// pressed a moment later -- and a version that quietly acted on whatever it
+    /// found anyway would turn a no-op into data loss.
     pub fn order_hold(&mut self) -> usize {
         let targets: Vec<hecs::Entity> = self
             .world
@@ -3295,6 +3304,105 @@ mod authority_tests {
         assert!(
             (moved + 0.5).abs() < 0.01,
             "a right-click on ground should move there, target y was {moved}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    fn scene() -> GameState {
+        let mut g = GameState::new();
+        g.clear_units();
+        g.map.grid = [[true; MAP_SIZE]; MAP_SIZE];
+        g.map.water = [[false; MAP_SIZE]; MAP_SIZE];
+        g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
+        g.map.elevation = [[0.0; MAP_SIZE]; MAP_SIZE];
+        g
+    }
+
+    fn infantry(g: &mut GameState, n: usize) -> Vec<hecs::Entity> {
+        (0..n)
+            .map(|i| {
+                g.spawn_unit_archetype(
+                    Faction::Vanguard,
+                    UnitKind::Infantry,
+                    -0.5 + i as f32 * 0.05,
+                    0.0,
+                )
+            })
+            .collect()
+    }
+
+    fn stances(g: &GameState) -> Vec<Stance> {
+        let mut v: Vec<Stance> = g
+            .world
+            .query::<&UnitStance>()
+            .iter()
+            .map(|(_, s)| s.0)
+            .collect();
+        v.sort_by_key(|s| format!("{s:?}"));
+        v
+    }
+
+    #[test]
+    fn hold_applies_to_everything_selected_and_reports_how_many() {
+        let mut g = scene();
+        let units = infantry(&mut g, 4);
+        for id in &units {
+            let _ = g.world.insert_one(*id, Selected);
+        }
+        assert_eq!(g.order_hold(), 4);
+        assert!(stances(&g).iter().all(|s| *s == Stance::Holding));
+    }
+
+    #[test]
+    fn hold_with_an_empty_selection_is_a_no_op() {
+        // The contract that was worth pinning. A player can empty the selection
+        // and press the hotkey a moment later, and "nothing selected" has to mean
+        // nothing happened -- not "act on whatever is still lying around".
+        let mut g = scene();
+        let _units = infantry(&mut g, 3);
+
+        assert_eq!(g.order_hold(), 0);
+        assert!(
+            stances(&g).is_empty(),
+            "an empty selection must not gain stances, got {:?}",
+            stances(&g)
+        );
+    }
+
+    #[test]
+    fn hold_cancels_movement_and_gathering_but_leaves_the_unit_alone() {
+        let mut g = scene();
+        let units = infantry(&mut g, 2);
+        let id = units[0];
+        let _ = g.world.insert_one(id, Selected);
+        let _ = g.world.insert_one(
+            id,
+            FlowTarget(FlowField::new((10, 10), Vec3::new(0.5, 0.5, 0.0), &g.map)),
+        );
+        let _ = g.world.insert_one(
+            id,
+            Gatherer {
+                target_mine: None,
+                harvest_cooldown: 0.0,
+            },
+        );
+
+        assert_eq!(g.order_hold(), 1);
+        assert!(
+            g.world.get::<&FlowTarget>(id).is_err(),
+            "holding means not walking to a flow target"
+        );
+        assert!(
+            g.world.get::<&Gatherer>(id).is_err(),
+            "and not walking to a mine"
+        );
+        assert!(
+            g.world.get::<&Unit>(id).is_ok(),
+            "hold is an order, not a despawn"
         );
     }
 }
