@@ -621,6 +621,17 @@ fn an_escort_is_not_complete_when_the_escorts_arrive_without_the_convoy() {
 /// left at the mine: pull them to the front and the treasury stops paying for
 /// the reinforcements, which is the whole decision the mission is about.
 fn play_mission_2_as_a_player(g: &mut GameState, seconds: f32, marker: (f32, f32)) {
+    play_mission_2(g, seconds, marker, true)
+}
+
+/// As above, but `lead_the_convoy` decides whether the player walks the cargo
+/// forward in the same move as the army.
+///
+/// The convoy is a `vanguard_commander` under the hood, so "the army" and "the
+/// cargo" are the same definition, and a helper that cannot tell them apart
+/// delivers the cargo instantly and makes it impossible to observe a mission
+/// state where the delivery has not happened yet.
+fn play_mission_2(g: &mut GameState, seconds: f32, marker: (f32, f32), lead_the_convoy: bool) {
     const MINE: (f32, f32) = (-0.15, -0.3);
     // Beside the headquarters, inside the base footprint. The offsets are tried
     // in order until one is not blocked.
@@ -634,13 +645,17 @@ fn play_mission_2_as_a_player(g: &mut GameState, seconds: f32, marker: (f32, f32
             let def = g.world.get::<&native::game::DefinitionRef>(id).unwrap().0;
             let dest = match def {
                 "vanguard_worker" => MINE,
-                // The commander leads. The convoy follows the nearest combat
-                // unit, so a player who wants the convoy at the front has to walk
-                // their army there -- which is the mission.
+                // The commander leads the army. The convoy is built from the same
+                // definition and is told apart by its `Escorted` component, so
+                // it is held back until the player decides to walk it east.
                 "vanguard_commander"
                 | "vanguard_infantry"
                 | "vanguard_scout"
-                | "vanguard_tech_weapon" => marker,
+                | "vanguard_tech_weapon"
+                    if !is_convoy(g, id) || lead_the_convoy =>
+                {
+                    marker
+                }
                 _ => continue,
             };
             if let Ok(mut unit) = g.world.get::<&mut native::game::Unit>(id) {
@@ -940,4 +955,81 @@ fn nearest_resource(g: &GameState) -> (f32, f32) {
     }
     best.map(|(x, y, _)| (x, y))
         .expect("the mission should have a resource node")
+}
+
+#[test]
+fn the_hold_waits_for_the_delivery_and_then_starts_from_zero() {
+    // A hold is a defence of something. Mission 2's second objective is "Hold
+    // the position" for 30s, and without a dependency it ran from the first
+    // second of the mission -- in parallel with the delivery it was a hold
+    // *for*. The player was asked to survive 30s and deliver in 30s, so the hold
+    // could be satisfied by outlasting a clock rather than by holding anything.
+    //
+    // The army goes east and the cargo stays at base: an undelivered mission at
+    // the 40-second mark, with the clock long since started if the dependency
+    // were not being honoured.
+    let mut g = mission_2();
+    play_mission_2(&mut g, 40.0, (0.85, 0.1), false);
+
+    let hold = objective_named(&g, "Hold");
+    assert_eq!(
+        hold.detail, "waiting",
+        "the hold must not start before the convoy is delivered"
+    );
+    assert!(!hold.complete, "a waiting hold is not complete");
+    assert_eq!(hold.fraction, Some(0.0), "and shows no progress");
+    assert!(
+        !g.objectives_complete(),
+        "an undelivered convoy cannot win the mission"
+    );
+
+    // Now the player walks the cargo east.
+    play_mission_2(&mut g, 20.0, (0.85, 0.1), true);
+
+    let hold = objective_named(&g, "Hold");
+    assert_ne!(hold.detail, "waiting", "the hold should be running now");
+    assert!(
+        !hold.complete,
+        "20s of holding is not 30s of holding, so it cannot be complete"
+    );
+    // The mission has been running for 60s and the hold has been running for 20.
+    // A clock that measured from mission start would read 30s and be complete --
+    // which is exactly the bug this objective now prevents.
+    let shown: f32 = hold
+        .detail
+        .split('/')
+        .next()
+        .unwrap_or("0")
+        .trim()
+        .trim_end_matches('s')
+        .parse()
+        .unwrap_or(-1.0);
+    assert!(
+        (shown - 20.0).abs() < 1.0,
+        "the hold clock should read about 20s of holding after 20s, got {shown:.0}s"
+    );
+
+    // And it does finish on its own terms.
+    play_mission_2(&mut g, 15.0, (0.85, 0.1), true);
+    let hold = objective_named(&g, "Hold");
+    assert!(
+        hold.complete,
+        "35s of holding should satisfy a 30s hold, got {:?}",
+        hold.detail
+    );
+}
+
+fn objective_named(g: &GameState, needle: &str) -> missions::ObjectiveProgress {
+    g.mission
+        .as_ref()
+        .unwrap()
+        .progress
+        .iter()
+        .find(|p| p.label.contains(needle))
+        .cloned()
+        .unwrap()
+}
+
+fn is_convoy(g: &GameState, id: hecs::Entity) -> bool {
+    g.world.get::<&missions::Escorted>(id).is_ok()
 }

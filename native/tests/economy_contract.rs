@@ -375,3 +375,51 @@ fn buildings_start_empty_and_default_to_no_rally() {
     assert!(!b.is_refinery());
     assert!(Building::new(native::economy::REFINERY_DEF_ID).is_refinery());
 }
+
+#[test]
+fn a_supply_depot_raises_the_cap_and_the_cap_still_has_a_ceiling() {
+    let mut g = GameState::new();
+    flat_terrain(&mut g);
+    g.player_gold = 100_000;
+
+    let hq = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::HeadQuarters, -0.6, -0.6);
+    let base = g.supply_cap();
+    assert_eq!(base, 5, "a headquarters is the opening supply cap");
+
+    // A depot is the player's lever on the cap, so it has to actually move it.
+    assert!(
+        g.place_structure("vanguard_supply_depot", 0.4, 0.4)
+            .is_accepted()
+    );
+    let with_one = g.supply_cap();
+    assert_eq!(
+        with_one,
+        base + 10,
+        "a depot should add 10, got {base} -> {with_one}"
+    );
+
+    // And the cap is a ceiling, not a suggestion. Without one, gold buys its way
+    // past every fight and base layout stops mattering.
+    // Spaced wider than a depot's own radius, or the placements are refused as
+    // overlapping and the test silently builds fewer than it thinks.
+    let mut placed = 1;
+    for i in 0..40 {
+        let x = -0.9 + (i % 6) as f32 * 0.34;
+        let y = -0.9 + (i / 6) as f32 * 0.34;
+        if g.place_structure("vanguard_supply_depot", x, y)
+            .is_accepted()
+        {
+            placed += 1;
+        }
+    }
+    assert!(
+        placed * 10 + 5 > native::economy::MAX_PLAYER_SUPPLY,
+        "the fixture must build past the ceiling to test it; only placed {placed}"
+    );
+    assert_eq!(
+        g.supply_cap(),
+        native::economy::MAX_PLAYER_SUPPLY,
+        "supply must be capped however many depots are built, at {placed} depots"
+    );
+    let _ = hq;
+}

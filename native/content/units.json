@@ -366,6 +366,32 @@
       "immobile": true
     },
     {
+      "id": "vanguard_supply_depot",
+      "name": "Vanguard Supply Depot",
+      "kind": "supply_depot",
+      "faction": "vanguard",
+      "role": "structure",
+      "hp": 200.0,
+      "armor": 3.0,
+      "speed": 0.0,
+      "damage": 0.0,
+      "attack_range": 0.0,
+      "attack_cooldown": 1.0,
+      "sight": 0.5,
+      "cost_gold": 100,
+      "cost_aether": 0,
+      "supply": 0,
+      "supply_provided": 10,
+      "build_time": 15.0,
+      "color": [
+        0.35,
+        0.45,
+        0.55
+      ],
+      "radius": 0.13,
+      "immobile": true
+    },
+    {
       "id": "vanguard_refinery",
       "name": "Vanguard Refinery",
       "kind": "refinery",

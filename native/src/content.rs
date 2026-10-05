@@ -102,6 +102,7 @@ pub enum UnitKindId {
     Barracks,
     Refinery,
     Tower,
+    SupplyDepot,
 }
 
 /// Alliance / colour identity.

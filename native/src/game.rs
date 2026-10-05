@@ -257,6 +257,9 @@ pub enum UnitKind {
     Barracks,
     Refinery,
     Tower,
+    /// Raises the supply cap and nothing else. The supply cap is a constant
+    /// until a player decides to spend on it.
+    SupplyDepot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -286,6 +289,7 @@ impl UnitKind {
             K::Barracks => UnitKind::Barracks,
             K::Refinery => UnitKind::Refinery,
             K::Tower => UnitKind::Tower,
+            K::SupplyDepot => UnitKind::SupplyDepot,
         }
     }
 }
@@ -970,6 +974,7 @@ impl GameState {
             (Faction::Vanguard, UnitKind::HeadQuarters) => "vanguard_headquarters",
             (Faction::Vanguard, UnitKind::Barracks) => "vanguard_barracks",
             (Faction::Vanguard, UnitKind::Refinery) => "vanguard_refinery",
+            (Faction::Vanguard, UnitKind::SupplyDepot) => "vanguard_supply_depot",
             (Faction::Vanguard, UnitKind::Tower) => "vanguard_tower",
             (Faction::CrimsonSwarm, UnitKind::SwarmInfantry) => "swarm_spawnling",
             (Faction::ObsidianOrder, UnitKind::ObsidianTower) => "obsidian_tower",

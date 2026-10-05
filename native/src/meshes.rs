@@ -46,6 +46,10 @@ pub enum MeshKind {
     Convoy,
     /// Resource node: a rough boulder.
     ResourceNode,
+    /// Supply depot: a low crate stack. Deliberately the plainest building in
+    /// the game -- it does nothing but raise the cap, and it should look like
+    /// the storage it is rather than like a thing worth having.
+    SupplyDepot,
     /// Headquarters: a broad block with a raised centre.
     Headquarters,
     /// Refinery: stacked tanks with a pipe.
@@ -74,6 +78,7 @@ impl MeshKind {
             Commander,
             Convoy,
             ResourceNode,
+            SupplyDepot,
             Headquarters,
             Refinery,
             Barracks,
@@ -94,6 +99,7 @@ impl MeshKind {
             Commander => "commander",
             Convoy => "convoy",
             ResourceNode => "resource node",
+            SupplyDepot => "supply depot",
             Headquarters => "headquarters",
             Refinery => "refinery",
             Barracks => "barracks",
@@ -321,7 +327,8 @@ pub fn unit_mesh(kind: crate::game::UnitKind) -> MeshKind {
         | UnitKind::HeadQuarters
         | UnitKind::Barracks
         | UnitKind::Refinery
-        | UnitKind::Tower => MeshKind::Structure,
+        | UnitKind::Tower
+        | UnitKind::SupplyDepot => MeshKind::Structure,
     }
 }
 
@@ -354,6 +361,7 @@ pub fn definition_mesh(def_id: &str) -> MeshKind {
         | crate::content::UnitKindId::HeadQuarters
         | crate::content::UnitKindId::Barracks
         | crate::content::UnitKindId::Refinery
+        | crate::content::UnitKindId::SupplyDepot
         | crate::content::UnitKindId::Tower => structure_mesh(def_id),
     }
 }
@@ -370,6 +378,8 @@ pub fn structure_mesh(def_id: &str) -> MeshKind {
         MeshKind::Refinery
     } else if def_id.contains("barracks") {
         MeshKind::Barracks
+    } else if def_id.contains("supply_depot") {
+        MeshKind::SupplyDepot
     } else if def_id.contains("tower") {
         MeshKind::Tower
     } else {
@@ -467,6 +477,18 @@ pub fn build(kind: MeshKind) -> MeshBuilder {
             // than "storage".
             m.box_([-0.03, -0.05, 0.34], [0.26, 0.05, 0.41]);
             m.box_([0.21, -0.05, 0.25], [0.28, 0.05, 0.36]);
+        }
+
+        MeshKind::SupplyDepot => {
+            // Two stacked crates and a strap. Crates, because that is what a
+            // supply depot is: the plainest silhouette in the roster, so a
+            // player scanning their base can tell at a glance which buildings
+            // are doing work and which are just holding headroom.
+            m.box_([-0.34, -0.28, 0.0], [0.34, 0.28, 0.13]);
+            m.box_([-0.26, -0.20, 0.13], [0.26, 0.20, 0.25]);
+            // Straps, so it reads as cargo rather than as a small building.
+            m.box_([-0.36, -0.06, 0.0], [0.36, 0.02, 0.15]);
+            m.box_([-0.36, -0.30, 0.0], [0.36, -0.22, 0.15]);
         }
 
         MeshKind::Barracks => {

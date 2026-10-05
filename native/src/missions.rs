@@ -175,7 +175,19 @@ pub enum Objective {
         seconds: f32,
     },
     /// Stay alive for a duration.
-    Survive { label: String, seconds: f32 },
+    ///
+    /// `after` names another objective that must be complete before the clock
+    /// starts. Without it, a mission that asks you to hold a position lists
+    /// "survive 30s" from the first second -- so the two objectives run in
+    /// parallel and the hold is over before the delivery that it is a hold
+    /// *for*. Naming the dependency makes it a hold of the delivered position.
+    Survive {
+        label: String,
+        seconds: f32,
+        /// Label of the objective whose completion starts this clock.
+        #[serde(default)]
+        after: Option<String>,
+    },
     /// Get a unit to a point.
     Reach {
         label: String,
@@ -183,6 +195,9 @@ pub enum Objective {
         y: f32,
         #[serde(default = "one_u32")]
         required: u32,
+        /// Hold the point for this long once the requirement is met.
+        #[serde(default)]
+        capture_seconds: Option<f32>,
     },
     /// Bring an escort to a destination while the escorted unit survives.
     ///
@@ -198,6 +213,15 @@ pub enum Objective {
         escort_def: String,
         #[serde(default = "one_u32")]
         required: u32,
+        /// Hold the destination for this long once the requirement is met.
+        ///
+        /// Per mission, and optional, because the two are different missions. A
+        /// relay drop is complete when it lands. Taking a forward position is
+        /// not, and the difference is the whole fight -- so the second kind gets
+        /// a clock the player can see filling, rather than a completion they
+        /// cannot predict.
+        #[serde(default)]
+        capture_seconds: Option<f32>,
     },
 
     /// Spend a total amount of gold.
@@ -211,6 +235,73 @@ pub enum Objective {
 
 fn one_u32() -> u32 {
     1
+}
+
+/// Advance a hold clock.
+///
+/// A hold opens the moment its requirement is met and closes the moment it stops
+/// being met -- it does not pause, so a position cannot be chipped away at across
+/// a fight and credited at the end. Elapsed time comes from the start stamp
+/// rather than an accumulator, so a clock that was closed reports zero rather
+/// than the total of the seconds it happened to be open.
+///
+/// Pure, and free of any mission, so the timing rule can be tested directly. It
+/// is the part of an objective most likely to rot silently: a capture that
+/// accumulates instead of resetting still looks right in a mission that is
+/// never contested.
+///
+/// Returns `(complete, fraction)`.
+fn advance_clock(
+    started: &mut Option<f32>,
+    requirement_met: bool,
+    now: f32,
+    seconds: f32,
+) -> (bool, f32) {
+    if !requirement_met {
+        *started = None;
+        return (false, 0.0);
+    }
+    let opened = *started.get_or_insert(now);
+    let held = now - opened;
+    if seconds <= 0.0 {
+        return (true, 1.0);
+    }
+    (held >= seconds, (held / seconds).clamp(0.0, 1.0))
+}
+
+impl Objective {
+    /// How long this objective's point must be held once its requirement is met,
+    /// if it is a hold rather than an arrival.
+    pub fn capture_seconds(&self) -> Option<f32> {
+        match self {
+            Objective::Escort {
+                capture_seconds, ..
+            }
+            | Objective::Reach {
+                capture_seconds, ..
+            } => *capture_seconds,
+            _ => None,
+        }
+    }
+
+    /// The objective whose completion starts this `Survive` clock, if it waits
+    /// on one.
+    pub fn survive_after(&self) -> Option<&str> {
+        match self {
+            Objective::Survive { after, .. } => after.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Length of this objective's own clock, in seconds.
+    pub fn duration_seconds(&self) -> Option<f32> {
+        match self {
+            Objective::Survive { seconds, .. } | Objective::HoldZone { seconds, .. } => {
+                Some(*seconds)
+            }
+            _ => None,
+        }
+    }
 }
 
 /// The thing being escorted.
@@ -603,6 +694,14 @@ pub struct MissionRuntime {
     pub progress: Vec<ObjectiveProgress>,
     /// Set when a `message` trigger fires, for the HUD to show once.
     pub last_message: Option<String>,
+    /// When each objective's clock opened, parallel to `progress`.
+    ///
+    /// `None` means no clock is running: a capture window is not being held, or
+    /// a `Survive` is still waiting on the objective it names. Elapsed time is
+    /// derived from these rather than accumulated, so an objective that was not
+    /// being held reports the truth instead of a total that quietly includes
+    /// time it was not.
+    pub capture_started: Vec<Option<f32>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -690,6 +789,7 @@ impl GameState {
 
         self.mission = Some(crate::missions::MissionRuntime {
             mission_id: mission.id.clone(),
+            capture_started: vec![None; mission.objectives.len()],
             fired: BTreeSet::new(),
             progress,
             last_message: None,
@@ -868,6 +968,56 @@ impl GameState {
             updates.push(self.evaluate_one(objective, now));
         }
 
+        // Two kinds of clock, both driven from the same per-objective start time
+        // so neither can measure from the wrong origin.
+        //
+        // A capture window opens when its requirement is met; a `Survive` with an
+        // `after` opens when the objective it names completes. Both run before
+        // the latch, because the window is what completes the objective.
+        if let Some(rt) = self.mission.as_mut() {
+            rt.capture_started.resize(mission.objectives.len(), None);
+            for (i, objective) in mission.objectives.iter().enumerate() {
+                // A `Survive` waiting on another objective starts its own clock
+                // the moment that objective completes, not at mission start. It
+                // measured `now / seconds` against absolute mission time, so a
+                // delivery at t=20s left the hold already two-thirds spent.
+                if objective.survive_after().is_some() {
+                    let seconds = objective.duration_seconds().unwrap_or(0.0);
+                    let (complete, fraction) = advance_clock(
+                        &mut rt.capture_started[i],
+                        updates[i].detail != "waiting",
+                        now,
+                        seconds,
+                    );
+                    if updates[i].detail == "waiting" {
+                        continue;
+                    }
+                    updates[i].complete = complete;
+                    updates[i].fraction = Some(fraction);
+                    updates[i].detail = format!(
+                        "{:.0}s / {:.0}s",
+                        (fraction * seconds).min(seconds),
+                        seconds
+                    );
+                    continue;
+                }
+
+                let Some(seconds) = objective.capture_seconds().filter(|s| *s > 0.0) else {
+                    continue;
+                };
+                let met = updates[i].complete;
+                let (complete, fraction) =
+                    advance_clock(&mut rt.capture_started[i], met, now, seconds);
+                updates[i].complete = complete;
+                updates[i].fraction = Some(fraction);
+                updates[i].detail = format!(
+                    "{:.0}s / {:.0}s",
+                    (fraction * seconds).min(seconds),
+                    seconds
+                );
+            }
+        }
+
         if let Some(rt) = self.mission.as_mut() {
             // An objective is complete the moment its requirements are met, and
             // it stays complete.
@@ -921,7 +1071,29 @@ impl GameState {
                 }
             }
 
-            crate::missions::Objective::Survive { seconds, .. } => {
+            crate::missions::Objective::Survive { seconds, after, .. } => {
+                // The clock starts when the objective it names completes.
+                //
+                // A hold is a defence of something, and without this the two run
+                // in parallel from the first second: mission 2 asked for 30s of
+                // survival from t=0 and 30s of delivery, so the hold was over
+                // before the convoy arrived and the objective was satisfied by
+                // outlasting the clock rather than by holding anything.
+                if let Some(dep) = after {
+                    let ready = self
+                        .mission
+                        .as_ref()
+                        .map(|rt| rt.progress.iter().any(|p| &p.label == dep && p.complete))
+                        .unwrap_or(false);
+                    if !ready {
+                        return ObjectiveProgress {
+                            label,
+                            complete: false,
+                            fraction: Some(0.0),
+                            detail: "waiting".to_string(),
+                        };
+                    }
+                }
                 let fraction = if *seconds > 0.0 {
                     (now / seconds).clamp(0.0, 1.0)
                 } else {
@@ -1132,3 +1304,78 @@ pub fn objective_label(objective: &Objective) -> String {
 }
 
 impl GameState {}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::advance_clock;
+
+    #[test]
+    fn a_capture_opens_when_the_requirement_is_met_and_fills_over_time() {
+        let mut started = None;
+        // Not met: no clock, no progress.
+        assert_eq!(advance_clock(&mut started, false, 0.0, 10.0), (false, 0.0));
+        assert!(started.is_none());
+
+        // Met: opens at zero, not at wherever the mission happens to be.
+        let (done, f) = advance_clock(&mut started, true, 5.0, 10.0);
+        assert_eq!(
+            (done, f),
+            (false, 0.0),
+            "the window must not inherit prior time"
+        );
+
+        let (done, f) = advance_clock(&mut started, true, 10.0, 10.0);
+        assert_eq!(
+            (done, f),
+            (false, 0.5),
+            "five seconds into a ten second window is half of it, not all of it"
+        );
+
+        let (done, f) = advance_clock(&mut started, true, 15.0, 10.0);
+        assert_eq!((done, f), (true, 1.0), "fraction must be clamped");
+    }
+
+    #[test]
+    fn a_capture_closes_when_the_requirement_stops_being_met() {
+        let mut started = None;
+        advance_clock(&mut started, true, 0.0, 10.0);
+        advance_clock(&mut started, true, 8.0, 10.0);
+
+        // Contested: the window closes rather than pausing.
+        assert_eq!(advance_clock(&mut started, false, 9.0, 10.0), (false, 0.0));
+        assert!(started.is_none(), "a closed window must forget its start");
+
+        // Re-met: it starts again from zero, so the position has to be genuinely
+        // held for ten seconds rather than accumulating across the interruption.
+        let (done, f) = advance_clock(&mut started, true, 12.0, 10.0);
+        assert_eq!((done, f), (false, 0.0), "a re-opened window starts at zero");
+        let (done, f) = advance_clock(&mut started, true, 15.0, 10.0);
+        assert_eq!(
+            (done, f),
+            (false, 0.3),
+            "three seconds into the fresh window"
+        );
+    }
+
+    #[test]
+    fn a_zero_length_clock_is_already_complete() {
+        let mut started = None;
+        assert_eq!(advance_clock(&mut started, true, 0.0, 0.0), (true, 1.0));
+    }
+}
+
+#[cfg(test)]
+mod parse_tests {
+    use super::*;
+
+    #[test]
+    fn a_survive_objective_parses_its_after_dependency() {
+        let text = r#"{"type":"survive","label":"Hold","seconds":30.0,"after":"Deliver"}"#;
+        let parsed: Objective = serde_json::from_str(text).expect("survive parses");
+        assert_eq!(
+            parsed.survive_after(),
+            Some("Deliver"),
+            "after must survive the parse"
+        );
+    }
+}

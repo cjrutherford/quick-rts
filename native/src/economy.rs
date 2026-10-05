@@ -23,6 +23,17 @@ use crate::game::{
 };
 use glam::Vec3;
 
+/// Hard ceiling on the player's supply, however many depots they own.
+///
+/// Depots raise the cap, so without a ceiling supply stops being a constraint at
+/// all: gold buys its way past every fight and base layout stops mattering. 200
+/// is twenty depots from a starting 5 -- enough that a committed player reaches
+/// it, few enough that a casual one does not stumble into it.
+///
+/// At module level rather than on `GameState` so the rule has one name that the
+/// economy, the tests and the UI can all point at.
+pub const MAX_PLAYER_SUPPLY: u32 = 200;
+
 /// A structure that can produce units.
 #[derive(Debug, Clone)]
 pub struct Building {
@@ -187,7 +198,8 @@ impl GameState {
             .map(|(_, def)| def.0)
             .filter(|id| is_player_definition(id))
             .map(|id| content.supply_provided(id))
-            .sum()
+            .sum::<u32>()
+            .min(MAX_PLAYER_SUPPLY)
     }
 
     /// Supply consumed by live player units the player actually built.
