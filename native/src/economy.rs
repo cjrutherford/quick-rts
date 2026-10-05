@@ -778,14 +778,31 @@ impl GameState {
     }
 
     /// How close a worker must get to this structure to unload.
+    /// How close a worker must get to unload.
+    ///
+    /// Derived from `escape_radius_cells` -- the *same* source as the ring
+    /// `route_to_structure` searches -- because the two have to agree.
+    ///
+    /// It used to be `DefinitionRef.radius + slack`, a world distance from the
+    /// content tables, while the spot the worker is actually required to stand on
+    /// is set by the cells the structure really occupies. Those are different
+    /// numbers: at 64x64 the definition said 0.16 (6.6 cells) and the claimed
+    /// footprint put the nearest walkable cell 7 cells out, so the range was
+    /// shorter than the journey. The worker walked to its destination and stood
+    /// there holding a full load forever, one waypoint short of being able to
+    /// deposit.
+    ///
+    /// Sharing the derivation makes the pair correct by construction instead of by
+    /// two constants happening to line up.
     pub fn handoff_range(&self, structure: hecs::Entity) -> f32 {
         let cell = 2.0 / MAP_SIZE as f32;
-        let radius = self
+        let escape = self
             .world
-            .get::<&DefinitionRef>(structure)
-            .map(|d| content::content().require(d.0).radius)
-            .unwrap_or(0.15);
-        radius + HANDOFF_SLACK_CELLS * cell
+            .get::<&Unit>(structure)
+            .ok()
+            .map(|u| self.escape_radius_cells(u.position))
+            .unwrap_or(0);
+        escape as f32 * cell + HANDOFF_SLACK_CELLS * cell
     }
 
     /// Nearest friendly refinery, used by workers and by the UI preview.

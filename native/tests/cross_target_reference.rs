@@ -18,11 +18,16 @@ const CROSS_TARGET_TICKS: u32 = 600;
 
 /// Checksum of `load_campaign_mission(0)` followed by `CROSS_TARGET_TICKS`
 /// ticks. Must match the value produced by the browser build.
-// Reference value regenerated for Slice 4. The simulation changed on
-// purpose: buildings now claim grid cells (invalidating cached flow
-// fields) and harvested resources must reach a refinery before they
-// count, so Mission 1 gained a starting refinery.
-const CROSS_TARGET_CHECKSUM: &str = "51BC5664655799C5";
+// Reference value regenerated again for the handoff-range fix. The simulation
+// changed on purpose: `handoff_range` now derives from the same occupied-map
+// measurement as `escape_radius_cells` instead of from the content definition's
+// radius, so a worker can unload from slightly further out. Deposits therefore
+// land on different ticks, and every downstream checksum moves with them.
+//
+// Verified against the browser build, which produced the same value:
+// 9F32257B5F745E4F. `./rts verify web` now asserts that agreement on every run,
+// so this constant cannot be regenerated on one target alone again.
+const CROSS_TARGET_CHECKSUM: &str = "9F32257B5F745E4F";
 
 #[test]
 fn scripted_run_matches_cross_target_reference() {

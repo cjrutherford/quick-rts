@@ -1430,6 +1430,52 @@ async function main() {
     // error from our code names a file and a line, so it will not match. Widening
     // this to "ignore page errors" would be indefensible.
     const probeRan = zeroCopyProbeRan;
+    // ---- Cross-target determinism -----------------------------------------
+    // Runs the pinned scripted sequence through the *browser* build and compares
+    // it with the value the Rust test pins. The test on its side only proves
+    // native; the whole claim is that both targets agree, and until this existed
+    // the browser half of that claim was a comment asking someone to run a probe
+    // by hand.
+    //
+    // The expected value is read out of the test file rather than repeated, so
+    // regenerating the reference cannot leave this check asserting a stale number.
+    const refSource = readFileSync(
+      resolve(REPO, 'native/tests/cross_target_reference.rs'),
+      'utf8',
+    );
+    const refChecksum =
+      /CROSS_TARGET_CHECKSUM: &str = "([0-9A-F]+)"/.exec(refSource)?.[1];
+    const refTicks = Number(
+      /CROSS_TARGET_TICKS: u32 = (\d+)/.exec(refSource)?.[1],
+    );
+    if (!refChecksum || !refTicks) {
+      fail('could not read the cross-target reference from the Rust test');
+    } else {
+      const browser = await evaluate(`
+        (async () => {
+          const E = window.__quickRtsEngine;
+          if (!E || typeof E.updateGame !== 'function') {
+            return { error: 'engine exports are missing' };
+          }
+          E.loadCampaignMission(0);
+          for (let i = 0; i < ${refTicks}; i++) E.updateGame();
+          return { checksum: E.getSimulationChecksumHex() };
+        })()
+      `);
+      if (browser.error) {
+        fail('the browser determinism probe failed: ' + browser.error);
+      } else if (browser.checksum !== refChecksum) {
+        fail(
+          'the browser and native builds disagree on the scripted run: ' +
+            'browser ' + browser.checksum + ', native ' + refChecksum,
+        );
+      } else {
+        pass(
+          'browser and native agree on the scripted run (' + refChecksum + ')',
+        );
+      }
+    }
+
     const errors = cdp.console
       .filter((l) => l.startsWith('exception') || l.startsWith('error'))
       .filter(
