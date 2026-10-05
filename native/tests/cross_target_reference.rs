@@ -18,22 +18,17 @@ const CROSS_TARGET_TICKS: u32 = 600;
 
 /// Checksum of `load_campaign_mission(0)` followed by `CROSS_TARGET_TICKS`
 /// ticks. Must match the value produced by the browser build.
-// Regenerated for the MAP_SIZE 64 change: 400 cells became 4096, which changes
-// pathing, the flow fields the workers use, and every deposit tick downstream of
-// them. The simulation moved on purpose.
+// Regenerated when units stopped moving themselves.
 //
-// It is also the value that proves the escort fix is real rather than lucky. The
-// escort objective used to re-evaluate a live world, so it was satisfied within
-// a second of the mission starting and then un-completed itself as the escorts
-// died at the marker -- which sat inside an Obsidian tower's range. Two of the
-// four starting infantry happened to live long enough at 20x64 to satisfy it and
-// one did not at 64x64, so the mission's winnability came down to combat timing.
-// Objectives now latch, and the escort test recruits replacements like a player
-// would instead of hoping the starting force survives.
+// Two behaviours were removed, both of which changed what the simulation does
+// with no order attached: the convoy no longer walks toward the nearest ally,
+// and an idle worker no longer finds its own mine. The scripted run banks gold
+// and marches a convoy, so removing the workers' self-start removed their
+// income and every deposit tick downstream of it.
 //
-// `./rts verify web` asserts this value against the browser build on every run,
-// so it cannot be regenerated on one target alone again.
-const CROSS_TARGET_CHECKSUM: &str = "B5667BF1F113E424";
+// `./rts verify web` asserts this against the browser build on every run, so it
+// cannot be regenerated on one target alone again.
+const CROSS_TARGET_CHECKSUM: &str = "170568AC4173F60F";
 
 #[test]
 fn scripted_run_matches_cross_target_reference() {

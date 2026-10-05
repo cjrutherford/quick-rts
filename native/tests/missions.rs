@@ -320,6 +320,10 @@ fn missions_give_the_player_workers_that_actually_gather() {
     let mut game = GameState::new();
     game.clear_units();
     game.load_mission("mission_1_siege_of_iron_pass").unwrap();
+    // Workers hold unless ordered. Sending them to the resource is the player's
+    // first act, and it is what makes the economy exist.
+    let (mx, my) = nearest_resource(&game);
+    order_workers_to_mine(&mut game, mx, my);
     for _ in 0..(60.0 * 60.0) as usize {
         game.tick();
     }
@@ -514,20 +518,46 @@ fn mission_2_places_exactly_one_escorted_unit() {
 }
 
 #[test]
-fn the_convoy_follows_the_nearest_ally_and_lags_behind() {
+fn the_convoy_does_not_move_on_its_own_and_the_player_drives_it() {
+    // The convoy is cargo, not a pet. It used to walk itself toward the nearest
+    // living ally, which meant the cargo repositioned itself in response to
+    // whatever else happened to be nearby -- including a worker on a mine, so a
+    // player running an economy watched the delivery walk off to the resource.
+    //
+    // Nothing moves without either a player order or an aggro trigger. This is
+    // that rule, stated where it used to be contradicted.
     let mut g = mission_2();
     let start = convoy_position(&g).expect("convoy exists");
 
-    // Put the escort far away and let time pass: the convoy must close the gap.
+    // Put the whole army far away and let time pass. The convoy must not budge.
+    //
+    // One second, not longer: an undefended convoy left at base is legitimate
+    // play but a short-lived one -- the Obsidian picket is already awake -- and
+    // this test is about whether it moves by itself, not about how long it
+    // survives being ignored.
     move_player(&mut g, 0.6, 0.6);
-    for _ in 0..240 {
+    for _ in 0..60 {
         g.tick();
         move_player(&mut g, 0.6, 0.6);
     }
-    let later = convoy_position(&g).expect("convoy still exists");
-    let closed = (later - glam::Vec3::new(0.6, 0.6, 0.0)).length()
-        < (start - glam::Vec3::new(0.6, 0.6, 0.0)).length();
-    assert!(closed, "the convoy should follow its escort");
+    let unmoved = convoy_position(&g).expect("convoy still exists");
+    assert_eq!(
+        unmoved, start,
+        "the convoy must not move on its own, not even with the army elsewhere"
+    );
+
+    // Ordered, it goes.
+    g.select_at(unmoved.x, unmoved.y);
+    g.move_selected(0.85, 0.1);
+    for _ in 0..ticks_of(3.0) {
+        g.tick();
+    }
+    let moved = convoy_position(&g).expect("convoy still exists");
+    let travelled = (moved - unmoved).length();
+    assert!(
+        travelled > 0.1,
+        "an ordered convoy should walk east, it moved {travelled} from {unmoved:?} to {moved:?}"
+    );
 }
 
 #[test]
@@ -877,4 +907,37 @@ fn migration_of_a_real_map_round_trips() {
         upgraded, original,
         "v0 must upgrade to exactly the current form"
     );
+}
+
+/// Send every player worker to a resource node, through the real order path.
+fn order_workers_to_mine(g: &mut GameState, x: f32, y: f32) {
+    let workers: Vec<_> = g
+        .world
+        .query::<(&native::game::Unit, &native::game::CombatStats)>()
+        .iter()
+        .filter(|(_, (_, s))| s.alliance == 0)
+        .map(|(id, _)| id)
+        .collect();
+    for id in workers {
+        let _ = g.world.insert_one(id, native::game::Selected);
+    }
+    g.move_selected(x, y);
+}
+
+/// Position of the resource node closest to the origin, so a test can order
+/// workers to a mine without hard-coding a mission's layout.
+fn nearest_resource(g: &GameState) -> (f32, f32) {
+    let mut best: Option<(f32, f32, f32)> = None;
+    for (_, (unit, _)) in g
+        .world
+        .query::<(&native::game::Unit, &native::game::ResourceNode)>()
+        .iter()
+    {
+        let d = unit.position.x * unit.position.x + unit.position.y * unit.position.y;
+        if best.map(|(_, _, bd)| d < bd).unwrap_or(true) {
+            best = Some((unit.position.x, unit.position.y, d));
+        }
+    }
+    best.map(|(x, y, _)| (x, y))
+        .expect("the mission should have a resource node")
 }

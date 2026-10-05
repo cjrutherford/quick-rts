@@ -27,7 +27,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use glam::Vec3;
 use serde::Deserialize;
 
 /// First byte of a `.rtsmission` payload. Bump when the shape changes
@@ -546,6 +545,40 @@ pub struct ObjectiveProgress {
     pub detail: String,
 }
 
+/// Arrival radius for an objective marker, in cells.
+///
+/// In cells rather than world units, because a world-unit radius means something
+/// different at every grid size: 0.25 was 2.5 cells at 20x20 and 8 cells at
+/// 64x64, so raising the resolution made every "be here" objective eight times
+/// easier to satisfy without a single number changing. Two objectives also
+/// disagreed with each other -- Escort used 0.25 and Reach used 0.12 -- so they
+/// were already inconsistent before the grid moved.
+///
+/// 3 cells is roughly one structure's footprint, which is the smallest window
+/// that still forgives a unit pathing up to the edge of a marker rather than
+/// needing pixel-perfect arrival.
+const MARKER_RADIUS_CELLS: f32 = 3.0;
+
+/// [MARKER_RADIUS_CELLS] expressed in world units for the current grid.
+fn marker_radius_world() -> f32 {
+    MARKER_RADIUS_CELLS * (2.0 / crate::game::MAP_SIZE as f32)
+}
+
+/// Whether the player can produce this definition at all, anywhere.
+///
+/// This is what decides whether losing the escorted unit is recoverable. If a
+/// Barracks or Headquarters can train it, a recruit is a legitimate stand-in and
+/// the player is expected to replace losses. If nothing produces it -- a hero, a
+/// one-off campaign unit -- then there is no replacement to be had, and the
+/// objective is about protecting that specific unit.
+///
+/// Derived from the content tables rather than flagged in the mission, so a
+/// balance change that moves a unit from "recruitable" to "unique" changes the
+/// rule without anyone editing a mission to match.
+fn is_recruitable(def_id: &str) -> bool {
+    crate::content::content().is_recruitable(def_id)
+}
+
 /// Marks the unit under escort.
 ///
 /// It carries its own behaviour: it walks toward the nearest ally and never
@@ -576,7 +609,7 @@ pub struct MissionRuntime {
 // Systems
 // ---------------------------------------------------------------------------
 
-use crate::game::{CombatStats, DefinitionRef, GameState, PLAYER_ALLIANCE, Unit};
+use crate::game::{CombatStats, GameState, PLAYER_ALLIANCE, Unit};
 
 /// Deterministic scatter for a spawn group.
 ///
@@ -984,15 +1017,46 @@ impl GameState {
                     })
                     .count();
 
+                // The escorted unit itself, by identity, at the marker.
+                let radius = marker_radius_world();
+                let at_marker =
+                    |p: glam::Vec3| (p.x - x).abs() < radius && (p.y - y).abs() < radius;
                 let convoy_home = self
                     .world
                     .query::<(&crate::game::Unit, &Escorted)>()
                     .iter()
-                    .any(|(_, (unit, _))| {
-                        (unit.position.x - x).abs() < 0.25 && (unit.position.y - y).abs() < 0.25
-                    });
+                    .any(|(_, (unit, _))| at_marker(unit.position));
 
-                let arrived = at_destination as u32 >= required && convoy_home;
+                // And, if it was lost, whether anything can stand in for it.
+                //
+                // The escorted unit is the objective, so its identity is what
+                // matters -- a recruit of the same type is only a substitute if
+                // the player could have trained one in the first place. Where
+                // nothing produces the definition there is no replacement to be
+                // had, and the mission is about keeping that one unit alive.
+                let escorted_def = self
+                    .world
+                    .query::<(&crate::game::Unit, &Escorted)>()
+                    .iter()
+                    .find_map(|(id, _)| {
+                        self.world
+                            .get::<&crate::game::DefinitionRef>(id)
+                            .ok()
+                            .map(|d| d.0)
+                    });
+                let substitutable = escorted_def.is_some_and(is_recruitable);
+                let stood_in = convoy_home
+                    || (substitutable
+                        && escorted_def
+                            .map(|d| {
+                                self.world
+                                    .query::<(&crate::game::Unit, &crate::game::DefinitionRef)>()
+                                    .iter()
+                                    .any(|(_, (unit, def))| def.0 == d && at_marker(unit.position))
+                            })
+                            .unwrap_or(false));
+
+                let arrived = at_destination as u32 >= required && stood_in;
                 ObjectiveProgress {
                     label,
                     complete: arrived,
@@ -1067,90 +1131,4 @@ pub fn objective_label(objective: &Objective) -> String {
     }
 }
 
-impl GameState {
-    /// The escorted unit walks toward the nearest living ally.
-    ///
-    /// It never picks a target and never takes an order: an escort that could
-    /// fight would not need protecting, and the objective would stop meaning
-    /// anything. It moves at a fraction of its own speed, so a player who runs
-    /// ahead leaves it behind -- which is the mechanic the mission is built on.
-    pub fn follow_escorted(&mut self, dt: f32) {
-        let convoys: Vec<(hecs::Entity, Vec3, f32)> = self
-            .world
-            .query::<(&crate::game::Unit, &crate::game::CombatStats, &Escorted)>()
-            .iter()
-            .map(|(id, (unit, _stats, escorted))| {
-                (id, unit.position, escorted.speed_scale * unit.speed)
-            })
-            .collect();
-
-        for (id, position, speed) in convoys {
-            // Nearest living *mobile* ally.
-            //
-            // Buildings are excluded on purpose. The convoy follows the player,
-            // and a player does not escort by standing next to their own
-            // Refinery -- including buildings made the convoy walk back to base
-            // while the escort marched away, which is the opposite of the
-            // objective.
-            let mut nearest: Option<(Vec3, f32)> = None;
-            for (other_id, (other, stats, def)) in self
-                .world
-                .query::<(
-                    &crate::game::Unit,
-                    &crate::game::CombatStats,
-                    &DefinitionRef,
-                )>()
-                .iter()
-            {
-                if other_id == id {
-                    // The convoy is technically its own nearest ally, which
-                    // would park it permanently in its own footprint.
-                    continue;
-                }
-                if stats.alliance != PLAYER_ALLIANCE || stats.hp <= 0.0 {
-                    continue;
-                }
-                if crate::content::content().require(def.0).is_structure() {
-                    continue;
-                }
-                // Workers are excluded for the same reason buildings are, and for
-                // the same underlying mistake: the convoy reads "nearest ally" as
-                // "whoever is leading", and a worker on a mine is not leading
-                // anything -- it is earning the gold that pays for the escort.
-                //
-                // Including them made the mission unplayable as designed rather
-                // than merely awkward. Escort missions depend on the player
-                // running an economy, which means leaving workers on the
-                // resource; but the convoy would then walk to the mine and sit
-                // there, because the mine is nearer than the front. A player
-                // could not both bank gold and escort, and the two are the same
-                // objective. The convoy now follows the nearest combat unit, so
-                // it waits at base until the player actually moves out.
-                if crate::game::UnitKind::from_definition(crate::content::content().require(def.0))
-                    == crate::game::UnitKind::Worker
-                {
-                    continue;
-                }
-                let d = (other.position - position).length();
-                if nearest.map(|(_, bd)| d < bd).unwrap_or(true) {
-                    nearest = Some((other.position, d));
-                }
-            }
-
-            let Some((target, distance)) = nearest else {
-                continue;
-            };
-
-            // Close enough: stop, so it does not jitter around its escort.
-            if distance < 0.18 || speed <= 0.0 {
-                continue;
-            }
-
-            let dir = (target - position).normalize_or_zero();
-            let step = dir * speed * dt;
-            if let Ok(mut unit) = self.world.get::<&mut crate::game::Unit>(id) {
-                unit.position += step;
-            }
-        }
-    }
-}
+impl GameState {}

@@ -408,9 +408,31 @@ async function main() {
         supplyCap: JSON.parse(E.getSupplyStateJson()).cap,
       };
 
-      // Workers must bank gold by delivering it, not by touching a mine.
+      // Workers bank gold by delivering it to a refinery, not by touching a mine.
+      //
+      // They no longer find a resource on their own: a unit moves because the
+      // player ordered it or because something attacked it. So this check has to
+      // order them, exactly as a player clicking a worker and then a node would.
+      // The unit list reports decimal ids; the order bindings take entity bits
+      // as hex. Resource nodes are the entries the list marks as nodes
+      // (alliance 3 gold, 4 aether); the engine validates the rest, so every
+      // player unit is offered to a node and only real workers are accepted.
+      const units = JSON.parse(E.getUnitListJson());
+      const bits = u => '0x' + BigInt(u.id).toString(16);
+      const nodes = units.filter(u => u.alliance === 3 || u.alliance === 4);
+      const mineable = units.filter(u => u.alliance === 0);
+      out.assignedWorkers = 0;
+      for (const w of mineable) {
+        for (const n of nodes) {
+          if (E.assignWorkerToNode(bits(w), bits(n))) {
+            out.assignedWorkers++;
+            break;
+          }
+        }
+      }
+
       out.goldBefore = E.getPlayerGold();
-      for (let i = 0; i < 1800; i++) E.updateGame();
+      for (let i = 0; i < 5400; i++) E.updateGame();
       out.goldAfter = E.getPlayerGold();
 
       const hq = buildings.find(b => b.defId === 'vanguard_headquarters');
@@ -607,6 +629,11 @@ async function main() {
       eco.supplyCap > 0,
       `supply cap derives from owned buildings (${eco.supplyCap})`,
       `supply cap was ${eco.supplyCap}`,
+    );
+    expect(
+      eco.assignedWorkers > 0,
+      `the player can order a worker onto a resource (${eco.assignedWorkers} assigned)`,
+      `no worker could be assigned to a node; workers=${eco.assignedWorkers}`,
     );
     expect(
       eco.goldAfter > eco.goldBefore,

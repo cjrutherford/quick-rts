@@ -675,19 +675,22 @@ impl GameState {
             }
 
             // Empty-handed: mine.
-            let mine = match target_mine {
-                Some(m) => m,
-                None => {
-                    // Self-start: an idle worker finds its own mine, so a
-                    // scenario that just places workers still has an economy.
-                    match self.nearest_resource_node(pos) {
-                        Some(m) => {
-                            gatherer_updates.push((id, Some(m), 0.0));
-                            m
-                        }
-                        None => continue,
-                    }
-                }
+            // No assigned resource, no movement.
+            //
+            // This used to self-start: an idle worker found its own mine, so a
+            // scenario that simply placed workers still had an economy. It also
+            // meant workers moved with no player order, which is the same thing
+            // the escort convoy used to do and is now a rule rather than a
+            // convenience -- a unit moves because the player told it to, or
+            // because something attacked it. An economy the player did not
+            // choose is an economy the player cannot direct, and on a mission
+            // that is about funding replacements it quietly decided the build.
+            //
+            // Cargo is unaffected: a worker already carrying a load still walks
+            // it to a refinery, because that is the tail of an order it was given.
+            let Some(mine) = target_mine else {
+                gatherer_updates.push((id, None, 0.0));
+                continue;
             };
             let mine_pos = self.world.get::<&Unit>(mine).ok().map(|u| u.position);
             let Some(mine_pos) = mine_pos else {

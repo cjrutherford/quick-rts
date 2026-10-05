@@ -743,9 +743,11 @@ impl GameState {
         // 2d. Mission scripting: timed waves, the escort's follow behaviour,
         // and objective progress. After the economy so a wave spawned this tick
         // also moves this tick.
+        // The convoy is not scripted to move. It is cargo: the player selects it
+        // and walks it east like any other unit, and the mission is about funding
+        // the escorts that go with it.
         if self.mission.is_some() {
             self.run_mission_triggers();
-            self.follow_escorted(dt);
             self.evaluate_objectives();
         }
 
@@ -1213,10 +1215,36 @@ impl GameState {
             Ok(mut g) => {
                 g.target_mine = Some(node);
                 g.harvest_cooldown = 0.0;
-                true
             }
-            Err(_) => false,
+            Err(_) => return false,
         }
+
+        // Send it there.
+        //
+        // Setting the target without a path left the worker standing still: it
+        // knew what to mine and had no way to walk to it. `move_selected` has
+        // always done both halves, and the browser check only caught this once
+        // workers stopped self-starting -- a player who right-clicked a node
+        // watched a stationary worker for the rest of the match.
+        let from = self
+            .world
+            .get::<&Unit>(worker)
+            .map(|u| u.position)
+            .unwrap_or(Vec3::ZERO);
+        let to = self
+            .world
+            .get::<&Unit>(node)
+            .map(|u| u.position)
+            .unwrap_or(from);
+        if let Some(path) = self.find_path(from, to) {
+            let _ = self.world.insert_one(worker, Path(path));
+        } else if let Ok(mut g) = self.world.get::<&mut Gatherer>(worker) {
+            // No route: the target would strand it. Undo rather than promise a
+            // delivery that cannot happen.
+            g.target_mine = None;
+            return false;
+        }
+        true
     }
 
     /// Closest resource node to a position, if any remain.
@@ -2398,6 +2426,28 @@ impl GameState {
 mod tests {
     use super::*;
 
+    /// Order the player-selected units to a resource node, exactly as a click
+    /// does: `move_selected` sniffs the click for a node and turns the selection
+    /// into gatherers.
+    ///
+    /// Workers no longer self-start, so every economy test has to say who is
+    /// gathering. Going through `move_selected` rather than inserting a
+    /// `Gatherer` directly is the point -- the order the player gives is the
+    /// thing under test.
+    fn order_workers_to_mine(game: &mut GameState, x: f32, y: f32) {
+        let workers: Vec<_> = game
+            .world
+            .query::<(&Unit, &CombatStats)>()
+            .iter()
+            .filter(|(_, (_, s))| s.alliance == PLAYER_ALLIANCE)
+            .map(|(id, _)| id)
+            .collect();
+        for id in workers {
+            let _ = game.world.insert_one(id, crate::game::Selected);
+        }
+        game.move_selected(x, y);
+    }
+
     #[test]
     fn test_save_and_restore_snapshot() {
         let mut game = GameState::new();
@@ -2686,6 +2736,7 @@ mod tests {
 
         let mine = game.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, -0.55, -0.55);
         let _worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.50, -0.55);
+        order_workers_to_mine(&mut game, -0.55, -0.55);
 
         for _ in 0..120 {
             game.tick();
@@ -2715,6 +2766,7 @@ mod tests {
         let _refinery =
             game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.10, -0.60);
         let _worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.50, -0.55);
+        order_workers_to_mine(&mut game, -0.55, -0.55);
 
         for _ in 0..600 {
             game.tick();
@@ -2748,6 +2800,7 @@ mod tests {
         let refinery =
             game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.10, -0.60);
         let worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.50, -0.55);
+        order_workers_to_mine(&mut game, -0.55, -0.55);
 
         let mut interrupted = false;
         for _ in 0..600 {
@@ -2784,6 +2837,7 @@ mod tests {
         let _refinery =
             game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.10, -0.60);
         let worker = game.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.50, -0.55);
+        order_workers_to_mine(&mut game, -0.55, -0.55);
         assert!(
             game.assign_worker_to_node(worker, rift),
             "worker should accept a mine order"

@@ -185,6 +185,16 @@ impl Content {
             .collect()
     }
 
+    /// Whether any building can produce this definition.
+    ///
+    /// The question is "could the player have made another one?", which is what
+    /// makes a lost unit recoverable. Derived from the rules table rather than
+    /// declared per mission, so a unit that stops being producible stops being
+    /// replaceable without anything else being edited.
+    pub fn is_recruitable(&self, unit_id: &str) -> bool {
+        self.rules.iter().any(|r| r.produces == unit_id)
+    }
+
     pub fn can_produce(&self, building_id: &str, unit_id: &str) -> bool {
         self.rules
             .iter()
