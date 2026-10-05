@@ -81,9 +81,9 @@
   linked against glibc 2.43. That single finding is the reason this report
   exists in its current form.</p>
   <div class="grid">
-    <div class="card"><div class="n">144</div><div class="l">Rust tests</div></div>
-    <div class="card"><div class="n">36</div><div class="l">Flutter tests</div></div>
-    <div class="card"><div class="n">48</div><div class="l">Browser checks</div></div>
+    <div class="card"><div class="n">171</div><div class="l">Rust tests</div></div>
+    <div class="card"><div class="n">39</div><div class="l">Flutter tests</div></div>
+    <div class="card"><div class="n">53</div><div class="l">Browser checks</div></div>
     <div class="card"><div class="n">283k</div><div class="l">Bytes alloc / frame</div></div>
     <div class="card"><div class="n">1.2&times;</div><div class="l">Cost scaling 1000/100</div></div>
     <div class="card"><div class="n">0.0000</div><div class="l">Zoom focus drift</div></div>
@@ -93,16 +93,24 @@
   <h2 id="tabs">Slice tabs</h2>
     <h3>What these screenshots do and do not show</h3>
     <p>Every image here is captured from the <b>browser</b> build, driven through
-    real input in headless Chrome. That build has no GPU path, so it is drawn by
-    the Flutter 2D painter — which means these screenshots show the
-    <b>tilt</b>, the HUD, the campaign and the objectives, but they do
-    <b>not</b> show the procedural unit meshes, the biome palette, the animated
-    water or the ground mottling. Those live in the WGPU renderer, which is the
-    desktop path.</p>
-    <p>That is a real limitation of the screenshot set rather than a cosmetic one:
-    the most visible art changes cannot be seen in it. Showing them would mean
-    either capturing the desktop build under X, or porting the meshes and palette
-    into the 2D painter. Neither has been done.</p>
+    real input in headless Chrome. That build is drawn by the <b>same WGPU
+    renderer</b> as the desktop — the procedural meshes, the biome palette, the
+    water, the ground mottling and the 55&deg; tilt are all in these images,
+    because there is no second renderer left to miss them.</p>
+    <p>The cutover was verified rather than assumed. <code>./rts verify web</code>
+    asserts that the app pulls a full 768&times;576 RGBA frame from live simulation
+    state, and the screenshot tool refuses to capture at all until the app has
+    pulled one. Two earlier rounds of these images were wrong in an instructive
+    way and are worth recording: the browser was launched with
+    <code>--disable-gpu</code>, so WebGPU found no adapter and every frame was
+    blank; and the tool then waited a fixed interval and photographed the gap
+    while the renderer was still starting. Both are now guarded.</p>
+    <p>One cost is visible if you go looking: the web build presents by reading the
+    frame back off the GPU, measured at <b>24.7&nbsp;ms</b> per frame at
+    768&times;576 — about <b>40&nbsp;fps</b>. It holds 30&nbsp;fps and misses
+    60&nbsp;fps by roughly 8&nbsp;ms. A zero-copy surface path has been proven to
+    work in this browser and is not yet wired up; it needs a DOM canvas that
+    Flutter does not currently own.</p>
 
   <div role="tablist" aria-label="Slice detail">
     <button role="tab" id="t-shots" aria-controls="p-shots" aria-selected="true">Screenshots</button>
@@ -198,32 +206,37 @@
   </section>
 
   <section role="tabpanel" id="p-open" aria-labelledby="t-open" hidden>
-    <h3>What Slice 5 did not finish</h3>
+    <h3>Still open</h3>
     <div class="wrap"><table>
       <tr><th>Item</th><th>Status</th><th>Why</th></tr>
-      <tr><td><code>MAP_SIZE</code> 20 → 64</td><td class="no">Deferred, deliberately</td>
+      <tr><td><code>MAP_SIZE</code> 20 &#x2192; 64</td><td class="no">Deferred, now the
+        most visible flaw</td>
         <td>A compile-time constant threaded through the grid, both flow fields,
-        A*, the scene format and the Dart <code>MapGrid</code>. Raising it
-        changes the on-disk format and invalidates the pinned 400-cell contract.
-        Zoom delivers the perceptual goal — units are individually legible —
-        without touching the format, so the bigger grid is its own change with
-        its own migration.</td></tr>
+        A*, the scene format and the Dart <code>MapGrid</code>; raising it changes
+        the on-disk format. It was deferred because zoom already made units
+        individually legible. That reasoning no longer holds: now that the browser
+        draws with the real renderer, a 20&#x215;;20 grid stretched across the
+        viewport is the most obvious thing wrong with the picture.
+        <code>./rts migrate</code> now exists to do the format change
+        properly.</td></tr>
+      <tr><td>Water is runtime-only</td><td class="no">Not authored, not saved</td>
+        <td><code>paint_water</code> exists in the renderer and water is authored
+        into all five mission files, but there is no water brush in the editor and
+        no water in the map format &#x2014; no <code>RTSMAP2</code>, no save/load, no
+        migration arm. An author can neither place water nor keep it.</td></tr>
+      <tr><td>No undo</td><td class="no">Not started</td>
+        <td>There is no undo anywhere in the codebase. Every editor action is
+        immediate and final. This is the largest single gap in the authoring
+        substrate and nothing depends on it being done next.</td></tr>
       <tr><td>"Complete Mission 1 by keyboard and mouse alone"</td>
-        <td class="no">Open — needs a person</td>
+        <td class="no">Open &#x2014; needs a person</td>
         <td>Every binding is exercised by an automated check, not by a human
         playing through. Automated coverage is not the same claim and is not
         offered as one.</td></tr>
-      <tr><td><code>MAP_SIZE</code> 20 → 64</td><td class="no">Deferred, deliberately</td>
-        <td>A compile-time constant threaded through the grid, both flow fields,
-        A*, the scene format and the Dart <code>MapGrid</code>. Zoom delivers the
-        perceptual goal without touching the format, so the bigger grid is its own
-        change with its own migration — now that <code>./rts migrate</code> exists
-        to do it properly.</td></tr>
-      <tr><td>"Complete Mission 1 by keyboard and mouse alone"</td>
-        <td class="no">Open — needs a person</td>
-        <td>Every binding is exercised by an automated check, not by a human
-        playing through. Automated coverage is not the same claim and is not
-        offered as one. This is the last item that a machine cannot close.</td></tr>
+      <tr><td>Zero-copy on web</td><td class="no">Proven, not wired</td>
+        <td>A <code>wgpu::SurfaceTarget::Canvas</code> path renders and presents in
+        this browser. It is not in use: it needs a DOM canvas that Flutter does not
+        currently own. Web ships on the readback path at ~40&nbsp;fps for now.</td></tr>
       <tr><td>Placement ghost under automation</td><td class="no">Not captured</td>
         <td>Placement mode demonstrably arms (see shot 7) but synthetic pointer
         hover never reached the overlay, so the ghost is not in the
