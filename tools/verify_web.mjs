@@ -711,19 +711,25 @@ async function main() {
     // The card prints a key on every button. If those keys are wrong, moved or
     // shadowed by the camera, the card is worse than no card -- so this checks
     // that pressing the printed key actually reaches the engine.
-    const keyResult = await evaluate(`(() => {
-      const E = window.__quickRtsEngine;
-      E.loadCampaignMission(0);
-      E.selectSameTypeAt(-0.6, -0.6);
-      return {
-        selected: JSON.parse(E.getUnitListJson()).filter(u => u.is_selected).length,
-      };
-    })()`);
+    const selectFixture = () =>
+      evaluate(`(() => {
+        const E = window.__quickRtsEngine;
+        E.loadCampaignMission(0);
+        E.selectSameTypeAt(-0.6, -0.6);
+        return JSON.parse(E.getUnitListJson()).filter(u => u.is_selected).length;
+      })()`);
+
+    const keyResult = { selected: await selectFixture() };
     expect(
       keyResult.selected > 0,
       `hotkey fixture: ${keyResult.selected} unit(s) selected`,
       () => `could not select a fixture for the hotkey check (${keyResult.selected})`,
     );
+
+    const selectedNow = () =>
+      evaluate(
+        `JSON.parse(window.__quickRtsEngine.getUnitListJson()).filter(u => u.is_selected).length`,
+      );
 
     const pressKey = async (code, key, windowsVirtualKeyCode) => {
       await cdp.send('Input.dispatchKeyEvent', {
@@ -745,12 +751,29 @@ async function main() {
     };
 
     // F2 is printed on the Hold button.
+    //
+    // The count is re-read immediately before the key goes down, and the
+    // comparison uses that. The original read the count once and pressed F2 some
+    // 250ms later, so any change to the selection in between -- and the app's own
+    // frame loop runs continuously -- made the assertion compare a number from
+    // one moment against a state from another. It reported a broken key for a
+    // selection that had moved on.
+    //
+    // Re-reading is only safe because the fixture is re-checked as non-empty:
+    // if the selection really is gone the check fails on that, rather than
+    // passing vacuously with zero of zero.
+    const beforeKey = await selectedNow();
+    expect(
+      beforeKey > 0,
+      `hotkey fixture still holds before the key (${beforeKey} unit(s))`,
+      () => `the selection did not survive to the key press (${beforeKey} selected)`,
+    );
     await pressKey('F2', 'F2', 113);
     const holding = await holdStances();
     expect(
-      holding === keyResult.selected,
-      `the F2 key printed on Hold reaches the engine (${holding}/${keyResult.selected} holding)`,
-      () => `F2 produced ${holding} holding of ${keyResult.selected}; the printed key is not wired`,
+      holding === beforeKey,
+      `the F2 key printed on Hold reaches the engine (${holding}/${beforeKey} holding)`,
+      () => `F2 produced ${holding} holding of ${beforeKey}; the printed key is not wired`,
     );
 
     // F1 is printed on Stop, which must clear the stance rather than leave it.
