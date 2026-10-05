@@ -102,6 +102,27 @@ Future<void> paintElevation({
   amount: amount,
 );
 
+/// Paints (or clears) surface water.
+///
+/// Part of the bridge contract as of `RTSMAP2`. It existed on `GameState` and in
+/// the renderer from the start, but was never exposed, so the water in the five
+/// mission files could be seen but not authored -- and now that the format carries
+/// a water mask, an author who cannot place it is stuck.
+Future<void> paintWater({
+  required double x,
+  required double y,
+  required double radius,
+  required bool isWater,
+}) => RustLib.instance.api.crateApiPaintWater(
+  x: x,
+  y: y,
+  radius: radius,
+  isWater: isWater,
+);
+
+/// The surface-water mask, row-major.
+Future<List<bool>> getMapWater() => RustLib.instance.api.crateApiGetMapWater();
+
 Future<Float32List> getMapElevation() =>
     RustLib.instance.api.crateApiGetMapElevation();
 

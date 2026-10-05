@@ -994,6 +994,50 @@ async function main() {
     // This has to run inside the page: the exports live on the wasm global there,
     // not in Node.
     let budget = null;
+    // ---- The water brush -------------------------------------------------
+    // Painted and read back through the engine, on the web. This is the chain the
+    // editor uses: brush -> paintWater -> map, and mask -> getMapWater.
+    const waterBrush = await evaluate(`
+      (async () => {
+        const E = window.__quickRtsEngine;
+        if (!E || typeof E.paintWater !== 'function') {
+          return { error: 'paintWater is not exported' };
+        }
+        if (typeof E.getMapWater !== 'function') {
+          return { error: 'getMapWater is not exported' };
+        }
+        const before = E.getMapWater().reduce((n, w) => n + (w ? 1 : 0), 0);
+        E.paintWater(0.44, 0.31, 0.25, true);
+        const after = E.getMapWater().reduce((n, w) => n + (w ? 1 : 0), 0);
+        E.paintWater(0.44, 0.31, 0.25, false);
+        const cleared = E.getMapWater().reduce((n, w) => n + (w ? 1 : 0), 0);
+        return { before, after, cleared };
+      })()
+    `);
+
+    if (waterBrush.error) {
+      fail('the water brush is unreachable from the browser: ' + waterBrush.error);
+    } else if (!(waterBrush.after > waterBrush.before)) {
+      fail(
+        'painting water did not change the mask (' +
+          waterBrush.before + ' -> ' + waterBrush.after + ')',
+      );
+    } else if (!(waterBrush.cleared < waterBrush.after)) {
+      // Not `cleared === before`. The mission ships with authored water, and the
+      // erase brush overlaps some of it, so erasing at a painted spot legitimately
+      // removes cells this check never added. Asserting equality claimed a bug
+      // where there was none. What matters is that each direction moves the count.
+      fail(
+        'erasing water did not reduce the mask (' + waterBrush.after + ' -> ' +
+          waterBrush.cleared + ')',
+      );
+    } else {
+      pass(
+        'the water brush paints and clears (' + waterBrush.before + ' -> ' +
+          waterBrush.after + ' -> ' + waterBrush.cleared + ' wet cells)',
+      );
+    }
+
     // ---- Does the *app* get a frame? -------------------------------------
     // The gap that let a blank battlefield pass verification.
     //

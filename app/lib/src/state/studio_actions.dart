@@ -139,6 +139,17 @@ extension StudioCommands on StudioController {
     invalidateScene();
   }
 
+  /// Paints (or clears) surface water under the brush.
+  ///
+  /// The engine has had `paint_water` since the renderer work began and
+  /// `RTSMAP2` can now store the result; this is the piece that makes it
+  /// authorable rather than only visible.
+  Future<void> paintWater(double x, double y, double radius, bool isWater) async {
+    await engine.paintWater(x, y, radius, isWater);
+    _mapDirty = true;
+    invalidateScene();
+  }
+
   Future<void> paintElevation(double x, double y, double amount) async {
     await engine.paintElevation(x, y, brushRadius, amount);
     _mapDirty = true;

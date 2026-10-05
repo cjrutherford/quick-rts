@@ -295,6 +295,24 @@ class WebEngineApi implements RustLibApi {
   }
 
   @override
+  Future<void> crateApiPaintWater({
+    required double x,
+    required double y,
+    required double radius,
+    required bool isWater,
+  }) async {
+    _invoke('paintWater', [x, y, radius, isWater]);
+  }
+
+  /// 0/1 bytes from wasm, decoded to bools. wasm-bindgen cannot return a
+  /// `Vec<bool>`, so the engine sends bytes and the conversion happens here.
+  @override
+  Future<List<bool>> crateApiGetMapWater() async {
+    final bytes = _call<Uint8List>('getMapWater');
+    return [for (final b in bytes) b != 0];
+  }
+
+  @override
   Future<void> crateApiPaintElevation({
     required double x,
     required double y,

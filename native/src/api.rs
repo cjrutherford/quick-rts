@@ -230,6 +230,23 @@ pub fn paint_elevation(x: f32, y: f32, radius: f32, amount: f32) {
     game.paint_elevation(x, y, radius, amount);
 }
 
+/// Paints (or clears) surface water.
+///
+/// Part of the bridge contract as of `RTSMAP2`. It existed on `GameState` and in
+/// the renderer from the start, but was never exposed, so the water in the five
+/// mission files could be seen but not authored -- and now that the format carries
+/// a water mask, an author who cannot place it is stuck.
+pub fn paint_water(x: f32, y: f32, radius: f32, is_water: bool) {
+    let mut game = GAME_STATE.write().unwrap();
+    game.paint_water(x, y, radius, is_water);
+}
+
+/// The surface-water mask, row-major.
+pub fn get_map_water() -> Vec<bool> {
+    let game = GAME_STATE.read().unwrap();
+    game.map_water_row_major()
+}
+
 pub fn get_map_elevation() -> Vec<f32> {
     let game = GAME_STATE.read().unwrap();
     game.map_elevation_row_major()

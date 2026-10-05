@@ -134,6 +134,10 @@ class _CanvasViewState extends State<CanvasView> {
         await c.paintElevation(x, y, c.brushStrength);
       case EditorTool.lowerElevation:
         await c.paintElevation(x, y, -c.brushStrength);
+      case EditorTool.paintWater:
+        await c.paintWater(x, y, c.brushRadius, true);
+      case EditorTool.eraseWater:
+        await c.paintWater(x, y, c.brushRadius, false);
     }
   }
 
@@ -176,6 +180,10 @@ class _CanvasViewState extends State<CanvasView> {
         await c.paintElevation(x, y, c.brushStrength);
       case EditorTool.lowerElevation:
         await c.paintElevation(x, y, -c.brushStrength);
+      case EditorTool.paintWater:
+        await c.paintWater(x, y, c.brushRadius, true);
+      case EditorTool.eraseWater:
+        await c.paintWater(x, y, c.brushRadius, false);
       default:
         break;
     }

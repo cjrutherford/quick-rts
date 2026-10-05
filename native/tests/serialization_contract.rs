@@ -194,6 +194,46 @@ fn the_dart_payload_knows_the_same_header_as_the_engine() {
     );
 }
 
+/// Painting water and reading it back agree, and agree with what gets saved.
+///
+/// Three accessors describing one mask is three chances to disagree, and the
+/// water brush is the first thing that writes it from the editor.
+#[test]
+fn painting_water_is_visible_through_every_accessor() {
+    let mut game = GameState::new();
+    assert!(
+        game.map_water_row_major().iter().all(|w| !w),
+        "a fresh map must be dry"
+    );
+
+    game.paint_water(0.44, 0.31, 0.25, true);
+    let painted = game.map_water_row_major();
+    assert!(
+        painted.iter().filter(|w| **w).count() > 0,
+        "the brush should have marked something wet"
+    );
+
+    // The saved payload must carry exactly the same mask.
+    let saved = game.save_map();
+    let water_line = saved.lines().nth(3).expect("a v2 payload has a water line");
+    let from_file: String = water_line
+        .chars()
+        .map(|c| if c == '1' { 't' } else { 'f' })
+        .collect();
+    let from_accessor: String = painted.iter().map(|w| if *w { 't' } else { 'f' }).collect();
+    assert_eq!(
+        from_file, from_accessor,
+        "the water line on disk and the accessor must describe the same mask"
+    );
+
+    // And clearing it must actually clear it.
+    game.paint_water(0.44, 0.31, 0.25, false);
+    assert!(
+        game.map_water_row_major().iter().all(|w| !w),
+        "erasing must leave no water behind"
+    );
+}
+
 /// Water survives a save/load round trip, which is the entire point of adding it
 /// to the format.
 #[test]

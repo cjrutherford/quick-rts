@@ -25,6 +25,8 @@ enum EditorTool {
   eraseObstacle,
   raiseElevation,
   lowerElevation,
+  paintWater,
+  eraseWater,
 }
 
 /// Owns all studio state and the frame loop.

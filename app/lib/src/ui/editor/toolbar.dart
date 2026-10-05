@@ -26,6 +26,8 @@ class EditorToolbar extends StatelessWidget {
     (EditorTool.eraseObstacle, Icons.layers_clear, 'Erase Wall'),
     (EditorTool.raiseElevation, Icons.landscape, 'Raise Terrain'),
     (EditorTool.lowerElevation, Icons.terrain, 'Lower Terrain'),
+    (EditorTool.paintWater, Icons.water, 'Paint Water'),
+    (EditorTool.eraseWater, Icons.water_drop, 'Erase Water'),
   ];
 
   @override

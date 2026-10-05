@@ -1364,6 +1364,18 @@ impl GameState {
     }
 
     /// Elevation in canonical row-major order. See `map_grid_row_major`.
+    /// The surface-water mask in row-major order, matching
+    /// [Self::save_map]'s fourth line.
+    pub fn map_water_row_major(&self) -> Vec<bool> {
+        let mut out = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
+        for y in 0..MAP_SIZE {
+            for x in 0..MAP_SIZE {
+                out.push(self.map.water[x][y]);
+            }
+        }
+        out
+    }
+
     pub fn map_elevation_row_major(&self) -> Vec<f32> {
         let mut out = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
         for y in 0..MAP_SIZE {

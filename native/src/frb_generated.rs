@@ -38,7 +38,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.12.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -660723369;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1231383851;
 
 // Section: executor
 
@@ -577,6 +577,38 @@ fn wire__crate__api__get_map_grid_impl(
             move |context| {
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Result::<_, ()>::Ok(crate::api::get_map_grid())?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__get_map_water_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "get_map_water",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Result::<_, ()>::Ok(crate::api::get_map_water())?;
                     Ok(output_ok)
                 })())
             }
@@ -1273,6 +1305,44 @@ fn wire__crate__api__paint_obstacle_impl(
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Result::<_, ()>::Ok({
                         crate::api::paint_obstacle(api_x, api_y, api_is_obstacle);
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__paint_water_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "paint_water",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_x = <f32>::sse_decode(&mut deserializer);
+            let api_y = <f32>::sse_decode(&mut deserializer);
+            let api_radius = <f32>::sse_decode(&mut deserializer);
+            let api_is_water = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::paint_water(api_x, api_y, api_radius, api_is_water);
                     })?;
                     Ok(output_ok)
                 })())
@@ -2443,25 +2513,27 @@ fn pde_ffi_dispatcher_primary_impl(
         9 => wire__crate__api__despawn_selected_impl(port, ptr, rust_vec_len, data_len),
         16 => wire__crate__api__get_map_elevation_impl(port, ptr, rust_vec_len, data_len),
         17 => wire__crate__api__get_map_grid_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__get_player_aether_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__get_player_gold_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__get_unit_list_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__handle_input_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__load_map_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__load_scenario_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__paint_elevation_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__paint_obstacle_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__ping_bridge_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__render_frame_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__render_frame_to_bytes_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__save_map_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__select_area_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__set_player_aether_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__set_player_gold_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__set_unit_properties_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__spawn_unit_aligned_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__update_game_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__get_map_water_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__get_player_aether_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__get_player_gold_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__get_unit_list_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__handle_input_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__load_map_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__load_scenario_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__paint_elevation_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__paint_obstacle_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__paint_water_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__ping_bridge_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__render_frame_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__render_frame_to_bytes_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__save_map_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__select_area_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__set_player_aether_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__set_player_gold_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__set_unit_properties_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__spawn_unit_aligned_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__update_game_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2486,34 +2558,34 @@ fn pde_ffi_dispatcher_sync_impl(
         13 => wire__crate__api__get_buildings_impl(ptr, rust_vec_len, data_len),
         14 => wire__crate__api__get_camera_impl(ptr, rust_vec_len, data_len),
         15 => wire__crate__api__get_game_status_impl(ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__get_mission_list_json_impl(ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__get_objectives_json_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__get_production_options_impl(ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__get_simulation_checksum_impl(ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__get_supply_state_impl(ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__get_texture_id_impl(ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__load_campaign_mission_impl(ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__load_mission_impl(ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__load_scene_impl(ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__migrate_payload_impl(ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__order_attack_move_impl(ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__order_hold_impl(ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__order_stop_impl(ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__pan_camera_impl(ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__place_structure_impl(ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__queue_production_impl(ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__restore_snapshot_impl(ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__save_scene_impl(ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__save_snapshot_impl(ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__select_add_area_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__select_add_at_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__select_remove_at_impl(ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__select_same_type_at_impl(ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__selected_stances_json_impl(ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__set_camera_impl(ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__set_rally_point_impl(ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__take_mission_message_impl(ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__zoom_camera_impl(ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__get_mission_list_json_impl(ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__get_objectives_json_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__get_production_options_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__get_simulation_checksum_impl(ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__get_supply_state_impl(ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__get_texture_id_impl(ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__load_campaign_mission_impl(ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__load_mission_impl(ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__load_scene_impl(ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__migrate_payload_impl(ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__order_attack_move_impl(ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__order_hold_impl(ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__order_stop_impl(ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__pan_camera_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__place_structure_impl(ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__queue_production_impl(ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__restore_snapshot_impl(ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__save_scene_impl(ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__save_snapshot_impl(ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__select_add_area_impl(ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__select_add_at_impl(ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__select_remove_at_impl(ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__select_same_type_at_impl(ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__selected_stances_json_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__set_camera_impl(ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__set_rally_point_impl(ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__take_mission_message_impl(ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__zoom_camera_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

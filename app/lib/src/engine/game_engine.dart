@@ -186,6 +186,15 @@ class GameEngine {
   Future<void> paintElevation(double x, double y, double radius, double amount) =>
       bridge.paintElevation(x: x, y: y, radius: radius, amount: amount);
 
+  /// Paints or clears surface water. Available on both targets: the contract
+  /// gained it with `RTSMAP2`, so the water in a map can be authored rather than
+  /// only shipped.
+  Future<void> paintWater(double x, double y, double radius, bool isWater) =>
+      bridge.paintWater(x: x, y: y, radius: radius, isWater: isWater);
+
+  /// The water mask, row-major, for previews and tests.
+  Future<List<bool>> mapWater() => bridge.getMapWater();
+
   Future<List<bridge.UnitBridge>> unitList() => bridge.getUnitList();
 
   Future<List<bool>> mapGrid() => bridge.getMapGrid();

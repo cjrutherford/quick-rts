@@ -156,6 +156,30 @@ pub fn paint_obstacle(x: f32, y: f32, is_obstacle: bool) {
         .paint_obstacle(x, y, is_obstacle);
 }
 
+#[wasm_bindgen(js_name = paintWater)]
+pub fn paint_water(x: f32, y: f32, radius: f32, is_water: bool) {
+    GAME_STATE
+        .write()
+        .unwrap()
+        .paint_water(x, y, radius, is_water);
+}
+
+/// The water mask as 0/1 bytes.
+///
+/// Not `Vec<bool>`: wasm-bindgen has no `bool` vector representation, and this
+/// compiles to a 400-byte array either way. The Dart side reads it into
+/// `List<bool>`.
+#[wasm_bindgen(js_name = getMapWater)]
+pub fn get_map_water() -> Vec<u8> {
+    GAME_STATE
+        .read()
+        .unwrap()
+        .map_water_row_major()
+        .into_iter()
+        .map(|w| u8::from(w))
+        .collect()
+}
+
 #[wasm_bindgen(js_name = paintElevation)]
 pub fn paint_elevation(x: f32, y: f32, radius: f32, amount: f32) {
     GAME_STATE
