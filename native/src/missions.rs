@@ -836,6 +836,31 @@ impl GameState {
         }
 
         if let Some(rt) = self.mission.as_mut() {
+            // An objective is complete the moment its requirements are met, and
+            // it stays complete.
+            //
+            // Re-evaluating a live world takes satisfied objectives away again.
+            // Escort units die after they deliver; a hold zone is re-contested
+            // after the player cleared it; a unit that reached a point walks off
+            // it. None of those undo the thing the player did, and reporting an
+            // objective as failed after it was achieved punishes them for it --
+            // in mission 2 it made the escort unwinnable at one grid size and
+            // winnable at another for no reason connected to how they played.
+            //
+            // So a completed objective keeps the exact numbers it completed with,
+            // rather than being re-reported live. That is also what makes the
+            // numbers worth reading: "4 / 2 escorts" is a record of the delivery,
+            // where a live "1 / 2" beside a tick would only be a contradiction.
+            //
+            // Matched by index, not by label. `updates` is built by walking
+            // `mission.objectives` in order and a mission's objective list is
+            // fixed once loaded, so index N is the same objective on every tick;
+            // labels are authored text and are not unique by construction.
+            for (i, update) in updates.iter_mut().enumerate() {
+                if let Some(previous) = rt.progress.get(i).filter(|p| p.complete) {
+                    *update = previous.clone();
+                }
+            }
             rt.progress = updates;
         }
     }
@@ -1086,6 +1111,24 @@ impl GameState {
                     continue;
                 }
                 if crate::content::content().require(def.0).is_structure() {
+                    continue;
+                }
+                // Workers are excluded for the same reason buildings are, and for
+                // the same underlying mistake: the convoy reads "nearest ally" as
+                // "whoever is leading", and a worker on a mine is not leading
+                // anything -- it is earning the gold that pays for the escort.
+                //
+                // Including them made the mission unplayable as designed rather
+                // than merely awkward. Escort missions depend on the player
+                // running an economy, which means leaving workers on the
+                // resource; but the convoy would then walk to the mine and sit
+                // there, because the mine is nearer than the front. A player
+                // could not both bank gold and escort, and the two are the same
+                // objective. The convoy now follows the nearest combat unit, so
+                // it waits at base until the player actually moves out.
+                if crate::game::UnitKind::from_definition(crate::content::content().require(def.0))
+                    == crate::game::UnitKind::Worker
+                {
                     continue;
                 }
                 let d = (other.position - position).length();

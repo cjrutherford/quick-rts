@@ -89,6 +89,13 @@ function findChrome() {
   return null;
 }
 
+// The grid size, read out of the engine source so this script and the Rust
+// constant cannot disagree. Every cell count below derives from it.
+const MAP_SIZE = Number(
+  readFileSync(join(REPO, 'native/src/game.rs'), 'utf8')
+    .match(/pub const MAP_SIZE: usize = (\d+);/)[1],
+);
+
 /** Serves app/build/web with the MIME types and headers the engine needs. */
 function startServer(port) {
   const handler = `
@@ -348,10 +355,14 @@ async function main() {
       pass(`mission 1 places ${result.units} units from its data`);
     }
 
-    if (result.gridCells !== 400) {
-      fail(`grid should be 400 cells, got ${result.gridCells}`);
+    // Derived from the engine's own constant rather than written out, so a grid
+    // change cannot leave this asserting a cell count the engine no longer emits.
+    // It was a literal 400 and went stale on the 20 -> 64 change.
+    const EXPECTED_CELLS = MAP_SIZE * MAP_SIZE;
+    if (result.gridCells !== EXPECTED_CELLS) {
+      fail(`grid should be ${EXPECTED_CELLS} cells, got ${result.gridCells}`);
     } else {
-      pass('grid serialises 400 row-major cells');
+      pass(`grid serialises ${EXPECTED_CELLS} row-major cells`);
     }
 
     // Read the header out of the Dart source rather than repeating it here.

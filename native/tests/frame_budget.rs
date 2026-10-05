@@ -51,7 +51,24 @@ const FRAME_BYTES: usize = (WIDTH * HEIGHT * 4) as usize;
 /// instance-buffer bookkeeping. Before the readback pool reused its buffers this
 /// was 2,052,580 -- so the ceiling is set to catch a return to per-frame frame
 /// buffer churn while leaving room for driver differences.
-const MAX_ALLOC_BYTES_PER_FRAME: u64 = 768 * 1024;
+const MAX_ALLOC_BYTES_PER_FRAME: u64 = {
+    let one_frame = (WIDTH * HEIGHT * 4) as u64;
+    // Four fifths of one frame buffer.
+    //
+    // The churn this exists to catch is allocating a frame buffer *per frame* --
+    // it measured 2,052,580 B/frame, more than one 1.77 MB frame, before the
+    // readback pool learned to reuse its buffers. So the ceiling has to sit above
+    // the honest baseline and below a whole frame buffer, and stay there as the
+    // grid grows.
+    //
+    // Why it moved at all: the baseline is dominated by terrain, not units. At
+    // 20x20 it was 372 KB. At 64x64 it is ~1.13 MB at 100 units and ~1.36 MB at
+    // 1000 -- 900 extra units move it by 230 KB, because one vertex per cell per
+    // frame is what costs, and a 64x64 grid has ten times the cells a 20x20 one
+    // did. That is resolution, not a regression, and a fixed byte ceiling failed
+    // on the resolution change instead of on a real defect.
+    one_frame * 4 / 5
+};
 
 /// One frame of readback, plus a quarter for slack. A second copy per frame would
 /// land at 2x and trip this.

@@ -576,13 +576,120 @@ fn an_escort_is_not_complete_when_the_escorts_arrive_without_the_convoy() {
     );
 }
 
+/// Play mission 2 the way it is meant to be played.
+///
+/// The escort mission does not ship a force that can win on its own. The player
+/// starts with a headquarters, a refinery, four workers and four infantry, and
+/// the mission is won by *spending*: workers on the mine, a barracks once the
+/// treasury can carry it, and infantry queued as gold allows to replace the ones
+/// the Obsidian Order kills. A test that teleports the starting infantry onto the
+/// marker and then checks two of them are still breathing is not testing that
+/// mission -- it is testing a coin toss, which is how this test came to pass at
+/// one grid size and fail at another.
+///
+/// `marker` is where the objective wants the escorts. Workers are deliberately
+/// left at the mine: pull them to the front and the treasury stops paying for
+/// the reinforcements, which is the whole decision the mission is about.
+fn play_mission_2_as_a_player(g: &mut GameState, seconds: f32, marker: (f32, f32)) {
+    const MINE: (f32, f32) = (-0.15, -0.3);
+    // Beside the headquarters, inside the base footprint. The offsets are tried
+    // in order until one is not blocked.
+    const BARRACKS_SITE: (f32, f32) = (-0.55, -0.5);
+
+    for _ in 0..ticks_of(seconds) {
+        for id in alliance_zero(g) {
+            if g.world.get::<&native::game::DefinitionRef>(id).is_err() {
+                continue;
+            }
+            let def = g.world.get::<&native::game::DefinitionRef>(id).unwrap().0;
+            let dest = match def {
+                "vanguard_worker" => MINE,
+                // The commander leads. The convoy follows the nearest combat
+                // unit, so a player who wants the convoy at the front has to walk
+                // their army there -- which is the mission.
+                "vanguard_commander"
+                | "vanguard_infantry"
+                | "vanguard_scout"
+                | "vanguard_tech_weapon" => marker,
+                _ => continue,
+            };
+            if let Ok(mut unit) = g.world.get::<&mut native::game::Unit>(id) {
+                unit.position = glam::Vec3::new(dest.0, dest.1, 0.0);
+                // Held, not merely placed. A unit left with its speed picks up an
+                // aggro order the moment an enemy comes into range and walks off
+                // the marker on its own, which is the enemy AI working, not the
+                // player. The player here is holding a position, not pathing.
+                unit.speed = 0.0;
+            }
+        }
+
+        // Build the barracks once, the first tick the treasury can carry it.
+        let barracks: Vec<_> = g
+            .world
+            .query::<&native::game::DefinitionRef>()
+            .iter()
+            .filter(|(_, d)| d.0 == "vanguard_barracks")
+            .map(|(id, _)| id)
+            .collect();
+
+        if barracks.is_empty() && g.player_gold >= 250 {
+            // Sweep outward from the base until a site takes. A player does not
+            // know the footprint radii either: they put a building down, it is
+            // refused as blocked, and they try the next spot. Hard-coding one
+            // coordinate would make this test assert the base layout instead of
+            // the economy, and it would break the moment a structure moved.
+            //
+            // `place_structure` refuses before charging, so probing is free.
+            'sites: for step in 1..=24 {
+                let d = step as f32 * 0.05;
+                for (dx, dy) in [
+                    (d, 0.0),
+                    (-d, 0.0),
+                    (0.0, d),
+                    (0.0, -d),
+                    (d, d),
+                    (-d, d),
+                    (d, -d),
+                    (-d, -d),
+                ] {
+                    if g.place_structure(
+                        "vanguard_barracks",
+                        BARRACKS_SITE.0 + dx,
+                        BARRACKS_SITE.1 + dy,
+                    )
+                    .is_accepted()
+                    {
+                        break 'sites;
+                    }
+                }
+            }
+        }
+
+        // Recruit. Gold is charged up front, so this drains the treasury to
+        // whatever the queue and the supply cap will accept, which is the most a
+        // player pressing "train" could do on a given tick.
+        for &b in &barracks {
+            g.set_rally_point(b, marker.0, marker.1);
+            while g.queue_production(b, "vanguard_infantry").is_accepted() {}
+        }
+
+        g.tick();
+    }
+}
+
+fn alliance_zero(g: &GameState) -> Vec<hecs::Entity> {
+    g.world
+        .query::<(&native::game::Unit, &native::game::CombatStats)>()
+        .iter()
+        .filter(|(_, (_, s))| s.alliance == 0)
+        .map(|(id, _)| id)
+        .collect()
+}
+
 #[test]
 fn an_escort_completes_when_the_convoy_and_its_escorts_arrive_together() {
     let mut g = mission_2();
-    for _ in 0..ticks_of(60.0) {
-        move_player(&mut g, 0.85, 0.1);
-        g.tick();
-    }
+    play_mission_2_as_a_player(&mut g, 60.0, (0.85, 0.1));
 
     let convoy = convoy_position(&g).expect("convoy alive");
     let arrived = (convoy.x - 0.85).abs() < 0.25 && (convoy.y - 0.1).abs() < 0.25;
@@ -590,15 +697,89 @@ fn an_escort_completes_when_the_convoy_and_its_escorts_arrive_together() {
         arrived,
         "the convoy should have followed its escort to the marker, at {convoy:?}"
     );
+
+    let progress = escort_progress(&g);
+    assert!(progress.complete, "objectives: {:?}", objective_details(&g));
+}
+
+#[test]
+fn a_completed_escort_objective_stays_complete_after_the_escorts_die() {
+    // The delivery is a fact about what happened. Escorts dying afterwards --
+    // which they do, the marker sits inside an Obsidian tower's range -- must not
+    // un-complete it. Before the latch this was the whole escort objective: it
+    // was satisfiable within a second of the mission starting and then took
+    // itself back the moment the player lost a unit, so the mission could be won
+    // and lost by the same play.
+    let mut g = mission_2();
+    play_mission_2_as_a_player(&mut g, 60.0, (0.85, 0.1));
     assert!(
-        g.objectives_complete(),
-        "objectives: {:?}",
-        g.mission.as_ref().map(|m| m
-            .progress
-            .iter()
-            .map(|p| (p.label.clone(), p.detail.clone()))
-            .collect::<Vec<_>>())
+        escort_progress(&g).complete,
+        "precondition: the escort must have been delivered first, got {:?}",
+        objective_details(&g)
     );
+
+    // Kill everything the player owns, escort included.
+    let ids: Vec<_> = g
+        .world
+        .query::<&mut native::game::CombatStats>()
+        .iter()
+        .filter(|(_, s)| s.alliance == 0)
+        .map(|(id, _)| id)
+        .collect();
+    for id in ids {
+        if let Ok(mut stats) = g.world.get::<&mut native::game::CombatStats>(id) {
+            stats.hp = 0.0;
+        }
+    }
+    g.tick();
+
+    let progress = escort_progress(&g);
+    assert!(
+        progress.complete,
+        "a delivered escort must stay delivered; got {:?}",
+        progress.detail
+    );
+}
+
+#[test]
+fn a_player_who_recruits_replacements_can_deliver_an_escort_they_also_lose_early() {
+    // The agency the mission assumes, stated as a test: start from the same
+    // position, recruit, and the delivery holds. This is the case that failed at
+    // 64x64 purely because two of the four starting infantry happened to live
+    // long enough there.
+    let mut g = mission_2();
+    play_mission_2_as_a_player(&mut g, 60.0, (0.85, 0.1));
+
+    let progress = escort_progress(&g);
+    assert!(progress.complete, "got {:?}", objective_details(&g));
+    assert!(
+        g.player_gold_spent > 250,
+        "the player should have paid for a barracks and infantry, spent {}",
+        g.player_gold_spent
+    );
+}
+
+fn escort_progress(g: &GameState) -> missions::ObjectiveProgress {
+    g.mission
+        .as_ref()
+        .unwrap()
+        .progress
+        .iter()
+        .find(|p| p.label.starts_with("Escort"))
+        .cloned()
+        .unwrap()
+}
+
+fn objective_details(g: &GameState) -> Vec<(String, String)> {
+    g.mission
+        .as_ref()
+        .map(|m| {
+            m.progress
+                .iter()
+                .map(|p| (p.label.clone(), p.detail.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[test]

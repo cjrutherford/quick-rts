@@ -109,7 +109,13 @@ class WorldCoords {
 class MapGrid {
   const MapGrid._();
 
-  static const int size = 20;
+  /// Mirrors `MAP_SIZE` in `native/src/game.rs`. Keep the two in step: the
+  /// minimap, the editor canvas and the Rust bridge all index the same cells,
+  /// and a mismatch transposes or truncates the map rather than failing loudly.
+  ///
+  /// 64, not 20. At 20 a single cell was a fifth of the map's width, so the
+  /// terrain read as large flat colour fields.
+  static const int size = 64;
   static const int cellCount = size * size;
 
   /// Flat index for grid column [x] and row [y].

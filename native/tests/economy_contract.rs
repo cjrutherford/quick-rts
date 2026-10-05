@@ -7,7 +7,7 @@
 use glam::Vec3;
 use native::content;
 use native::economy::{Building, ProductionError, ProductionRequest};
-use native::game::{Faction, GameState, UnitKind};
+use native::game::{Faction, GameState, MAP_SIZE, UnitKind};
 
 /// A unit that costs supply, as production would create it.
 ///
@@ -22,13 +22,46 @@ fn trained(g: &mut GameState, def_id: &str, x: f32, y: f32) -> hecs::Entity {
 fn base_with(gold: u32, aether: u32) -> (GameState, hecs::Entity) {
     let mut g = GameState::new();
     g.clear_units();
-    g.map.occupied = [[false; 20]; 20];
+    g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
     g.player_gold = gold;
     g.player_aether = aether;
 
     let hq = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::HeadQuarters, -0.6, -0.6);
     g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.85, -0.4);
     (g, hq)
+}
+
+/// A blank, fully walkable map.
+///
+/// These tests are about placement rules -- overlap, supply, terrain refusal --
+/// so they must not inherit `GameState::new()`'s decorative terrain. It used to
+/// be harmless: the default map's water pools and its blocked block sat where
+/// these tests did not look. Raising the grid to 64x64 moved both under the
+/// assertions without changing a single world coordinate, which is exactly the
+/// kind of coupling that makes a resolution change look like a gameplay bug.
+fn flat_terrain(g: &mut GameState) {
+    g.clear_units();
+    g.map.grid = [[true; MAP_SIZE]; MAP_SIZE];
+    g.map.water = [[false; MAP_SIZE]; MAP_SIZE];
+    g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
+    g.map.elevation = [[0.0; MAP_SIZE]; MAP_SIZE];
+}
+
+/// Block a square of cells at the centre of the map.
+///
+/// Sized in cells rather than world units so it covers a tower's footprint at
+/// any grid size -- at 20x20 a 4x4 block was already wider than the footprint,
+/// and at 64x64 the footprint is 32 cells across, so the old 4x4 no longer
+/// blocked the middle of the map at all.
+fn block_centre(g: &mut GameState, half_width_cells: i32) {
+    let c = (MAP_SIZE / 2) as i32;
+    for y in 0..MAP_SIZE as i32 {
+        for x in 0..MAP_SIZE as i32 {
+            if (x - c).abs() <= half_width_cells && (y - c).abs() <= half_width_cells {
+                g.map.grid[x as usize][y as usize] = false;
+            }
+        }
+    }
 }
 
 #[test]
@@ -82,7 +115,7 @@ fn scenario_given_units_do_not_consume_supply() {
     // "supply cap reached" from the first tick, so the mission was unplayable.
     let mut g = GameState::new();
     g.clear_units();
-    g.map.occupied = [[false; 20]; 20];
+    g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
     g.player_gold = 1000;
 
     g.spawn_unit_archetype(Faction::Vanguard, UnitKind::HeadQuarters, -0.6, -0.6);
@@ -105,7 +138,7 @@ fn a_unit_the_player_trains_does_consume_supply() {
     // cap would never bind.
     let mut g = GameState::new();
     g.clear_units();
-    g.map.occupied = [[false; 20]; 20];
+    g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
     g.player_gold = 1000;
 
     g.spawn_unit_archetype(Faction::Vanguard, UnitKind::HeadQuarters, -0.6, -0.6);
@@ -208,8 +241,7 @@ fn a_building_refuses_units_it_cannot_train() {
 #[test]
 fn structures_claim_cells_and_block_placement_overlap() {
     let mut g = GameState::new();
-    g.clear_units();
-    g.map.occupied = [[false; 20]; 20];
+    flat_terrain(&mut g);
     g.player_gold = 2000;
 
     assert_eq!(
@@ -233,11 +265,12 @@ fn structures_claim_cells_and_block_placement_overlap() {
 #[test]
 fn structures_cannot_be_placed_on_terrain_or_off_the_map() {
     let mut g = GameState::new();
-    g.clear_units();
-    g.map.occupied = [[false; 20]; 20];
+    flat_terrain(&mut g);
+    // Wider than a tower footprint at any grid size, so the refusal below is
+    // about the terrain rather than about how many cells a footprint spans.
+    block_centre(&mut g, 24);
     g.player_gold = 2000;
 
-    // The default map has a solid 4x4 block at the centre.
     assert_eq!(
         g.place_structure("vanguard_tower", 0.0, 0.0),
         ProductionRequest::Refused(ProductionError::BlockedTerrain),
@@ -254,7 +287,7 @@ fn structures_cannot_be_placed_on_terrain_or_off_the_map() {
 fn demolition_returns_the_cells_to_the_terrain() {
     let mut g = GameState::new();
     g.clear_units();
-    g.map.occupied = [[false; 20]; 20];
+    g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
     g.player_gold = 2000;
 
     let r = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.5, -0.5);
@@ -300,8 +333,7 @@ fn a_failed_demolition_keeps_the_footprint_reserved() {
 #[test]
 fn placing_a_structure_raises_supply_when_the_definition_grants_it() {
     let mut g = GameState::new();
-    g.clear_units();
-    g.map.occupied = [[false; 20]; 20];
+    flat_terrain(&mut g);
     g.player_gold = 5000;
 
     assert_eq!(g.supply_cap(), 0, "an empty map grants no supply");

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../coords.dart';
 import '../../state/studio_controller.dart';
 import '../shared.dart';
 import 'controls.dart';
@@ -203,14 +204,14 @@ class _MapOperationsTabState extends State<MapOperationsTab> {
               color: Colors.white,
             ),
             decoration: studioInputDecoration(
-              'Map payload: RTSMAP2 header, 400 grid cells, 400 elevations, 400 water cells',
+              'Map payload: RTSMAP2 header, ${MapGrid.cellCount} grid cells, ${MapGrid.cellCount} elevations, ${MapGrid.cellCount} water cells',
               11,
             ),
           ),
           const SizedBox(height: 4),
           Text(
-            'Format: "$mapFormatHint" header + 400 grid cells + 400 elevations '
-            '+ 400 water cells.',
+            'Format: "$mapFormatHint" header + ${MapGrid.cellCount} grid cells '
+            '+ ${MapGrid.cellCount} elevations + ${MapGrid.cellCount} water cells.',
             style: const TextStyle(fontSize: 10, color: StudioColors.textMuted),
           ),
           const SizedBox(height: 8),

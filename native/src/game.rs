@@ -6,19 +6,24 @@ use std::collections::VecDeque;
 
 /// Map grid width and height in cells.
 ///
-/// Still 20. Raising it to 64 is *nearly* done -- missions carried over unedited,
-/// the format and snapshot plumbing works, and three latent bugs have been fixed
-/// on the way -- but one escort never reaches the convoy at 64x64 and that is a
-/// functional regression, not a performance trade. It is not a tick-budget
-/// problem: the objective still reads "1 / 2 escorts" after 90 seconds where 60
-/// used to be enough. Root cause unknown; tracked in the report's open list.
+/// Raised from 20 to 64. At 20 a cell was a fifth of the map's width, so the
+/// terrain read as large flat colour fields -- at the report's 5.6x zoom a single
+/// cell filled a quarter of the viewport in one colour, which is most of why the
+/// world looked unfinished.
 ///
-/// Landing it also requires: MAP_CELLS derived from this rather than a literal,
-/// snapshots flattened to Vec (serde's array traits stop at 32), the three
-/// placement fixtures painting their own terrain instead of inheriting the
-/// default map's, and the frame-budget ceiling expressed relative to a frame
-/// buffer rather than as a fixed byte count.
-pub const MAP_SIZE: usize = 20;
+/// Format-visible: it changes the on-disk cell count of every `.rtsmap` from 400
+/// to 4096. *Not* content-visible: mission terrain is stored as paint operations
+/// in world coordinates, so all five missions carried over unedited.
+///
+/// Four latent bugs had to be fixed first, all the same class -- a world
+/// distance written as a cell count, or a count that did not scale:
+/// a fixed 3-cell structure search, a handoff range read from the content
+/// definition rather than the claimed footprint, brush radii converted with
+/// `radius * MAP_SIZE` instead of `radius * MAP_SIZE / 2`, and an escort
+/// objective that re-evaluated a live world and so could un-complete itself.
+///
+/// Mirrored by `MapGrid.size` in `app/lib/src/coords.dart`.
+pub const MAP_SIZE: usize = 64;
 
 /// Alliance ID for player-owned entities.
 pub const PLAYER_ALLIANCE: u8 = 0;
@@ -2154,10 +2159,15 @@ impl GameState {
             harvest_cooldown: f32,
         }
 
+        // Flat: serde's array traits stop at 32 elements, so a 64x64 grid cannot
+        // be a nested array. This changes the snapshot wire format -- a snapshot
+        // from an older build will not restore. Accepted: a snapshot is session
+        // state, not authored content, and there is deliberately no migration.
         #[derive(serde::Serialize)]
         struct GameSnapshot {
-            grid: [[bool; MAP_SIZE]; MAP_SIZE],
-            elevation: [[f32; MAP_SIZE]; MAP_SIZE],
+            grid: Vec<bool>,
+            elevation: Vec<f32>,
+            water: Vec<bool>,
             camera_pos: [f32; 3],
             tick_count: u64,
             player_gold: u32,
@@ -2209,8 +2219,9 @@ impl GameState {
         }
 
         let snapshot = GameSnapshot {
-            grid: self.map.grid,
-            elevation: self.map.elevation,
+            grid: self.map.grid.iter().flatten().copied().collect(),
+            elevation: self.map.elevation.iter().flatten().copied().collect(),
+            water: self.map.water.iter().flatten().copied().collect(),
             camera_pos: [self.camera_pos.x, self.camera_pos.y, self.camera_pos.z],
             tick_count: self.tick_count,
             player_gold: self.player_gold,
@@ -2264,9 +2275,12 @@ impl GameState {
         }
 
         #[derive(serde::Deserialize)]
+        // Flat, to match the writer.
         struct GameSnapshot {
-            grid: [[bool; MAP_SIZE]; MAP_SIZE],
-            elevation: [[f32; MAP_SIZE]; MAP_SIZE],
+            grid: Vec<bool>,
+            elevation: Vec<f32>,
+            #[serde(default)]
+            water: Vec<bool>,
             camera_pos: [f32; 3],
             tick_count: u64,
             player_gold: u32,
@@ -2281,8 +2295,36 @@ impl GameState {
         };
 
         self.clear_units();
-        self.map.grid = snapshot.grid;
-        self.map.elevation = snapshot.elevation;
+        // Checked before applying: a short slice would leave part of the map
+        // stale, and a mismatched snapshot is better refused than half-applied.
+        let cells = MAP_SIZE * MAP_SIZE;
+        if snapshot.grid.len() != cells || snapshot.elevation.len() != cells {
+            diagnostics::error(
+                "io",
+                format!(
+                    "restore_snapshot: the map is {cells} cells but the snapshot carries \
+                     {} grid and {} elevation values",
+                    snapshot.grid.len(),
+                    snapshot.elevation.len(),
+                ),
+            );
+            return false;
+        }
+        for y in 0..MAP_SIZE {
+            for x in 0..MAP_SIZE {
+                self.map.grid[x][y] = snapshot.grid[y * MAP_SIZE + x];
+                self.map.elevation[x][y] = snapshot.elevation[y * MAP_SIZE + x];
+            }
+        }
+        // Cleared before parsing, so a map with no water cannot inherit any.
+        self.map.water = [[false; MAP_SIZE]; MAP_SIZE];
+        if snapshot.water.len() == cells {
+            for y in 0..MAP_SIZE {
+                for x in 0..MAP_SIZE {
+                    self.map.water[x][y] = snapshot.water[y * MAP_SIZE + x];
+                }
+            }
+        }
         self.camera_pos = Vec3::new(
             snapshot.camera_pos[0],
             snapshot.camera_pos[1],

@@ -44,8 +44,12 @@ pub const MAP_HEADER_V2: &str = "RTSMAP2";
 /// Current `.rtsmission` `format` value.
 pub const MISSION_FORMAT_V1: &str = "RTSMISSION1";
 
-/// Map grid width and height in cells.
-pub const MAP_CELLS: usize = 400;
+/// Cells in a `.rtsmap` payload, derived from the grid size.
+///
+/// It was a literal 400, which is exactly the kind of constant that goes stale the
+/// moment the grid changes: the validator would have kept agreeing with a format
+/// the engine no longer writes.
+pub const MAP_CELLS: usize = crate::game::MAP_SIZE * crate::game::MAP_SIZE;
 
 /// Highest map version this build can migrate to.
 pub const MAP_CURRENT: u32 = 1;
@@ -428,7 +432,11 @@ mod tests {
         // turn a truncated map into a playable one with invented terrain.
         let broken = format!("{MAP_HEADER_V1}\n0101\n1,2,3\n");
         let err = migrate_map(&broken).unwrap_err();
-        assert!(err.reason.contains("400"), "got {}", err.reason);
+        assert!(
+            err.reason.contains(&MAP_CELLS.to_string()),
+            "the message should name the real cell count {MAP_CELLS}; got {}",
+            err.reason
+        );
     }
 
     #[test]
