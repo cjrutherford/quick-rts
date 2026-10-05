@@ -125,7 +125,11 @@ fn dart_invocations() -> BTreeSet<String> {
     // when the one-renderer spike needed it; without it an async export looked
     // uncalled, and the guard would have pushed the next person to either delete
     // the call or add a suppression rather than fix the detector.
-    while let Some(rel) = ["_call<", "_callAsync<", "_invoke("]
+    // `_bytesCall(` is here because of the byte-array path:
+    // `_callAsync<Uint8List>` ends in `dartify() as Uint8List`, and `dartify` on a
+    // JS typed array yields the interop `JSUint8Array`, not a `Uint8List`, so frame
+    // reads convert explicitly instead.
+    while let Some(rel) = ["_call<", "_callAsync<", "_invoke(", "_bytesCall("]
         .iter()
         .filter_map(|p| src[cursor..].find(p).map(|i| (i, p)))
         .min_by_key(|(i, _)| *i)
@@ -200,6 +204,9 @@ const ANSWERED_IN_DART: &[&str] = &[
     // `window.__quickRtsEngine` by `tools/verify_web.mjs`.
     "spikeBench",
     "spikeSurface",
+    // Read by tools/capture_screenshots.mjs and tools/verify_web.mjs, not by Dart:
+    // it is the harnesses' signal that the app pulled a frame.
+    "frameDrawnCount",
 ];
 
 /// FRB-side names that are deliberately renamed by the facade.

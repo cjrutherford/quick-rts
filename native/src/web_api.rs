@@ -817,12 +817,36 @@ pub async fn render_frame_to_bytes_async() -> Result<Vec<u8>, JsValue> {
     }
 }
 
+/// How many frames the app has pulled off the renderer.
+///
+/// The missing link in the chain "engine can render" -> "app draws". Every other
+/// check proved the engine produces a correct frame when asked; nothing proved the
+/// app ever asked. Counting here, from the app's own call, closes that gap -- and
+/// gives the screenshot tool something to wait for instead of a fixed sleep,
+/// which is what made it capture a blank battlefield while the renderer was still
+/// coming up.
+#[cfg(target_arch = "wasm32")]
+static FRAMES_DRAWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = frameDrawnCount)]
+pub fn frame_drawn_count() -> u32 {
+    FRAMES_DRAWN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Reports whether the browser renderer finished constructing, and why not.
 ///
 /// Construction is asynchronous because it awaits the adapter request, which in a
 /// browser only resolves on the JS event loop. `create_renderer` therefore returns
 /// long before there is anything to draw with, so the Dart side has to be able to
 /// ask.
+/// Bumps the frame counter. See [Self::frame_drawn_count].
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = noteFrameDrawn)]
+pub fn note_frame_drawn() {
+    FRAMES_DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(js_name = rendererStatus)]
 pub fn renderer_status() -> String {

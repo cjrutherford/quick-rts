@@ -65,7 +65,19 @@ const chrome = spawn(
     `--remote-debugging-port=${CDP_PORT}`,
     `--user-data-dir=${profile}`,
     '--no-sandbox',
-    '--disable-gpu',
+    // WebGPU, matching tools/verify_web.mjs.
+    //
+    // `--disable-gpu` used to be here, and it is why every screenshot of this
+    // project came back with an empty battlefield: the app logs "Failed to find a
+    // suitable GPU adapter", gives up after 20 seconds, and draws nothing. Nothing
+    // was wrong with the renderer. The browser this tool launched had no GPU.
+    //
+    // `--use-angle=swiftshader` is deliberately absent -- it forces software
+    // rendering for the whole browser, which is how an earlier spike run reported
+    // no adapter on a machine with an RX 6600 XT in it.
+    '--enable-unsafe-webgpu',
+    '--enable-features=Vulkan',
+    '--use-vulkan',
     '--hide-scrollbars',
     '--force-device-scale-factor=1',
     // Bypass any service worker still registered from an earlier profile.
@@ -185,7 +197,37 @@ async function main() {
     console.error('app or engine never became ready');
     process.exit(1);
   }
-  await sleep(2500);
+  // Wait for a frame the app actually pulled, not for a fixed interval.
+  //
+  // The fixed sleep was the reason this tool photographed a blank battlefield
+  // while the renderer was still constructing: in a backgrounded tab Chrome clamps
+  // timers, so the app's readiness poll and first frame can land seconds later
+  // than on an unthrottled page. `frameDrawnCount` is incremented by the app from
+  // inside its own frame pull, so it is a fact about the app rather than a hope
+  // about timing.
+  let framesDrawn = 0;
+  const frameDeadline = Date.now() + 40_000;
+  while (Date.now() < frameDeadline) {
+    try {
+      framesDrawn = await evaluate(
+        'window.__quickRtsEngine.frameDrawnCount()',
+      );
+    } catch {
+      framesDrawn = 0;
+    }
+    if (framesDrawn > 0) break;
+    await sleep(250);
+  }
+  if (framesDrawn <= 0 && !process.env.CAPTURE_EVEN_IF_BLANK) {
+    console.error(
+      'the app never pulled a frame from the renderer; ' +
+        'screenshots would be blank, so not capturing',
+    );
+    process.exit(1);
+  }
+  console.log(`  app pulled ${framesDrawn} frame(s); capturing`);
+  // A few more so the scene settles and any second frame has landed.
+  await sleep(1500);
 
   // The canvas is a fixed 768x576 box centred in the viewport column. These are
   // derived from the layout the app reports, not guessed.

@@ -108,6 +108,10 @@ class WebEngineApi implements RustLibApi {
   ///
   /// Returns whether one was *already* present. Construction is async, so this is
   /// not a readiness signal -- poll [spikeIsReady].
+  /// Bumps the engine's count of frames the app has pulled. Called from
+  /// [crateApiRenderFrameToBytes] so it needs no separate plumbing.
+  void noteFrameDrawn() => _invoke('noteFrameDrawn');
+
   bool spikeCreate(int width, int height) =>
       _call<bool>('createRenderer', [width, height]);
 
@@ -119,6 +123,21 @@ class WebEngineApi implements RustLibApi {
 
   /// Renders one frame and returns its pixels.
   Future<Uint8List> spikeFrame() => _callAsync<Uint8List>('spikeFrame');
+
+  /// Calls an export that resolves to a byte array.
+  ///
+  /// `_callAsync<Uint8List>` cannot be used for this. It ends in
+  /// `dartify() as Uint8List`, and `dartify` on a JS typed array yields the
+  /// interop `JSUint8Array`, not a `Uint8List` -- so the cast throws. Nothing
+  /// noticed because the only byte-array call in the app was a spike nothing
+  /// invoked; the app's own frame pull is the first code to go through it, and it
+  /// failed on the first frame, every frame, silently inside the controller's
+  /// error throttle.
+  Future<Uint8List> _bytesCall(String name) async {
+    final raw = _exports.callMethodVarArgs<JSAny?>(name.toJS, const []);
+    final resolved = await (raw.dartify() as Future<JSAny?>);
+    return (resolved as JSUint8Array).toDart;
+  }
 
   T _call<T>(String name, [List<Object?> args = const []]) {
     if (!_exports.has(name)) {
@@ -185,7 +204,7 @@ class WebEngineApi implements RustLibApi {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
     // ignore: avoid_print
-    print('[renderer] gave up after ${polls} polls, last detail: $lastDetail');
+    print('[renderer] gave up after $polls polls, last detail: $lastDetail');
     throw StateError(
       'Browser renderer did not become ready within ${deadline.inSeconds}s'
       '${lastDetail.isEmpty ? '' : ' (last status: $lastDetail)'}. '
@@ -354,8 +373,14 @@ class WebEngineApi implements RustLibApi {
   /// browser cannot block on the GPU -- see `render_frame_to_bytes` in
   /// `web_api.rs`.
   @override
-  Future<Uint8List> crateApiRenderFrameToBytes() =>
-      _callAsync<Uint8List>('renderFrameToBytesAsync');
+  Future<Uint8List> crateApiRenderFrameToBytes() async {
+    final bytes = await _bytesCall('renderFrameToBytesAsync');
+    // Counted from here, in the app's own call, so the number means "the app asked
+    // for a frame and got one" rather than "the renderer can make frames". Those
+    // are different claims, and only the second one is interesting.
+    if (bytes.isNotEmpty) _invoke('noteFrameDrawn');
+    return bytes;
+  }
 
   @override
   Future<bool> crateApiLoadScenario({required String scenarioName}) async =>
