@@ -383,10 +383,13 @@ mod tests {
             Biome::Water
         );
 
-        // One cell out from the middle of the pool.
-        // Outside the painted pool (radius 0.2 of the map is 4 cells) but within
-        // the shore range, which is the cell that must read as shoreline.
-        let (x, y) = (centre.0 as usize + 5, centre.1 as usize);
+        // One cell outside the painted pool, which is what the shore band is
+        // measured from. Derived rather than written as an offset: the pool radius
+        // is 0.2 of the map, so it is 2 cells at 20x20 and 6 at 64x64, and a fixed
+        // "+5" was probing inside the pool at one resolution and outside it at
+        // another.
+        let pool_cells = (0.2 / (2.0 / MAP_SIZE as f32)).round() as usize;
+        let (x, y) = (centre.0 as usize + pool_cells + 1, centre.1 as usize);
         assert!(!g.map.water[x][y], "the probe must be dry land");
         assert_eq!(
             cell_biome(&g, x, y),

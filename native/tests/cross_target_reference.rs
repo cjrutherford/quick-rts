@@ -24,9 +24,15 @@ const CROSS_TARGET_TICKS: u32 = 600;
 // radius, so a worker can unload from slightly further out. Deposits therefore
 // land on different ticks, and every downstream checksum moves with them.
 //
+// Reference value regenerated for the handoff-range fix. The simulation changed
+// on purpose: `handoff_range` now derives from the same occupied-map measurement
+// as `escape_radius_cells` instead of from the content definition's radius, so a
+// worker can unload from slightly further out. Deposits therefore land on
+// different ticks, and every downstream checksum moves with them.
+//
 // Verified against the browser build, which produced the same value:
-// 9F32257B5F745E4F. `./rts verify web` now asserts that agreement on every run,
-// so this constant cannot be regenerated on one target alone again.
+// 9F32257B5F745E4F. `./rts verify web` asserts that agreement on every run, so
+// this constant cannot be regenerated on one target alone again.
 const CROSS_TARGET_CHECKSUM: &str = "9F32257B5F745E4F";
 
 #[test]

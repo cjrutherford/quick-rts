@@ -4,6 +4,20 @@ use hecs::World;
 use pathfinding::prelude::astar;
 use std::collections::VecDeque;
 
+/// Map grid width and height in cells.
+///
+/// Still 20. Raising it to 64 is *nearly* done -- missions carried over unedited,
+/// the format and snapshot plumbing works, and three latent bugs have been fixed
+/// on the way -- but one escort never reaches the convoy at 64x64 and that is a
+/// functional regression, not a performance trade. It is not a tick-budget
+/// problem: the objective still reads "1 / 2 escorts" after 90 seconds where 60
+/// used to be enough. Root cause unknown; tracked in the report's open list.
+///
+/// Landing it also requires: MAP_CELLS derived from this rather than a literal,
+/// snapshots flattened to Vec (serde's array traits stop at 32), the three
+/// placement fixtures painting their own terrain instead of inheriting the
+/// default map's, and the frame-budget ceiling expressed relative to a frame
+/// buffer rather than as a fixed byte count.
 pub const MAP_SIZE: usize = 20;
 
 /// Alliance ID for player-owned entities.
@@ -1863,7 +1877,13 @@ impl GameState {
         let gx = grid_pos.0;
         let gy = grid_pos.1;
 
-        let r_cells = (radius * MAP_SIZE as f32).round() as i32;
+        // The world spans 2 units, so a cell is `2.0 / MAP_SIZE`. This was
+        // `radius * MAP_SIZE`, missing the halving -- every elevation and water
+        // brush painted a circle twice the radius it was asked for, at any grid
+        // size. At 20x20 that was merely wrong; at 64x64 it made a 0.16-radius
+        // pool ten cells across instead of five, and because water is impassable
+        // it walled off enough of the map to strand units mid-escort.
+        let r_cells = (radius / (2.0 / MAP_SIZE as f32)).round() as i32;
 
         for dx in -r_cells..=r_cells {
             for dy in -r_cells..=r_cells {
@@ -1893,7 +1913,9 @@ impl GameState {
     /// otherwise have a shoreline at the wrong height.
     pub fn paint_water(&mut self, x: f32, y: f32, radius: f32, is_water: bool) {
         let (gx, gy) = self.world_to_grid(Vec3::new(x, y, 0.0));
-        let r_cells = (radius * MAP_SIZE as f32).round() as i32;
+        // See `paint_elevation`: the world spans 2 units, so cells per world unit
+        // is MAP_SIZE / 2, not MAP_SIZE.
+        let r_cells = (radius / (2.0 / MAP_SIZE as f32)).round() as i32;
         let max_dist = r_cells as f32;
 
         for dy in -r_cells..=r_cells {
