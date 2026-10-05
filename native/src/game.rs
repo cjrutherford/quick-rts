@@ -1110,6 +1110,56 @@ impl GameState {
         }
     }
 
+    /// How many cells out from `target` the first walkable cell is.
+    ///
+    /// `route_to_structure` has to search *outside* a structure to find a cell a
+    /// worker can stand on, so its ring must be wider than the structure's own
+    /// footprint.
+    ///
+    /// The ring used to be a literal `3`. That is a cell count standing in for a
+    /// world-space distance, and it only worked by coincidence: footprints are
+    /// world radii, so they cover 5 cells at 20x20 but 16 at 64x64. Finer grid,
+    /// wider footprint, and the whole search sat *inside* the structure's own
+    /// occupied cells -- finding nothing, leaving workers at their destination
+    /// holding a full load forever.
+    ///
+    /// Derived from the occupied map rather than from the content tables, because
+    /// the radius actually stamped into `map.occupied` is not always the one in
+    /// the definition: a structure placed by archetype claims a different
+    /// footprint than the authored content says. Asking the map what it really
+    /// contains cannot fall behind either.
+    pub fn escape_radius_cells(&self, target: Vec3) -> i32 {
+        let (cx, cy) = self.world_to_grid(target);
+        // The target cell itself counts as "not needing an escape".
+        for r in 1..=MAP_SIZE as i32 {
+            let mut ring_has_walkable = false;
+            let mut found = false;
+            for dx in -r..=r {
+                for dy in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue; // ring only
+                    }
+                    let (gx, gy) = (cx + dx, cy + dy);
+                    if gx < 0 || gy < 0 || gx >= MAP_SIZE as i32 || gy >= MAP_SIZE as i32 {
+                        continue;
+                    }
+                    if self.map.is_walkable(gx, gy) {
+                        ring_has_walkable = true;
+                        found = true;
+                        break;
+                    }
+                }
+                if found {
+                    break;
+                }
+            }
+            if ring_has_walkable {
+                return r;
+            }
+        }
+        MAP_SIZE as i32
+    }
+
     /// Route to a structure, choosing a neighbour that is actually reachable.
     ///
     /// "Walkable" is not enough: a cell can be open and still be sealed off by
@@ -1117,7 +1167,7 @@ impl GameState {
     /// first one that works wins. Without this a unit can pick a legal-looking
     /// cell, fail to path, and stand still forever.
     pub fn route_to_structure(&self, from: Vec3, target: Vec3) -> Option<(Vec3, Vec<Vec3>)> {
-        for candidate in self.walkable_neighbours(target, 3) {
+        for candidate in self.walkable_neighbours(target, self.escape_radius_cells(target)) {
             if let Some(path) = self.find_path(from, candidate)
                 && !path.is_empty()
             {
