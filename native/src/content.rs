@@ -61,6 +61,26 @@ pub struct UnitDefinition {
     /// Seconds to build. Zero for pre-placed units.
     pub build_time: f32,
 
+    /// How many collectors this resource accepts at once. `None` is unlimited.
+    ///
+    /// The difference between the two resources, and the reason a resource is
+    /// more than a pile of numbers. Minerals are open: any number of workers
+    /// pull from one field and it runs down to nothing. A gas vent is not -- it
+    /// takes a single extractor, so a second one has nothing to do and the
+    /// player has to build another vent instead of queueing another worker.
+    ///
+    /// `None` on a *collector* means nothing; this is only read off a node.
+    #[serde(default)]
+    pub max_collectors: Option<u32>,
+
+    /// The only definition allowed to collect from this resource.
+    ///
+    /// `None` means any collector qualifies. A gas vent names the refinery,
+    /// which is what makes "gas requires a refinery" a property of the data
+    /// rather than a branch in the harvest loop.
+    #[serde(default)]
+    pub collector_def: Option<String>,
+
     pub color: [f32; 3],
     /// World-space footprint used for collision and selection.
     pub radius: f32,
@@ -205,6 +225,19 @@ impl Content {
     /// Supply cap granted by a structure.
     pub fn supply_provided(&self, id: &str) -> u32 {
         self.get(id).map(|u| u.supply_provided).unwrap_or(0)
+    }
+
+    /// Whether this definition may be assigned to a resource node at all.
+    pub fn accepts_collector(&self, node_id: &str, collector_id: &str) -> bool {
+        self.get(node_id)
+            .and_then(|n| n.collector_def.as_deref())
+            .map(|required| required == collector_id)
+            .unwrap_or(true)
+    }
+
+    /// How many collectors a node takes at once, or `None` for unlimited.
+    pub fn collector_limit(&self, node_id: &str) -> Option<u32> {
+        self.get(node_id).and_then(|n| n.max_collectors)
     }
 }
 

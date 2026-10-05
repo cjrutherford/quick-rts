@@ -557,6 +557,20 @@ pub struct Gatherer {
     pub harvest_cooldown: f32,
 }
 
+/// A structure drawing from a resource it has to be built next to.
+///
+/// Separate from [`Gatherer`] because the two are different activities, not
+/// variants of one. A gatherer walks out to a field, fills a hold, and walks the
+/// hold home. An extractor does not move and has no hold: it is attached to a
+/// node in range and draws straight into the treasury, which is the only shape
+/// that works for a building that has `speed: 0.0` and a vent that only admits
+/// one collector.
+#[derive(Debug, Clone, Copy)]
+pub struct Extractor {
+    pub node: hecs::Entity,
+    pub cooldown: f32,
+}
+
 impl Default for GameState {
     fn default() -> Self {
         Self::new()
@@ -742,6 +756,7 @@ impl GameState {
 
         // 2. Economy: production queues and worker delivery loops.
         self.tick_production(dt);
+        self.tick_extract(dt);
         self.tick_harvest(dt);
 
         // 2d. Mission scripting: timed waves, the escort's follow behaviour,
@@ -1720,11 +1735,19 @@ impl GameState {
             }
         }
 
+        // A resource node under the cursor is a collect order, not an attack and
+        // not a move. Checked before the hostile branch so a vent standing beside
+        // an enemy still reads as the vent.
+        if let Some(node) = self.node_at(click) {
+            return self.order_selected_collect(node);
+        }
+
         match hostile {
             Some((id, _)) => {
                 let pos = self
                     .world
                     .get::<&Unit>(id)
+                    .ok()
                     .map(|u| u.position)
                     .unwrap_or(click);
                 self.order_attack_move(pos.x, pos.y)
@@ -1736,6 +1759,50 @@ impl GameState {
                 n
             }
         }
+    }
+
+    /// The resource node under a click, if any.
+    fn node_at(&self, at: Vec3) -> Option<hecs::Entity> {
+        self.world
+            .query::<(&Unit, &crate::game::ResourceNode)>()
+            .iter()
+            .find(|(_, (u, _))| (u.position - at).length() < 0.2)
+            .map(|(id, _)| id)
+    }
+
+    /// Send the selection to a resource node.
+    ///
+    /// Workers and refineries answer the same gesture. A worker walks out and
+    /// carries the hold home; a refinery attaches and draws where it stands,
+    /// which only works if the node takes one collector and only if the refinery
+    /// is in range. Refusals are counted rather than swallowed and the first is
+    /// logged, so "that needs a refinery beside it" reaches the player instead of
+    /// the order failing in silence.
+    pub fn order_selected_collect(&mut self, node: hecs::Entity) -> usize {
+        let selection: Vec<hecs::Entity> = self
+            .world
+            .query::<&Selected>()
+            .iter()
+            .map(|(id, _)| id)
+            .collect();
+        let mut ordered = 0usize;
+        let mut first_refusal: Option<crate::economy::Refusal> = None;
+        for id in selection {
+            match self.order_collect(id, node) {
+                Ok(()) => ordered += 1,
+                Err(e) => {
+                    if first_refusal.is_none() {
+                        first_refusal = Some(e);
+                    }
+                }
+            }
+        }
+        if ordered == 0
+            && let Some(e) = first_refusal
+        {
+            crate::diagnostics::warn("orders", format!("collect refused: {}", e.reason()));
+        }
+        ordered
     }
 
     /// How many of the selected units can actually be given an order.

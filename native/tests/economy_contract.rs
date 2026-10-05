@@ -423,3 +423,138 @@ fn a_supply_depot_raises_the_cap_and_the_cap_still_has_a_ceiling() {
     );
     let _ = hq;
 }
+
+// ---------------------------------------------------------------------------
+// The resource model: minerals are open, gas is not.
+// ---------------------------------------------------------------------------
+
+fn resource_scene() -> (
+    GameState,
+    hecs::Entity,
+    hecs::Entity,
+    hecs::Entity,
+    hecs::Entity,
+) {
+    let mut g = GameState::new();
+    flat_terrain(&mut g);
+    g.player_gold = 5000;
+    g.player_aether = 0;
+    let mine = g.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, 0.0, 0.4);
+    let vent = g.spawn_unit_archetype(Faction::Neutral, UnitKind::AetherRift, 0.0, -0.4);
+    let worker = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.3, 0.0);
+    let refinery = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, 0.0, -0.4);
+    (g, mine, vent, worker, refinery)
+}
+
+#[test]
+fn minerals_are_open_to_any_number_of_collectors() {
+    let (g, mine, _, worker_a, _) = resource_scene();
+    let mut g = g;
+    let worker_b = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.3, 0.1);
+
+    // No structure, no proximity, no cap: a field is a field.
+    assert!(g.order_collect(worker_a, mine).is_ok());
+    assert!(g.order_collect(worker_b, mine).is_ok());
+    assert_eq!(
+        g.collectors_on(mine),
+        2,
+        "minerals take as many as you send"
+    );
+}
+
+#[test]
+fn gas_refuses_a_worker_and_says_why() {
+    let (g, _, vent, worker, _) = resource_scene();
+    let g = g;
+    let err = g
+        .check_collect(worker, vent)
+        .expect_err("a worker cannot draw gas");
+    assert_eq!(err, native::economy::Refusal::WrongCollector);
+    // The sentence is the feature: "invalid order" tells the player nothing.
+    assert_eq!(err.reason(), "that needs a refinery beside it");
+}
+
+#[test]
+fn a_refinery_beside_a_vent_draws_from_it_and_only_one_may() {
+    let (mut g, _, vent, _, refinery) = resource_scene();
+    let second = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, 0.05, -0.4);
+
+    assert!(
+        g.order_collect(refinery, vent).is_ok(),
+        "a vent admits a refinery"
+    );
+
+    let err = g
+        .order_collect(second, vent)
+        .expect_err("a vent takes exactly one collector");
+    assert_eq!(err, native::economy::Refusal::Saturated);
+    assert_eq!(err.reason(), "something is already drawing from that");
+}
+
+#[test]
+fn a_refinery_too_far_from_the_vent_is_refused() {
+    let (mut g, _, vent, _, _) = resource_scene();
+    let far = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, 0.9, 0.9);
+
+    let err = g
+        .order_collect(far, vent)
+        .expect_err("a refinery has to be built next to the vent");
+    assert_eq!(err, native::economy::Refusal::OutOfRange);
+    assert_eq!(err.reason(), "build closer to it first");
+}
+
+#[test]
+fn an_attached_refinery_banks_aether_without_a_trip_home() {
+    let (mut g, _, vent, _, refinery) = resource_scene();
+    g.order_collect(refinery, vent).expect("attach");
+
+    for _ in 0..120 {
+        g.tick();
+    }
+    assert!(
+        g.player_aether > 0,
+        "an attached refinery should bank aether, got {}",
+        g.player_aether
+    );
+    // Drawn, not carried: a building has no hold and does not walk.
+    assert!(
+        g.world.get::<&native::economy::Cargo>(refinery).is_err(),
+        "a refinery must not gain cargo it could never deliver"
+    );
+}
+
+#[test]
+fn a_worker_on_gold_still_carries_its_hold_home() {
+    let (mut g, mine, _, worker, refinery) = resource_scene();
+    g.order_collect(worker, mine).expect("assign");
+    let before = g.player_gold;
+    for _ in 0..2400 {
+        g.tick();
+    }
+    assert!(
+        g.player_gold > before,
+        "gold should arrive by delivery, {} -> {}",
+        before,
+        g.player_gold
+    );
+    let _ = refinery;
+}
+
+#[test]
+fn a_spent_resource_refuses_everyone() {
+    let (g, mine, vent, worker, refinery) = resource_scene();
+    {
+        let mut res = g
+            .world
+            .get::<&mut native::game::ResourceNode>(mine)
+            .unwrap();
+        res.amount_remaining = 0;
+    }
+    assert_eq!(
+        g.check_collect(worker, mine).unwrap_err(),
+        native::economy::Refusal::Depleted
+    );
+    // The vent is untouched, so it is still collectable: a full node refusing a
+    // second reason would hide the real one.
+    assert!(g.check_collect(refinery, vent).is_ok());
+}

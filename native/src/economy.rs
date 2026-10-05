@@ -34,6 +34,46 @@ use glam::Vec3;
 /// economy, the tests and the UI can all point at.
 pub const MAX_PLAYER_SUPPLY: u32 = 200;
 
+/// How close a refinery must be to a vent to draw from it.
+///
+/// In cells, for the same reason marker radii are: a world-unit range changes
+/// meaning when the grid does, and this number is a gameplay constraint rather
+/// than a physical one. Four cells leaves room to lay a base around the vent
+/// without demanding pixel placement.
+pub const EXTRACT_RANGE_CELLS: f32 = 4.0;
+
+/// Why a collector was refused a node.
+///
+/// Carried as text rather than only a bool so the player is told *why* -- "that
+/// needs a refinery" is actionable and "invalid order" is not. A refused order
+/// that gives no reason is indistinguishable from a bug.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    NotACollector,
+    /// The node only admits one definition, and this is not it.
+    WrongCollector,
+    /// The node is already full.
+    Saturated,
+    /// A structure collector has to be within range of the node.
+    OutOfRange,
+    /// The node is spent.
+    Depleted,
+}
+
+impl Refusal {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Refusal::NotACollector => "that cannot collect",
+            // Named rather than generic because "gas needs a refinery" is the
+            // single most useful sentence the refusal system can say.
+            Refusal::WrongCollector => "that needs a refinery beside it",
+            Refusal::Saturated => "something is already drawing from that",
+            Refusal::OutOfRange => "build closer to it first",
+            Refusal::Depleted => "that is exhausted",
+        }
+    }
+}
+
 /// A structure that can produce units.
 #[derive(Debug, Clone)]
 pub struct Building {
@@ -405,6 +445,136 @@ impl GameState {
         ProductionRequest::Accepted
     }
 
+    /// How far a collector must be from a node, in world units.
+    fn collect_range(&self) -> f32 {
+        EXTRACT_RANGE_CELLS * (2.0 / crate::game::MAP_SIZE as f32)
+    }
+
+    /// Collectors currently assigned to a node.
+    ///
+    /// Counts both kinds, because the limit is on the node rather than on the
+    /// collector: a vent that admits one extractor is full whether the one is a
+    /// refinery or a worker that got there first.
+    pub fn collectors_on(&self, node: hecs::Entity) -> usize {
+        let mut n = 0;
+        for (_, g) in self.world.query::<&Gatherer>().iter() {
+            if g.target_mine == Some(node) {
+                n += 1;
+            }
+        }
+        for (_, e) in self.world.query::<&crate::game::Extractor>().iter() {
+            if e.node == node {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Whether this collector may be assigned to this node, and why not.
+    ///
+    /// The whole resource model in one predicate, so the answer cannot differ
+    /// between the order path, the inspector and the harvest tick.
+    pub fn check_collect(
+        &self,
+        collector: hecs::Entity,
+        node: hecs::Entity,
+    ) -> Result<(), Refusal> {
+        let Ok(node_res) = self.world.get::<&crate::game::ResourceNode>(node) else {
+            return Err(Refusal::Depleted);
+        };
+        if node_res.amount_remaining == 0 {
+            return Err(Refusal::Depleted);
+        }
+        let node_def = self
+            .world
+            .get::<&DefinitionRef>(node)
+            .map(|d| d.0)
+            .unwrap_or("");
+        let collector_def = match self.world.get::<&DefinitionRef>(collector) {
+            Ok(d) => d.0,
+            Err(_) => return Err(Refusal::NotACollector),
+        };
+
+        // A structure is an extractor; anything with a hold is a gatherer.
+        let is_structure = crate::content::content()
+            .get(collector_def)
+            .map(|d| d.is_structure())
+            .unwrap_or(false);
+
+        if !self.world.get::<&Cargo>(collector).is_ok() && !is_structure {
+            return Err(Refusal::NotACollector);
+        }
+
+        let table = content::content();
+        if !table.accepts_collector(node_def, collector_def) {
+            return Err(Refusal::WrongCollector);
+        }
+        if let Some(limit) = table.collector_limit(node_def)
+            && self.collectors_on(node) as u32 >= limit
+        {
+            return Err(Refusal::Saturated);
+        }
+        // Only a structure has to stand next to the node. A gatherer walks.
+        if is_structure {
+            let a = self.world.get::<&Unit>(collector).ok().map(|u| u.position);
+            let b = self.world.get::<&Unit>(node).ok().map(|u| u.position);
+            if let (Some(a), Some(b)) = (a, b)
+                && (a - b).length() > self.collect_range()
+            {
+                return Err(Refusal::OutOfRange);
+            }
+        }
+        Ok(())
+    }
+
+    /// Send a collector to a node: a worker walks, a refinery attaches.
+    ///
+    /// One entry point for both, because the order the player gives is the same
+    /// gesture -- right-click the resource -- and the difference is what the node
+    /// accepts, not what the player chose.
+    pub fn order_collect(
+        &mut self,
+        collector: hecs::Entity,
+        node: hecs::Entity,
+    ) -> Result<(), Refusal> {
+        self.check_collect(collector, node)?;
+        let is_structure = self
+            .world
+            .get::<&DefinitionRef>(collector)
+            .ok()
+            .and_then(|d| content::content().get(d.0))
+            .map(|d| d.is_structure())
+            .unwrap_or(false);
+
+        if is_structure {
+            // Extracting, not gathering: no cargo and no trip home.
+            let _ = self.world.remove_one::<Gatherer>(collector);
+            let _ = self.world.remove_one::<crate::game::Extractor>(collector);
+            let _ = self.world.insert_one(
+                collector,
+                crate::game::Extractor {
+                    node,
+                    cooldown: 0.0,
+                },
+            );
+            return Ok(());
+        }
+
+        let _ = self.world.remove_one::<crate::game::Extractor>(collector);
+        let from = self.world.get::<&Unit>(collector).ok().map(|u| u.position);
+        let to = self.world.get::<&Unit>(node).ok().map(|u| u.position);
+        if let Ok(mut g) = self.world.get::<&mut Gatherer>(collector) {
+            g.target_mine = Some(node);
+            g.harvest_cooldown = 0.0;
+        }
+        if let (Some(from), Some(to)) = (from, to)
+            && let Some(path) = self.find_path(from, to)
+        {
+            let _ = self.world.insert_one(collector, crate::game::Path(path));
+        }
+        Ok(())
+    }
+
     /// Remove a building and hand its cells back to the terrain.
     pub fn demolish_building(&mut self, building: hecs::Entity) -> bool {
         let Some((pos, alliance, def_id)) = self
@@ -574,6 +744,89 @@ impl GameState {
     /// treasury only on arrival, so a worker killed in transit loses the load,
     /// and a worker with no refinery left is stuck carrying it. That is the
     /// point: defending the trip is a real decision.
+    /// Structures attached to a node draw from it directly.
+    ///
+    /// A separate pass from [`Self::tick_harvest`] because the two are different
+    /// activities, not two branches of one: a gatherer carries a hold home, an
+    /// extractor cannot move and has no hold, so the only thing it can do is
+    /// credit the treasury where it stands. The vent's one-collector limit is
+    /// enforced when the order is given, not here -- by the time this runs the
+    /// attachment is already legal.
+    pub fn tick_extract(&mut self, dt: f32) {
+        let attached: Vec<(hecs::Entity, hecs::Entity, f32)> = self
+            .world
+            .query::<&crate::game::Extractor>()
+            .iter()
+            .map(|(id, e)| (id, e.node, e.cooldown))
+            .collect();
+        if attached.is_empty() {
+            return;
+        }
+
+        let mut taken: Vec<(hecs::Entity, u32, ResourceKind)> = Vec::new();
+        let mut cooldown_updates: Vec<(hecs::Entity, f32)> = Vec::new();
+        let mut drop: Vec<hecs::Entity> = Vec::new();
+
+        for (id, node, cooldown) in attached {
+            let Ok(res) = self.world.get::<&crate::game::ResourceNode>(node) else {
+                drop.push(id);
+                continue;
+            };
+            if res.amount_remaining == 0 {
+                // The vent is spent. The extractor is not broken, it is idle --
+                // a building the player placed should not vanish because the
+                // resource under it ran out.
+                cooldown_updates.push((id, 0.0));
+                continue;
+            }
+            let kind = match res.resource_type {
+                ResourceType::Gold => ResourceKind::Gold,
+                ResourceType::Aether => ResourceKind::Aether,
+            };
+            let next = cooldown - dt;
+            if next > 0.0 {
+                cooldown_updates.push((id, next));
+                continue;
+            }
+            // Half a hold per cycle, matching what a worker took from the same
+            // node, so the two resources stay comparable per collector.
+            let per_cycle = match res.resource_type {
+                ResourceType::Gold => CARGO_CAPACITY,
+                ResourceType::Aether => CARGO_CAPACITY / 2,
+            };
+            let actually = per_cycle.min(res.amount_remaining);
+            taken.push((node, actually, kind));
+            cooldown_updates.push((id, 1.0));
+        }
+
+        for (id, c) in cooldown_updates {
+            let _ = self.world.insert_one(
+                id,
+                crate::game::Extractor {
+                    node: self
+                        .world
+                        .get::<&crate::game::Extractor>(id)
+                        .map(|e| e.node)
+                        .unwrap_or(id),
+                    cooldown: c,
+                },
+            );
+        }
+        for (node, amount, kind) in taken {
+            if let Ok(mut res) = self.world.get::<&mut crate::game::ResourceNode>(node) {
+                res.amount_remaining = res.amount_remaining.saturating_sub(amount);
+                res.gold_remaining = res.amount_remaining;
+            }
+            match kind {
+                ResourceKind::Gold => self.player_gold += amount,
+                ResourceKind::Aether => self.player_aether += amount,
+            }
+        }
+        for id in drop {
+            let _ = self.world.remove_one::<crate::game::Extractor>(id);
+        }
+    }
+
     pub fn tick_harvest(&mut self, dt: f32) {
         // Named, because a seven-field anonymous tuple is unreviewable. The
         // order is: entity, position, mine, capacity, kind, resource, home.
