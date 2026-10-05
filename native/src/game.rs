@@ -1488,6 +1488,40 @@ impl GameState {
         out
     }
 
+    /// Whether this entity belongs to the player.
+    ///
+    /// The single gate on selection. Everything the player can order runs
+    /// through `Selected`, so this is also the gate on *issuing* orders, and it
+    /// is the reason an enemy can no longer be picked up by a selection drag and
+    /// sent somewhere by a right-click.
+    ///
+    /// Structures are included: they are the player's, and the inspector,
+    /// demolish and cancel all operate on a selection. Whether a selected
+    /// structure *accepts* a movement order is a separate question, answered by
+    /// [`Self::is_mobile`].
+    fn is_player_owned(&self, id: hecs::Entity) -> bool {
+        self.world
+            .get::<&CombatStats>(id)
+            .map(|s| s.alliance == PLAYER_ALLIANCE)
+            .unwrap_or(false)
+    }
+
+    /// Whether this entity can be given a movement or gathering order.
+    ///
+    /// A refinery has a position and it has a `Path` component, so nothing about
+    /// the type system stops it being ordered to walk to a gold mine. It would
+    /// not move -- every structure has `speed: 0.0` -- but it would carry a
+    /// `Gatherer` and a `Path` it can never complete, forever, and the player
+    /// would have no reason to know it was selected.
+    fn is_mobile(&self, id: hecs::Entity) -> bool {
+        self.world
+            .get::<&DefinitionRef>(id)
+            .ok()
+            .and_then(|d| crate::content::content().get(d.0))
+            .map(|d| !d.is_structure())
+            .unwrap_or(false)
+    }
+
     pub fn select_at(&mut self, x: f32, y: f32) {
         let mut to_remove = Vec::new();
         for (id, _) in self.world.query::<&Selected>().iter() {
@@ -1501,6 +1535,9 @@ impl GameState {
         let mut min_dist = 0.15; // smaller selection radius for precise clicks
         let click_pos = Vec3::new(x, y, 0.0);
         for (id, unit) in self.world.query::<&Unit>().iter() {
+            if !self.is_player_owned(id) {
+                continue;
+            }
             let dist = (unit.position - click_pos).length();
             if dist < min_dist {
                 min_dist = dist;
@@ -1528,6 +1565,9 @@ impl GameState {
 
         let mut to_select = Vec::new();
         for (id, unit) in self.world.query::<&Unit>().iter() {
+            if !self.is_player_owned(id) {
+                continue;
+            }
             let up = unit.position;
             if up.x >= min_x && up.x <= max_x && up.y >= min_y && up.y <= max_y {
                 to_select.push(id);
@@ -1539,8 +1579,17 @@ impl GameState {
     }
 
     pub fn move_selected(&mut self, target_x: f32, target_y: f32) {
+        // Structures are the player's and can be selected -- the inspector,
+        // demolish and cancel all work off a selection -- but they do not accept
+        // movement or gathering orders. They cannot obey one either: every
+        // structure has `speed: 0.0`, so a `Path` handed to a refinery is one it
+        // can never complete and never clear, leaving permanent order state on a
+        // building the player has no reason to think they selected.
         let mut to_update = Vec::new();
         for (id, (unit, _)) in self.world.query::<(&Unit, &Selected)>().iter() {
+            if !self.is_mobile(id) {
+                continue;
+            }
             to_update.push((id, unit.position));
         }
 
@@ -1641,6 +1690,63 @@ impl GameState {
     /// This is the order that makes the flow-field AI legible. A plain move
     /// walks past a battle; attack-move stops and fights it, which is what a
     /// player means by "go there and deal with what is in the way".
+    /// Right-click on a target: attack that unit.
+    ///
+    /// Selection is restricted to what the player owns, so a hostile unit can no
+    /// longer be picked up by a click and then ordered somewhere. Attacking has
+    /// to be its own gesture, aimed at the target rather than routed through the
+    /// selection. Right-clicking a hostile walks the selection to it; right-
+    /// clicking anything else is an ordinary move, so one button does both and
+    /// the player never has to pick a mode to hit an enemy.
+    ///
+    /// Returns the number of units given the order, so a click on empty terrain
+    /// reports honestly instead of silently doing nothing.
+    pub fn order_attack_target(&mut self, target_x: f32, target_y: f32) -> usize {
+        let click = Vec3::new(target_x, target_y, 0.0);
+        let mut hostile: Option<(hecs::Entity, f32)> = None;
+        for (id, (unit, stats)) in self.world.query::<(&Unit, &CombatStats)>().iter() {
+            if stats.alliance == PLAYER_ALLIANCE {
+                continue;
+            }
+            // A resource node is not an enemy. It is neutral, and right-clicking
+            // one is a gather order, which `move_selected` handles by sniffing
+            // for a node.
+            if self.world.get::<&ResourceNode>(id).is_ok() {
+                continue;
+            }
+            let d = (unit.position - click).length();
+            if d < 0.2 && hostile.map(|(_, hd)| d < hd).unwrap_or(true) {
+                hostile = Some((id, d));
+            }
+        }
+
+        match hostile {
+            Some((id, _)) => {
+                let pos = self
+                    .world
+                    .get::<&Unit>(id)
+                    .map(|u| u.position)
+                    .unwrap_or(click);
+                self.order_attack_move(pos.x, pos.y)
+            }
+            // Not a target, so it is a move.
+            None => {
+                let n = self.selected_mobile_count();
+                self.move_selected(target_x, target_y);
+                n
+            }
+        }
+    }
+
+    /// How many of the selected units can actually be given an order.
+    fn selected_mobile_count(&self) -> usize {
+        self.world
+            .query::<(&Unit, &Selected)>()
+            .iter()
+            .filter(|(id, _)| self.is_mobile(*id))
+            .count()
+    }
+
     pub fn order_attack_move(&mut self, target_x: f32, target_y: f32) -> usize {
         let targets: Vec<(hecs::Entity, Vec3)> = self
             .world
@@ -1675,6 +1781,9 @@ impl GameState {
         let click = Vec3::new(x, y, 0.0);
         let mut best: Option<(hecs::Entity, f32)> = None;
         for (id, unit) in self.world.query::<&Unit>().iter() {
+            if !self.is_player_owned(id) {
+                continue;
+            }
             let d = (unit.position - click).length();
             if d < 0.15 && best.map(|(_, bd)| d < bd).unwrap_or(true) {
                 best = Some((id, d));
@@ -1692,6 +1801,9 @@ impl GameState {
         let click = Vec3::new(x, y, 0.0);
         let mut best: Option<(hecs::Entity, f32)> = None;
         for (id, unit) in self.world.query::<&Unit>().iter() {
+            if !self.is_player_owned(id) {
+                continue;
+            }
             let d = (unit.position - click).length();
             if d < 0.15 && best.map(|(_, bd)| d < bd).unwrap_or(true) {
                 best = Some((id, d));
@@ -1714,6 +1826,9 @@ impl GameState {
         let click = Vec3::new(x, y, 0.0);
         let mut best: Option<(hecs::Entity, f32)> = None;
         for (id, unit) in self.world.query::<&Unit>().iter() {
+            if !self.is_player_owned(id) {
+                continue;
+            }
             let d = (unit.position - click).length();
             if d < 0.15 && best.map(|(_, bd)| d < bd).unwrap_or(true) {
                 best = Some((id, d));
@@ -2985,6 +3100,134 @@ mod tests {
         assert!(
             !game.load_campaign_mission(99),
             "an out-of-range index must report failure rather than silently loading nothing"
+        );
+    }
+}
+
+#[cfg(test)]
+mod authority_tests {
+    use super::*;
+
+    /// A player infantry, a player refinery, an Obsidian sentinel and a mine.
+    fn scene() -> GameState {
+        let mut g = GameState::new();
+        g.clear_units();
+        g.map.grid = [[true; MAP_SIZE]; MAP_SIZE];
+        g.map.water = [[false; MAP_SIZE]; MAP_SIZE];
+        g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
+        g.map.elevation = [[0.0; MAP_SIZE]; MAP_SIZE];
+        g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, 0.0);
+        g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.4, 0.0);
+        g.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianSentinel, 0.6, 0.0);
+        g.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, 0.4, 0.0);
+        g
+    }
+
+    fn selected(g: &GameState) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = g
+            .world
+            .query::<(&DefinitionRef, &Selected)>()
+            .iter()
+            .map(|(_, (d, _))| d.0)
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_box_select_takes_the_players_units_and_structures_and_nothing_else() {
+        // The rule that started this: selection is what you own, because every
+        // order runs through it. A drag that happened to cross an enemy used to
+        // select it, and the next right-click sent it somewhere.
+        let mut g = scene();
+        g.select_area(-1.0, -0.5, 1.0, 0.5);
+        assert_eq!(
+            selected(&g),
+            vec!["vanguard_infantry", "vanguard_refinery"],
+            "structures are the player's and are selectable; the enemy and the \\
+             mine in the same box are not"
+        );
+    }
+
+    #[test]
+    fn a_click_never_selects_an_enemy_or_a_resource_node() {
+        let mut g = scene();
+        g.select_at(0.6, 0.0);
+        assert!(
+            selected(&g).is_empty(),
+            "clicking the sentinel selects nothing"
+        );
+
+        g.select_at(0.4, 0.0);
+        assert!(
+            selected(&g).is_empty(),
+            "clicking a mine selects nothing; a node is not a unit you command"
+        );
+    }
+
+    #[test]
+    fn a_selected_structure_never_gains_a_gatherer_or_a_path() {
+        // It cannot obey one: `speed: 0.0` means the `Path` is never completed
+        // and never cleared, so the building carries dead order state for the
+        // rest of the match with nothing on screen to explain it.
+        let mut g = scene();
+        g.select_area(-0.5, -0.5, -0.3, 0.5); // the refinery at -0.4, not the infantry at -0.6
+        assert_eq!(selected(&g), vec!["vanguard_refinery"]);
+
+        g.move_selected(0.4, 0.0); // right-click the mine
+
+        let refinery: Vec<_> = g
+            .world
+            .query::<(&DefinitionRef, &Unit)>()
+            .iter()
+            .filter(|(_, (d, _))| d.0 == "vanguard_refinery")
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(refinery.len(), 1, "the fixture should have one refinery");
+        let id = refinery[0];
+        assert!(
+            g.world.get::<&Gatherer>(id).is_err(),
+            "a refinery must not become a gatherer: it has no cargo and cannot move"
+        );
+        assert!(
+            g.world.get::<&Path>(id).is_err(),
+            "a refinery must not be given a path it can never complete"
+        );
+        assert!(g.world.get::<&FlowTarget>(id).is_err(), "nor a flow field");
+    }
+
+    #[test]
+    fn right_clicking_a_hostile_attacks_it_and_right_clicking_ground_moves() {
+        let mut g = scene();
+        let infantry: Vec<_> = g
+            .world
+            .query::<(&DefinitionRef, &Unit)>()
+            .iter()
+            .filter(|(_, (d, _))| d.0 == "vanguard_infantry")
+            .map(|(id, _)| id)
+            .collect();
+        for id in &infantry {
+            let _ = g.world.insert_one(*id, Selected);
+        }
+
+        let ordered = g.order_attack_target(0.6, 0.0);
+        assert_eq!(ordered, 1, "the infantry was ordered onto the sentinel");
+        let id = infantry[0];
+        assert!(
+            g.world.get::<&FlowTarget>(id).is_ok(),
+            "an attack order is a flow field to the target"
+        );
+
+        // Ground is still a move, so one button does both.
+        g.order_attack_target(0.0, -0.5);
+        let moved = g
+            .world
+            .get::<&FlowTarget>(id)
+            .map(|f| f.0.target_world.y)
+            .unwrap_or(99.0);
+        assert!(
+            (moved + 0.5).abs() < 0.01,
+            "a right-click on ground should move there, target y was {moved}"
         );
     }
 }

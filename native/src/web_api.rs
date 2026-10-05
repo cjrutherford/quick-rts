@@ -60,7 +60,14 @@ pub fn handle_input(input_type: String, x: f32, y: f32) {
     match input_type.as_str() {
         "spawn" => game.spawn_unit(x, y, 0),
         "select" => game.select_at(x, y),
-        "move" => game.move_selected(x, y),
+        // Right-click. A hostile under the cursor is an attack; anything else is
+        // a move, and `move_selected` sniffs for a resource node.
+        "move" => {
+            game.order_attack_target(x, y);
+        }
+        "attack" => {
+            game.order_attack_target(x, y);
+        }
         "camera_move" => game.move_camera(x, y),
         _ => log::warn!("handle_input: unknown input type {:?}", input_type),
     }
