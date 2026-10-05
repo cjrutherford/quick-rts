@@ -1319,6 +1319,20 @@ async function main() {
     // The renderer logs its construction stages to the page console, which is
     // the only channel that survives a hang: an in-memory status string is never
     // read again once the GPU stops answering.
+    // The app's own renderer-readiness trace. It was being captured and then
+    // discarded: `cdp.console` holds everything, but only spike lines and errors
+    // were ever printed, so a blank battlefield had no explanation available.
+    const rendererLines = cdp.console.filter((l) => l.includes('[renderer]'));
+    if (rendererLines.length) {
+      console.log('  info  app renderer readiness trace:');
+      for (const line of rendererLines.slice(0, 12)) console.log('   | ' + line);
+    } else {
+      console.log(
+        '  info  the app never logged a renderer readiness poll; ' +
+          'crateApiCreateRenderer may not have been called',
+      );
+    }
+
     const stageLines = cdp.console.filter((l) => l.includes('[rts spike]'));
     if (stageLines.length) {
       console.log('  info  renderer construction log:');

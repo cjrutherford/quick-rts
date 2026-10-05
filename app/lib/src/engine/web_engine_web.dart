@@ -154,8 +154,18 @@ class WebEngineApi implements RustLibApi {
     const deadline = Duration(seconds: 20);
     final started = DateTime.now();
     String lastDetail = '';
+    var polls = 0;
     while (DateTime.now().difference(started) < deadline) {
       final status = _call<String>('rendererStatus');
+      // Diagnostic: this is the only place the app can see renderer readiness, and
+      // a blank battlefield with no explanation is not a debuggable state. Goes to
+      // the browser console, which `tools/verify_web.mjs` captures.
+      if (polls < 3 || polls % 20 == 0) {
+        // ignore: avoid_print
+        print('[renderer] poll $polls after '
+            '${DateTime.now().difference(started).inMilliseconds}ms: $status');
+      }
+      polls++;
       if (status.contains('"ready":true')) return;
       // Treat anything that is not an outright failure as "still starting".
       //
@@ -174,6 +184,8 @@ class WebEngineApi implements RustLibApi {
       }
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
+    // ignore: avoid_print
+    print('[renderer] gave up after ${polls} polls, last detail: $lastDetail');
     throw StateError(
       'Browser renderer did not become ready within ${deadline.inSeconds}s'
       '${lastDetail.isEmpty ? '' : ' (last status: $lastDetail)'}. '
