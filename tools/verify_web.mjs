@@ -721,9 +721,15 @@ async function main() {
     // widget tree, in app/test/hotkey_wiring_test.dart: every key printed on the
     // card is bound, Shift+Z keeps its modifier, and the camera row stays on WASD.
 
-    // Zoom: Shift+Z is the documented zoom-out shortcut. Start zoomed in,
-    // because at 1.0 the camera is already showing the whole map and pressing
-    // zoom-out *should* do nothing -- that is the floor, not a broken key.
+    // Zoom: Shift+Z is the documented zoom-out shortcut. Started zoomed in,
+    // because 1.0 is the floor -- the view must never show more world than the
+    // map has -- and pressing zoom-out there does nothing by design.
+    //
+    // The comment used to claim the opposite: that starting at 1.0 made a failed
+    // zoom-out correct. It did not; it made the wheel's zoom-out branch
+    // unreachable at the default camera, and writing that down as intended is how
+    // a dead input path survives.
+    //
     await evaluate(`window.__quickRtsEngine.setCamera(0.0, 0.0, 4.0)`);
     // Shift is pressed and released as real key events rather than passed as a
     // `modifiers` bitmask. Flutter matches shortcuts against its own tracked

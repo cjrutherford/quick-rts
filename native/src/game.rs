@@ -400,6 +400,19 @@ pub struct Camera {
 pub const MAP_HALF_EXTENT: f32 = 1.0;
 
 /// Below this the map is smaller than the view and there is nothing to pan.
+///
+/// 1.0 is the whole map, and it is the floor *deliberately*: the view must never
+/// show more world than the map has, or the edge of the world becomes a thing the
+/// camera can be scrolled past.
+///
+/// It is also why the wheel's zoom-out branch used to be dead code. The default
+/// camera sat at exactly 1.0, so `clamp(1.0 * 0.88, 1.0, 12.0)` was always 1.0
+/// and scrolling down did nothing at all. A browser check had even recorded that
+/// as correct -- "at 1.0 the camera is already showing the whole map and
+/// pressing zoom-out *should* do nothing" -- which is how a dead input path gets
+/// written down as intended behaviour. The floor is still right; the *default*
+/// was wrong, and a game that opens zoomed all the way out has nothing to look
+/// at.
 pub const MIN_ZOOM: f32 = 1.0;
 
 /// Enough that a single unit fills a useful share of the screen.

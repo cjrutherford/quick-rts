@@ -482,6 +482,22 @@ extension StudioCommands on StudioController {
   }
 
   /// Load a mission and start playing it.
+  /// Centre of the player's starting force, or the map centre if it cannot be
+  /// read. A mission that hands the player nothing to look at is a broken
+  /// mission, not a camera problem, so this falls back rather than throwing.
+  Future<(double, double)> _homeBase() async {
+    try {
+      final units = await engine.unitList();
+      final mine = units.where((u) => u.alliance == 0 && u.hp > 0).toList();
+      if (mine.isEmpty) return (0.0, 0.0);
+      final sx = mine.fold<double>(0, (a, u) => a + u.x);
+      final sy = mine.fold<double>(0, (a, u) => a + u.y);
+      return (sx / mine.length, sy / mine.length);
+    } catch (_) {
+      return (0.0, 0.0);
+    }
+  }
+
   Future<void> startMission(int index) async {
     // Read the catalogue first so the HUD can be titled from the document
     // rather than from whatever the editor dropdown happened to hold.
@@ -504,6 +520,19 @@ extension StudioCommands on StudioController {
     briefingVisible = false;
     isGameMode = true;
     isPlaying = true;
+
+    // Open on the player's own force, not on the middle of the map.
+    //
+    // The camera defaulted to (0,0) at whole-map zoom, so a mission opened on
+    // empty terrain with the player's army off in a corner and the enemy visible.
+    // That is the worst possible first frame: it teaches a new player that the
+    // game is about someone else's army. Framed on the force the mission actually
+    // hands you, at a zoom where a unit is big enough to read.
+    final home = await _homeBase();
+    // 2.5 rather than 1.0: at whole-map zoom on a 64x64 grid a unit is a handful
+    // of pixels, which is why the battlefield read as terrain with no units on it.
+    await focusCamera(home.$1, home.$2, zoom: 2.5);
+
     invalidateScene(map: true);
     _sceneDirty = true;
     _statusStale = true;

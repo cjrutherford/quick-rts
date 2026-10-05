@@ -112,14 +112,50 @@ fn fog_amount(world: vec3<f32>) -> f32 {
     return clamp((d - 0.75) / 1.6, 0.0, 1.0) * 0.30;
 }
 
+/// Fractional Brownian motion: octaves of value noise, each half the amplitude
+/// and twice the frequency of the last.
+///
+/// Three octaves rather than two. Two left a visible repeat -- the eye picks out
+/// the coarse octave as blotches of a fixed size and reads them as stains rather
+/// than as ground. The third octave is what makes the pattern lose its own
+/// frequency, which is the difference between "noise" and "texture".
+fn fbm(world: vec2<f32>) -> f32 {
+    var sum = 0.0;
+    var amplitude = 0.5;
+    var frequency = 12.0;
+    for (var octave = 0; octave < 3; octave++) {
+        sum += value_noise(world * frequency) * amplitude;
+        amplitude *= 0.5;
+        frequency *= 2.17; // not exactly 2, so the octaves do not align
+    }
+    return sum; // already normalised: 0.5 + 0.25 + 0.125
+}
+
 /// Ground mottling in [0, 1].
 fn ground_detail(world: vec2<f32>) -> f32 {
-    // Frequencies chosen against the 2x2 world extent of the map: at 6.0 the
-    // noise had barely one cell across the whole battlefield and read as large
-    // blotches rather than as ground.
-    let coarse = value_noise(world * 16.0);
-    let fine = value_noise(world * 52.0);
-    return clamp(coarse * 0.6 + fine * 0.4, 0.0, 1.0);
+    return clamp(fbm(world), 0.0, 1.0);
+}
+
+/// A second, decorrelated field used to vary hue rather than brightness.
+///
+/// Brightness-only mottling is why the battlefield still read as flat: varying
+/// the value of one colour leaves the hue constant, and the eye reads a single
+// hue as a flat fill however much its brightness moves. Two independent fields
+/// let the ground drift warm and cool as well as light and dark, which is what
+/// breaks up a large region.
+fn ground_tint(world: vec2<f32>) -> f32 {
+    let shifted = world + vec2<f32>(37.2, 11.9);
+    return clamp(value_noise(shifted * 9.0) * 0.65 + fbm(shifted * 21.0) * 0.35, 0.0, 1.0);
+}
+
+/// Exposed rock and scree, for ground steep enough to shed soil.
+fn rock_colour(base: vec3<f32>, slope: f32, grit: f32) -> vec3<f32> {
+    // A desaturated grey-brown, warm enough to sit in the same light as the soil
+    // rather than reading as a different material pasted on top.
+    let rock = vec3<f32>(0.42, 0.39, 0.35) * (0.82 + grit * 0.36);
+    // Only the steeper ground turns, and it turns progressively, so a hillside
+    // grades into a cliff instead of flipping at a threshold.
+    return mix(base, rock, smoothstep(0.30, 0.85, slope));
 }
 
 // Terrain colour is *not* computed here.
@@ -191,14 +227,39 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // textured surface rather than on a flat wash.
         if (in.is_water < 0.5) {
             let detail = ground_detail(in.world_pos.xy);
-            // +/- 12%, enough to break the blocks without looking like noise.
-            base *= 0.90 + detail * 0.20;
-            // Steep ground gets coarser texture, since scree and exposed stone do
-            // not settle the way soil does.
-            let steep = 1.0 - clamp(dot(normalize(in.normal), vec3<f32>(0.0, 0.0, 1.0)), 0.0, 1.0);
-            if steep > 0.15 {
-                base *= 1.0 - steep * 0.10 * detail;
-            }
+            let tint = ground_tint(in.world_pos.xy);
+
+            // Amplitude nearly doubled. +/-12% was below the threshold where the
+            // eye reads variation as material rather than as a rendering fault,
+            // which is why the ground still looked like flat colour with noise
+            // faintly suggested on top.
+            base *= 0.78 + detail * 0.44;
+
+            // Warm/cool drift. Multiplying by a tint around 1.0 moves hue without
+            // desaturating, so dry ground goes strawy and damp ground goes green
+            // rather than both going grey.
+            base *= mix(
+                vec3<f32>(1.06, 0.99, 0.90),
+                vec3<f32>(0.92, 1.00, 1.07),
+                tint
+            );
+
+            // Slope-driven rock. The old code only *darkened* steep ground, which
+            // made a cliff look like a shadow rather than like stone.
+            let slope = 1.0 - clamp(
+                dot(normalize(in.normal), vec3<f32>(0.0, 0.0, 1.0)), 0.0, 1.0
+            );
+            base = rock_colour(base, slope, detail);
+
+            // A darker seam where the ground meets itself at a height step.
+            //
+            // Cheap contact shading: the cell-local coordinate is near an edge at
+            // the same place the elevation changes, so fading toward the border
+            // reads as the shadow a real cliff base would cast. Without it the
+            // terraces have no thickness and the map looks like stacked paper.
+            let cell = fract(in.world_pos.xy * 64.0);
+            let edge = min(min(cell.x, 1.0 - cell.x), min(cell.y, 1.0 - cell.y));
+            base *= 1.0 - smoothstep(0.0, 0.16, edge) * 0.22 * slope;
         }
 
         if (in.is_water > 0.5) {
@@ -216,6 +277,21 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             // A moving glint band, kept subtle so it does not strobe.
             let glint = pow(crest, 12.0) * 0.5;
             base += vec3<f32>(0.55, 0.62, 0.7) * glint;
+
+            // Depth: a broad, slow field that darkens and cools the water away
+            // from the shore, so a lake has a body instead of being one flat
+            // rectangle of teal. The gradient is in world space and therefore
+            // survives a change of grid size.
+            let depth = clamp(value_noise(in.world_pos.xy * 7.0 + vec2<f32>(3.1, 7.7)), 0.0, 1.0);
+            base = mix(base * 0.78, base * 1.06, depth);
+            base = mix(base, base * vec3<f32>(0.72, 0.88, 1.05), depth * 0.55);
+
+            // Fine chop on top of the swell, so the surface has detail at a
+            // working zoom rather than only when zoomed out.
+            let chop = value_noise(
+                in.world_pos.xy * 90.0 + vec2<f32>(globals.time.x * 0.7, -globals.time.x * 0.5)
+            );
+            base *= 0.94 + chop * 0.12;
         }
 
         // Distance fog. Ground far from the camera desaturates toward the sky
@@ -235,10 +311,41 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // the surface has somewhere for a highlight to go.
         let view_dir = normalize(globals.camera.xyz - in.world_pos);
         let half_dir = normalize(LIGHT_DIR + view_dir);
-        let specular = pow(max(dot(n, half_dir), 0.0), 24.0) * 0.28;
-        let rim = pow(1.0 - max(dot(n, view_dir), 0.0), 3.0) * 0.22;
+        let specular = pow(max(dot(n, half_dir), 0.0), 20.0) * 0.34;
+        // The rim term is what stops a unit disappearing into the ground. It was
+        // 0.22 with a cubic falloff, which on a unit a dozen pixels across is
+        // barely a pixel of highlight along one edge -- and a unit you cannot see
+        // is a unit you cannot select or order.
+        let rim = pow(1.0 - max(dot(n, view_dir), 0.0), 2.0) * 0.42;
 
-        var lit = in.color * diffuse + vec3<f32>(specular) + in.color * rim;
+        var surface = in.color;
+
+        // Ground-like meshes get the same world-space texture as the terrain
+        // grid.
+        //
+        // The battlefield is not all terrain quads. Large sand and shallows are
+        // drawn as flat decorative plates with smooth outlines, and those were
+        // falling through to a plain lambert term -- one flat colour each, which
+        // is why the map read as big untextured shapes over a textured grid. The
+        // test is the surface normal, so it keys on "this is ground" rather than
+        // on a list of mesh names that would need editing every time art changes.
+        let flatness = clamp(n.z, 0.0, 1.0);
+        if (flatness > 0.72) {
+            let groundness = smoothstep(0.72, 0.94, flatness);
+            let detail = ground_detail(in.world_pos.xy);
+            let tint = ground_tint(in.world_pos.xy);
+            surface *= mix(1.0, 0.80 + detail * 0.40, groundness);
+            surface *= mix(
+                vec3<f32>(1.0),
+                mix(vec3<f32>(1.07, 0.99, 0.89), vec3<f32>(0.91, 1.00, 1.08), tint),
+                groundness
+            );
+            // Exposed rock on the steep parts of a sloped plate.
+            let slope = 1.0 - flatness;
+            surface = mix(surface, rock_colour(surface, slope, detail), groundness);
+        }
+
+        var lit = surface * diffuse + vec3<f32>(specular) + surface * rim;
         lit = mix(lit, FOG_COLOR, fog_amount(in.world_pos) * 0.75);
         return vec4<f32>(lit, 1.0);
     }
