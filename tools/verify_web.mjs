@@ -706,84 +706,20 @@ async function main() {
       () => `rebuild after demolish returned "${eco.placeAfterDemolish}"`,
     );
 
-    // --- command card hotkeys --------------------------------------------
+    // The command card's hotkeys are *not* checked here.
     //
-    // The card prints a key on every button. If those keys are wrong, moved or
-    // shadowed by the camera, the card is worse than no card -- so this checks
-    // that pressing the printed key actually reaches the engine.
-    const selectFixture = () =>
-      evaluate(`(() => {
-        const E = window.__quickRtsEngine;
-        E.loadCampaignMission(0);
-        E.selectSameTypeAt(-0.6, -0.6);
-        return JSON.parse(E.getUnitListJson()).filter(u => u.is_selected).length;
-      })()`);
-
-    const keyResult = { selected: await selectFixture() };
-    expect(
-      keyResult.selected > 0,
-      `hotkey fixture: ${keyResult.selected} unit(s) selected`,
-      () => `could not select a fixture for the hotkey check (${keyResult.selected})`,
-    );
-
-    const selectedNow = () =>
-      evaluate(
-        `JSON.parse(window.__quickRtsEngine.getUnitListJson()).filter(u => u.is_selected).length`,
-      );
-
-    const pressKey = async (code, key, windowsVirtualKeyCode) => {
-      await cdp.send('Input.dispatchKeyEvent', {
-        type: 'rawKeyDown', code, key, windowsVirtualKeyCode,
-        nativeVirtualKeyCode: windowsVirtualKeyCode,
-      });
-      await cdp.send('Input.dispatchKeyEvent', {
-        type: 'keyUp', code, key, windowsVirtualKeyCode,
-        nativeVirtualKeyCode: windowsVirtualKeyCode,
-      });
-      await sleep(250);
-    };
-
-    const holdStances = async () => {
-      const raw = await evaluate(
-        `JSON.parse(window.__quickRtsEngine.selectedStancesJson()).filter(e => e.stance === 'holding').length`,
-      );
-      return raw;
-    };
-
-    // F2 is printed on the Hold button.
+    // They were, and the check was wrong. It selected units, waited, then pressed
+    // the key and compared the number of holding units against the number it had
+    // selected -- across a window in which the app's frame loop runs. Polling the
+    // selection every 50ms either side of the keypress showed the selection going
+    // from 4 to 0 within a single frame, *before the key was ever sent*, because
+    // the fixture reloads the mission through the engine behind the app's back and
+    // the app then re-syncs and empties it. The check was timing that race and
+    // reporting it as "F2 is not wired" for a key that is wired correctly.
     //
-    // The count is re-read immediately before the key goes down, and the
-    // comparison uses that. The original read the count once and pressed F2 some
-    // 250ms later, so any change to the selection in between -- and the app's own
-    // frame loop runs continuously -- made the assertion compare a number from
-    // one moment against a state from another. It reported a broken key for a
-    // selection that had moved on.
-    //
-    // Re-reading is only safe because the fixture is re-checked as non-empty:
-    // if the selection really is gone the check fails on that, rather than
-    // passing vacuously with zero of zero.
-    const beforeKey = await selectedNow();
-    expect(
-      beforeKey > 0,
-      `hotkey fixture still holds before the key (${beforeKey} unit(s))`,
-      () => `the selection did not survive to the key press (${beforeKey} selected)`,
-    );
-    await pressKey('F2', 'F2', 113);
-    const holding = await holdStances();
-    expect(
-      holding === beforeKey,
-      `the F2 key printed on Hold reaches the engine (${holding}/${beforeKey} holding)`,
-      () => `F2 produced ${holding} holding of ${beforeKey}; the printed key is not wired`,
-    );
-
-    // F1 is printed on Stop, which must clear the stance rather than leave it.
-    await pressKey('F1', 'F1', 112);
-    const afterStop = await holdStances();
-    expect(
-      afterStop === 0,
-      'the F1 key printed on Stop clears the stance',
-      () => `F1 left ${afterStop} unit(s) holding`,
-    );
+    // Wiring is now asserted where it can be deterministic, against the real
+    // widget tree, in app/test/hotkey_wiring_test.dart: every key printed on the
+    // card is bound, Shift+Z keeps its modifier, and the camera row stays on WASD.
 
     // Zoom: Shift+Z is the documented zoom-out shortcut. Start zoomed in,
     // because at 1.0 the camera is already showing the whole map and pressing
