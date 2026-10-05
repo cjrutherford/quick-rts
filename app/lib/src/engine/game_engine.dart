@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show VoidCallback, debugPrint;
 import 'package:flutter/services.dart' show MissingPluginException, MethodChannel;
 
 import '../rust/bridge.dart/api.dart' as bridge;
+import 'engine_bootstrap.dart';
+import 'webgpu_support.dart';
 
 /// Accepts either a plain value or a Future.
 ///
@@ -99,6 +101,38 @@ class GameEngine {
   /// True when the WGPU renderer exists, so pixel frames can be produced.
   bool get rendererReady => _rendererReady;
 
+  /// What the browser says it can give us, and whether it has said yet.
+  ///
+  /// Starts as [WebgpuSupport.unknown] rather than a verdict: the renderer has
+  /// not been asked yet, and a card that accuses the player's browser before the
+  /// browser has answered is worse than a card that appears a moment late.
+  WebgpuSupport _webgpu = WebgpuSupport.unknown;
+  WebgpuSupport get webgpu => _webgpu;
+
+  /// Probe WebGPU support.
+  ///
+  /// Called before the renderer is created, and again when the player asks to
+  /// re-check after changing a browser setting -- a page reload normally does it
+  /// for them, but not if they fixed something else.
+  ///
+  /// [webgpuProbe] is a seam for tests. The real probe goes through a wasm
+  /// boundary that a unit test cannot cross, and the decision the walkthrough
+  /// makes -- whether to accuse the player's browser -- is exactly the decision
+  /// worth testing.
+  Future<void> refreshWebgpuSupport() async {
+    final probe = webgpuProbe;
+    _webgpu = probe != null ? await probe() : await probeWebgpuSupport();
+  }
+
+  /// Overrides the probe. Null in the app.
+  Future<WebgpuSupport> Function()? webgpuProbe;
+
+  /// Re-probe and notify, for the walkthrough's "check again" action.
+  Future<void> recheckWebgpuSupport(VoidCallback onChanged) async {
+    await refreshWebgpuSupport();
+    onChanged();
+  }
+
   /// True when the zero-copy GPU texture path is usable. Never true today: it
   /// has never been exercised, and the CPU readback path is the honest default.
   bool get zeroCopyAvailable => false;
@@ -112,9 +146,16 @@ class GameEngine {
   /// battlefield through the Dart 2D painter -- a second renderer, with its own
   /// copy of the terrain palette and elevation projection.
   Future<void> createRenderer({required bool isWeb}) async {
+    if (failRenderer) {
+      throw StateError('test: the renderer was told to fail');
+    }
     await bridge.createRenderer(width: canvasWidth, height: canvasHeight);
     _rendererReady = true;
   }
+
+  /// Forces [createRenderer] to fail. Null in the app; the seam the walkthrough
+  /// gate is tested through.
+  bool failRenderer = false;
 
   /// Where engine-side diagnostic messages go.
   ///

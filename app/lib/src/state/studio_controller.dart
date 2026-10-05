@@ -66,6 +66,48 @@ class StudioController extends ChangeNotifier {
   // --- view state --------------------------------------------------------
 
   bool initialized = false;
+
+  /// Why the renderer could not start, when it could not.
+  ///
+  /// Non-null means the battlefield will stay blank, and the canvas shows the
+  /// WebGPU walkthrough instead of a spinner. Null on a healthy start, including
+  /// desktop, where the engine never touches the browser's WebGPU.
+  String? rendererFailure;
+
+  /// Whether the walkthrough should be shown instead of a spinner.
+  ///
+  /// Requires both halves: the renderer actually failed, *and* the browser told
+  /// us it has no adapter. Either alone is not enough. A renderer failure with a
+  /// working adapter is some other fault and would be misdiagnosed as a browser
+  /// problem; and showing the card before the probe has answered would accuse a
+  /// capable browser of being incapable.
+  bool get needsWebgpuHelp =>
+      rendererFailure != null && engine.webgpu.blocked;
+
+  /// True while the walkthrough's "check again" is in flight.
+  ///
+  /// Separate from the probe itself so the button can disable itself. Without it
+  /// the button stays live during the await and a second press starts a second
+  /// probe.
+  bool recheckingWebgpu = false;
+
+  void beginWebgpuRecheck() {
+    recheckingWebgpu = true;
+    notifyListeners();
+  }
+
+  void endWebgpuRecheck() {
+    recheckingWebgpu = false;
+    notifyListeners();
+  }
+
+  /// Re-ask the browser whether it can give us a GPU.
+  ///
+  /// For the walkthrough's "check again": the player has just changed a browser
+  /// setting, and a page reload is not always what they did.
+  Future<void> recheckWebgpu() async {
+    await engine.recheckWebgpuSupport(notifyListeners);
+  }
   bool isGameMode =
       const String.fromEnvironment('MODE', defaultValue: 'editor') == 'game';
   bool isPlaying = false;
@@ -306,15 +348,27 @@ class StudioController extends ChangeNotifier {
     // draw the battlefield with a second renderer in Dart; both paths now go
     // through the Rust/wgpu renderer and differ only in how frames reach the
     // screen.
+    // Ask what the browser can give us *before* creating the renderer, so a
+    // player without WebGPU gets an explanation rather than a spinner.
+    await engine.refreshWebgpuSupport();
+    if (engine.webgpu.blocked) {
+      log('WebGPU unavailable: ${engine.webgpu}');
+    }
+
     log('Initialising Rust renderer...');
     try {
       await engine.createRenderer(isWeb: isWeb);
       log('Rust renderer ready.');
     } catch (e) {
-      log('Rust renderer unavailable ($e).');
-      // Surfaced rather than swallowed: there is no fallback renderer any more, so
-      // a failure here means a blank battlefield and the operator needs to know why.
-      rethrow;
+      // Recorded rather than rethrown.
+      //
+      // This used to rethrow, which meant the app was never initialised, so the
+      // canvas showed its loading spinner for ever and the only explanation was
+      // a line in a console nobody opens. A browser with no WebGPU adapter is a
+      // foreseeable condition with a known remedy, and the UI has a walkthrough
+      // for it -- but the UI can only render if startup carries on.
+      rendererFailure = '$e';
+      log('Rust renderer unavailable ($e). The walkthrough will be shown.');
     }
     if (!isWeb) {
       await engine.registerNativeTexture();

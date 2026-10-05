@@ -8,6 +8,7 @@ import 'package:web/web.dart' as web;
 
 import '../rust/bridge.dart/api.dart';
 import '../rust/bridge.dart/frb_generated.dart';
+import 'webgpu_support.dart';
 
 /// Global that receives the engine exports, and the global carrying the
 /// bootstrap promise that resolves once they exist.
@@ -117,6 +118,23 @@ class WebEngineApi implements RustLibApi {
 
   /// Whether the browser renderer has finished constructing.
   bool get spikeIsReady => _call<bool>('spikeIsReady');
+
+  /// Ask the browser what it will give us, and read the answer.
+  ///
+  /// The engine awaits `requestAdapter()` and stores the result; Dart starts the
+  /// probe and then polls [webgpuSupport] until it reports `probed`. Polling a
+  /// stored value rather than awaiting the promise keeps the JS interop to a
+  /// single synchronous read.
+  void startWebgpuProbe() => _invoke('probeWebgpu');
+
+  WebgpuSupport get webgpuSupport {
+    final raw = _call<String>('webgpuSupportResultJson');
+    try {
+      return WebgpuSupport.fromJson(jsonDecode(raw) as Map<String, Object?>);
+    } on FormatException {
+      return WebgpuSupport.unknown;
+    }
+  }
 
   /// Why the renderer is unavailable: 'pending', 'ready', or the failure reason.
   String spikeStatus() => _call<String>('spikeStatus');

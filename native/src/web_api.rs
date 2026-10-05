@@ -901,95 +901,125 @@ pub fn note_frame_drawn() {
 /// - `adapter: true, fallback: true` -- we are on a software adapter. It will
 ///   run, slowly, and the player should be told rather than left to guess why.
 /// - `adapter: true, fallback: false` -- hardware. Everything is fine.
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen(js_name = webgpuSupportJson)]
-pub fn webgpu_support_json() -> String {
-    let Some(window) = js_sys::global().dyn_into::<js_sys::Object>().ok() else {
-        return webgpu_support_json_for(false, false, false, "");
-    };
-    let Ok(navigator) = js_sys::Reflect::get(&window, &JsValue::from_str("navigator")) else {
-        return webgpu_support_json_for(false, false, false, "");
-    };
-    let Ok(navigator) = navigator.dyn_into::<js_sys::Object>() else {
-        return webgpu_support_json_for(false, false, false, "");
-    };
-    let gpu = js_sys::Reflect::get(&navigator, &JsValue::from_str("gpu"))
-        .ok()
-        .filter(|v| v.is_object());
-    let Some(gpu) = gpu else {
-        return webgpu_support_json_for(false, false, false, "");
-    };
-    let Ok(gpu) = gpu.dyn_into::<js_sys::Object>() else {
-        return webgpu_support_json_for(false, false, false, "");
-    };
-    if !js_sys::Reflect::get(&gpu, &JsValue::from_str("requestAdapter"))
-        .map(|f| f.is_function())
-        .unwrap_or(false)
-    {
-        return webgpu_support_json_for(false, false, false, "");
-    }
-
-    let adapter = js_sys::Promise::resolve(&js_sys::Reflect::get(
-        &gpu,
-        &JsValue::from_str("requestAdapter"),
-    ));
-    // Synchronously reachable only if the promise has already settled, which it
-    // has not on first call. Resolved off-thread by the Dart caller instead --
-    // see the note in the Dart side -- so this reports "exposed, unknown".
-    let settled = js_sys::Reflect::get(&adapter, &JsValue::from_str("_state"));
-    let _ = settled;
-
-    webgpu_support_json_for(true, false, false, "")
-}
-
 /// Hand-rolled JSON, matching the rest of this file's style.
 #[cfg(target_arch = "wasm32")]
 fn webgpu_support_json_for(exposed: bool, adapter: bool, fallback: bool, vendor: &str) -> String {
     format!(
-        "{{\"exposed\":{exposed},\"adapter\":{adapter},\"fallback\":{fallback},\"vendor\":\"{vendor}\"}}"
+        "{{\"probed\":true,\"exposed\":{exposed},\"adapter\":{adapter},\"fallback\":{fallback},\"vendor\":\"{vendor}\"}}"
     )
 }
 
-/// Inject a resolved probe result, called from Dart once `requestAdapter()` has
-/// actually settled.
+/// The shape returned before a probe has answered.
 ///
-/// The probe cannot be synchronous -- `requestAdapter()` returns a promise and
-/// the interesting answer is what it resolves to. Dart awaits it and hands the
-/// outcome back here, so the status the UI reads is the real one rather than
-/// "exposed but not yet known".
+/// `probed: false` is the whole reason this exists. Without it the UI cannot
+/// distinguish "the browser said no" from "we have not asked yet", and the
+/// second would send a perfectly capable player to the walkthrough on load.
 #[cfg(target_arch = "wasm32")]
-#[wasm_bindgen(js_name = reportWebgpuProbe)]
-pub fn report_webgpu_probe(exposed: bool, adapter: bool, fallback: bool, vendor: String) {
-    WEBGPU_PROBE.with(|p| {
-        *p.borrow_mut() = Some(WebgpuProbe {
-            exposed,
-            adapter,
-            fallback,
-            vendor,
-        })
-    });
+fn webgpu_support_pending_json() -> String {
+    "{\"probed\":false,\"exposed\":false,\"adapter\":false,\"fallback\":false,\"vendor\":\"\"}"
+        .to_string()
 }
 
-/// Read the settled probe result.
+/// Ask the browser for an adapter and record what it answers.
 ///
-/// Separate from `rendererStatus` because the two answer different questions and
-/// the UI needs both: "is there a GPU path" and "why not".
+/// Ask the browser for an adapter and record what it answers.
+///
+/// Awaited in Rust rather than round-tripped through Dart: `requestAdapter()`
+/// returns a promise, the interesting answer is what it resolves to, and a
+/// synchronous call cannot know it. Keeping the await here means the Dart side
+/// makes one fire-and-forget call and then reads a plain string.
 #[cfg(target_arch = "wasm32")]
-#[wasm_bindgen(js_name = webgpuSupportResultJson)]
-pub fn webgpu_support_result_json() -> String {
-    WEBGPU_PROBE.with(|p| match p.borrow().clone() {
-        Some(probe) => {
-            webgpu_support_json_for(probe.exposed, probe.adapter, probe.fallback, &probe.vendor)
-        }
-        // Never probed. Reported as not exposed, which sends the player to the
-        // walkthrough rather than leaving them on a spinner -- the failure mode
-        // of doing nothing is worse than the failure mode of being wrong here.
-        None => webgpu_support_json_for(false, false, false, ""),
-    })
+#[wasm_bindgen(js_name = probeWebgpu)]
+pub fn probe_webgpu() -> js_sys::Promise {
+    // A thin wrapper over a plain async fn, so the probe body can use `return`
+    // freely. Inlined into the promise, every early exit has to return the
+    // promise's Ok type rather than nothing -- noise repeated five times in a
+    // function whose whole job is to ask one question.
+    let promise = wasm_bindgen_futures::future_to_promise(async {
+        run_webgpu_probe().await;
+        Ok(JsValue::UNDEFINED)
+    });
+    // Drop the JsFuture wrapper: the caller only needs the promise, and holding
+    // the wrapper alive here would keep a second handle to the same JS promise.
+    drop(wasm_bindgen_futures::JsFuture::from(promise.clone()));
+    promise
+}
+
+/// Ask for an adapter and record what came back.
+#[cfg(target_arch = "wasm32")]
+async fn run_webgpu_probe() {
+    let Some(gpu) = navigator_gpu() else {
+        store_probe(false, false, false, "");
+        return;
+    };
+    let Ok(call) = js_sys::Reflect::get(&gpu, &JsValue::from_str("requestAdapter")) else {
+        store_probe(true, false, false, "");
+        return;
+    };
+    let Ok(call) = call.dyn_into::<js_sys::Function>() else {
+        store_probe(true, false, false, "");
+        return;
+    };
+    let Ok(request) = call.call0(&gpu) else {
+        store_probe(true, false, false, "");
+        return;
+    };
+
+    // `forceFallbackAdapter` is deliberately not passed. Measured on an unflagged
+    // browser it returns null exactly as the default call does, so there is no
+    // software path to fall back to and asking would only suggest one exists.
+    let adapter = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&request))
+        .await
+        .ok()
+        .filter(|v| v.is_object());
+
+    let Some(adapter) = adapter else {
+        store_probe(true, false, false, "");
+        return;
+    };
+
+    // Read as a tri-state, not a bool: `isFallbackAdapter` is `undefined` in the
+    // Chrome build here rather than true or false. Claiming to know whether a
+    // player is on a software adapter is not something this can support yet, so
+    // the UI is worded to *offer* the software path rather than to detect it.
+    let fallback = js_sys::Reflect::get(&adapter, &JsValue::from_str("isFallbackAdapter"))
+        .ok()
+        .filter(|v| v.as_bool().is_some())
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let vendor = js_sys::Reflect::get(&adapter, &JsValue::from_str("info"))
+        .ok()
+        .and_then(|info| js_sys::Reflect::get(&info, &JsValue::from_str("vendor")).ok())
+        .and_then(|v| v.as_string())
+        .unwrap_or_default();
+    store_probe(true, true, fallback, &vendor);
+}
+
+/// `navigator.gpu`, or `None` when WebGPU is not exposed at all.
+#[cfg(target_arch = "wasm32")]
+fn navigator_gpu() -> Option<js_sys::Object> {
+    let global = js_sys::global().dyn_into::<js_sys::Object>().ok()?;
+    let navigator = js_sys::Reflect::get(&global, &JsValue::from_str("navigator"))
+        .ok()?
+        .dyn_into::<js_sys::Object>()
+        .ok()?;
+    let gpu = js_sys::Reflect::get(&navigator, &JsValue::from_str("gpu"))
+        .ok()?
+        .dyn_into::<js_sys::Object>()
+        .ok()?;
+    // A `gpu` object without a callable requestAdapter is not WebGPU.
+    let has_call = js_sys::Reflect::get(&gpu, &JsValue::from_str("requestAdapter"))
+        .map(|f| f.is_function())
+        .unwrap_or(false);
+    has_call.then_some(gpu)
 }
 
 #[cfg(target_arch = "wasm32")]
 thread_local! {
+    /// The settled probe result.
+    ///
+    /// Thread-local because wasm is single-threaded and this is only ever touched
+    /// from the JS thread; it avoids threading a `static mut` through the facade.
     static WEBGPU_PROBE: std::cell::RefCell<Option<WebgpuProbe>> =
         const { std::cell::RefCell::new(None) };
 }
@@ -1001,6 +1031,35 @@ struct WebgpuProbe {
     adapter: bool,
     fallback: bool,
     vendor: String,
+}
+
+/// Read the settled probe result.
+///
+/// Separate from `rendererStatus` because the two answer different questions and
+/// the UI needs both: "why is there no renderer" and "what did the browser say".
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = webgpuSupportResultJson)]
+pub fn webgpu_support_result_json() -> String {
+    WEBGPU_PROBE.with(|p| match p.borrow().clone() {
+        Some(probe) => {
+            webgpu_support_json_for(probe.exposed, probe.adapter, probe.fallback, &probe.vendor)
+        }
+        // Not probed yet. Explicitly distinct from a "no" so the walkthrough
+        // cannot appear before the browser has actually answered.
+        None => webgpu_support_pending_json(),
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn store_probe(exposed: bool, adapter: bool, fallback: bool, vendor: &str) {
+    WEBGPU_PROBE.with(|p| {
+        *p.borrow_mut() = Some(WebgpuProbe {
+            exposed,
+            adapter,
+            fallback,
+            vendor: vendor.to_string(),
+        })
+    });
 }
 
 #[cfg(target_arch = "wasm32")]

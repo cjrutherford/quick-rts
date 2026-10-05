@@ -6,6 +6,7 @@ import '../../coords.dart';
 import '../../engine/game_engine.dart';
 import '../../state/studio_controller.dart';
 import '../shared.dart';
+import 'webgpu_walkthrough.dart';
 
 /// The battlefield viewport.
 ///
@@ -266,6 +267,23 @@ class _CanvasViewState extends State<CanvasView> {
   @override
   Widget build(BuildContext context) {
     if (!c.initialized) {
+      // A renderer failure with no WebGPU adapter has a known remedy, so it gets
+      // the remedy rather than a spinner that never resolves.
+      if (c.needsWebgpuHelp) {
+        return ListenableBuilder(
+          listenable: c,
+          builder: (context, _) => WebgpuWalkthrough(
+            support: c.engine.webgpu,
+            failure: c.rendererFailure ?? 'unknown',
+            rechecking: c.recheckingWebgpu,
+            onRecheck: () async {
+              c.beginWebgpuRecheck();
+              await c.recheckWebgpu();
+              c.endWebgpuRecheck();
+            },
+          ),
+        );
+      }
       return const Center(child: CircularProgressIndicator());
     }
 

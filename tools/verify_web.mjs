@@ -582,6 +582,36 @@ async function main() {
       `zoom holds the point under the cursor (drift ${cam.focusDrift.toFixed(4)})`,
       () => `focus drifted by ${cam.focusDrift} across one zoom step`,
     );
+    // The WebGPU walkthrough must not appear in a browser that has an adapter.
+    //
+    // This is the check that keeps the card honest. Every other run of this
+    // script launches Chrome with WebGPU forced on, so the app is in exactly the
+    // state where the card must stay hidden -- if it ever showed up here, it
+    // would be telling a working browser that it is broken. The opposite case
+    // (no adapter, card shown) is covered by the Flutter widget tests, which
+    // drive the gate directly rather than needing a broken browser.
+    const probe = JSON.parse(
+      await evaluate(`window.__quickRtsEngine.webgpuSupportResultJson()`),
+    );
+    expect(
+      probe.probed === true,
+      `the WebGPU probe answered (${JSON.stringify(probe)})`,
+      () => `the probe never answered: ${JSON.stringify(probe)}`,
+    );
+    expect(
+      probe.adapter === true,
+      `the browser reports a usable adapter, so the walkthrough stays hidden`,
+      () => `this browser reports no adapter: ${JSON.stringify(probe)}`,
+    );
+    const walkthrough = await evaluate(
+      `document.body.innerText.includes('This build needs WebGPU')`,
+    );
+    expect(
+      walkthrough === false,
+      'the walkthrough is not shown when the browser has a GPU',
+      () => 'the walkthrough appeared on a browser with a working adapter',
+    );
+
     expect(
       cam.stopOnEmpty === 0 && cam.attackMoveOnEmpty === 0,
       'orders with nothing selected report zero rather than failing',
