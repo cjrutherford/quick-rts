@@ -203,7 +203,7 @@ class _MapOperationsTabState extends State<MapOperationsTab> {
               color: Colors.white,
             ),
             decoration: studioInputDecoration(
-              'Map payload: RTSMAP1 header, 400 grid cells, 400 elevations',
+              'Map payload: RTSMAP2 header, 400 grid cells, 400 elevations, 400 water cells',
               11,
             ),
           ),

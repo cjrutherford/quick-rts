@@ -7,7 +7,7 @@ import '../shared.dart';
 
 /// Header for the map payload text box, which names the expected format so the
 /// 400-character puzzle of the previous UI is not repeated.
-const String mapFormatHint = 'RTSMAP1';
+const String mapFormatHint = 'RTSMAP2';
 
 InputDecoration studioInputDecoration(String hint, {double fontSize = 11}) {
   return InputDecoration(

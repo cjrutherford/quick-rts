@@ -36,6 +36,11 @@ use crate::diagnostics;
 /// `native/tests/format_parity.rs`.
 pub const MAP_HEADER_V1: &str = "RTSMAP1";
 
+/// The current `.rtsmap` header. Kept here as well as in `game` because this
+/// module decides what a file *may* become, and that has to be stated in terms of
+/// the format rather than imported from wherever the reader happens to live.
+pub const MAP_HEADER_V2: &str = "RTSMAP2";
+
 /// Current `.rtsmission` `format` value.
 pub const MISSION_FORMAT_V1: &str = "RTSMISSION1";
 
@@ -91,9 +96,24 @@ pub fn migrate_map(data: &str) -> Result<String, MigrationError> {
     match lines.first().copied() {
         // Already current. Still validated below, so a corrupt current file is
         // reported rather than passed through.
+        Some(MAP_HEADER_V2) => {
+            validate_map_v2(&lines)?;
+            Ok(normalise_map_v2(&lines))
+        }
+
+        // v1 -> v2: append an all-false water mask.
+        //
+        // The loss is real and worth stating rather than glossing: a v1 map that
+        // had water painted on it at runtime cannot be recovered, because the
+        // format never carried it. Zeroes mean "no surface water", which is what
+        // a v1 file says about itself -- it is a lossy but *honest* upgrade, not a
+        // guess.
         Some(MAP_HEADER_V1) => {
             validate_map_v1(&lines)?;
-            Ok(normalise_map(&lines))
+            // Bound to a name because the array is built inline and would
+            // otherwise be dropped before the borrow is used.
+            let dry: String = std::iter::repeat_n('0', MAP_CELLS).collect();
+            Ok(normalise_map_v2(&[MAP_HEADER_V2, lines[1], lines[2], &dry]))
         }
 
         // v0: the pre-header layout was the grid on line 1 and elevation on
@@ -135,7 +155,7 @@ pub fn migrate_map(data: &str) -> Result<String, MigrationError> {
             found: other.to_string(),
             reason: format!(
                 "no migration from this version; this build understands {:?} and older",
-                MAP_HEADER_V1
+                MAP_HEADER_V2
             ),
         }),
     }
@@ -143,8 +163,10 @@ pub fn migrate_map(data: &str) -> Result<String, MigrationError> {
 
 /// v0 -> v1: prepend the magic string that identifies the format.
 fn migrate_map_v0_to_v1(lines: &[&str]) -> Result<String, MigrationError> {
-    validate_map_v1(&[MAP_HEADER_V1, lines[0], lines[1]])?;
-    Ok(normalise_map(&[MAP_HEADER_V1, lines[0], lines[1]]))
+    // Upgraded to v1 first, then handed to the v1 -> v2 arm, so the water line
+    // is appended in one place rather than two that could drift.
+    let v1 = normalise_map_v1(&[MAP_HEADER_V1, lines[0], lines[1]]);
+    migrate_map(&v1)
 }
 
 /// Checks a v1 map's shape without changing it.
@@ -187,8 +209,34 @@ fn validate_map_v1(lines: &[&str]) -> Result<(), MigrationError> {
 /// idempotent: a file with a trailing newline or `\r\n` line endings comes out
 /// identical either way, so a checksum taken after migrating matches one taken
 /// before.
-fn normalise_map(lines: &[&str]) -> String {
+fn normalise_map_v1(lines: &[&str]) -> String {
     format!("{}\n{}\n{}\n", lines[0], lines[1], lines[2])
+}
+
+fn normalise_map_v2(lines: &[&str]) -> String {
+    format!("{}\n{}\n{}\n{}\n", lines[0], lines[1], lines[2], lines[3])
+}
+
+fn validate_map_v2(lines: &[&str]) -> Result<(), MigrationError> {
+    let shape = |reason: String| MigrationError {
+        kind: "map",
+        found: MAP_HEADER_V2.into(),
+        reason,
+    };
+    if lines.len() != 4 {
+        return Err(shape(format!(
+            "expected 4 lines (header, grid, elevation, water), got {}",
+            lines.len()
+        )));
+    }
+    validate_map_v1(&lines[..3])?;
+    if lines[3].len() != MAP_CELLS {
+        return Err(shape(format!(
+            "water must be {MAP_CELLS} cells, got {}",
+            lines[3].len()
+        )));
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -285,14 +333,24 @@ pub fn report(result: &Result<String, MigrationError>, path: &str) {
 mod tests {
     use super::*;
 
+    /// A fixture that matches what `save_map` actually writes.
     fn current_map() -> String {
         let grid = "0".repeat(MAP_CELLS);
+        let water = "0".repeat(MAP_CELLS);
         let elev: Vec<String> = (0..MAP_CELLS).map(|i| format!("{:.3}", i % 7)).collect();
-        format!("{MAP_HEADER_V1}\n{grid}\n{}\n", elev.join(","))
+        format!("{MAP_HEADER_V2}\n{grid}\n{}\n{water}\n", elev.join(","))
+    }
+
+    /// A v1 payload: the current one without the water line.
+    fn v1_map() -> String {
+        format!("{MAP_HEADER_V1}\n{}\n{}\n", "0".repeat(MAP_CELLS), {
+            let elev: Vec<String> = (0..MAP_CELLS).map(|i| format!("{:.3}", i % 7)).collect();
+            elev.join(",")
+        })
     }
 
     fn pre_header_map() -> String {
-        current_map()
+        v1_map()
             .lines()
             .skip(1)
             .map(str::to_string)
@@ -304,6 +362,24 @@ mod tests {
     fn a_current_map_migrates_to_itself() {
         let input = current_map();
         assert_eq!(migrate_map(&input).unwrap(), input);
+    }
+
+    #[test]
+    fn a_v1_map_gains_an_empty_water_line() {
+        // The arm that matters for existing work: an author's map keeps its grid
+        // and elevation and gains a water mask of zeroes.
+        let upgraded = migrate_map(&v1_map()).unwrap();
+        assert_eq!(upgraded.lines().next().unwrap(), MAP_HEADER_V2);
+        let lines: Vec<&str> = upgraded.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[3], "0".repeat(MAP_CELLS));
+
+        // Grid and elevation must survive untouched, or the migration is not a
+        // migration.
+        let source = v1_map();
+        let original: Vec<&str> = source.lines().collect();
+        assert_eq!(lines[1], original[1]);
+        assert_eq!(lines[2], original[2]);
     }
 
     #[test]
@@ -321,7 +397,7 @@ mod tests {
         // all is exactly what the header was added to prevent, and the
         // migration is the only way such a file can still be loaded.
         let upgraded = migrate_map(&pre_header_map()).unwrap();
-        assert_eq!(upgraded.lines().next().unwrap(), MAP_HEADER_V1);
+        assert_eq!(upgraded.lines().next().unwrap(), MAP_HEADER_V2);
         assert_eq!(migrate_map(&upgraded).unwrap(), upgraded);
     }
 
@@ -357,7 +433,7 @@ mod tests {
 
     #[test]
     fn an_unknown_map_version_names_itself() {
-        let future = current_map().replacen(MAP_HEADER_V1, "RTSMAP9", 1);
+        let future = current_map().replacen(MAP_HEADER_V2, "RTSMAP9", 1);
         let err = migrate_map(&future).unwrap_err();
         assert!(err.found.contains("RTSMAP9"), "got {}", err.found);
         assert!(err.reason.contains("no migration"), "got {}", err.reason);

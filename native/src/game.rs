@@ -9,10 +9,18 @@ pub const MAP_SIZE: usize = 20;
 /// Alliance ID for player-owned entities.
 pub const PLAYER_ALLIANCE: u8 = 0;
 
-/// Magic prefix for `.rtsmap` payloads. Chosen so a stale or foreign file is
-/// rejected with a clear error rather than silently reinterpreted. Mirrored by
-/// `MapPayload.header` in `app/lib/src/map_payload.dart`.
-pub const MAP_FORMAT_HEADER: &str = "RTSMAP1";
+/// Magic prefix for the current `.rtsmap` payload. Chosen so a stale or foreign
+/// file is rejected with a clear error rather than silently reinterpreted.
+/// Mirrored by `MapPayload.header` in `app/lib/src/map_payload.dart`.
+pub const MAP_FORMAT_HEADER: &str = "RTSMAP2";
+
+/// The header immediately before [MAP_FORMAT_HEADER].
+///
+/// Still *readable*, deliberately. `RTSMAP2` added the water mask as a fourth
+/// line, so a v1 file is a v2 file with an all-false mask appended -- there is
+/// nothing in it that cannot be represented. Refusing it would only push authors
+/// to run `rts migrate` before they could open work they already had.
+pub const MAP_FORMAT_HEADER_V1: &str = "RTSMAP1";
 
 #[derive(Clone)]
 pub struct FlowField {
@@ -1888,6 +1896,15 @@ impl GameState {
             }
         }
         s.push_str(&elevs.join(","));
+        s.push('\n');
+        // Water last, so the format grew by appending rather than by inserting.
+        // Any reader that already handles v1 reads the first three lines and
+        // ignores the rest, which is the property worth paying for.
+        for y in 0..MAP_SIZE {
+            for x in 0..MAP_SIZE {
+                s.push(if self.map.water[x][y] { '1' } else { '0' });
+            }
+        }
         // Trailing newline so the file is a well-formed text file and git stops
         // reporting "no newline at end of file" on every map edit. The
         // migration command normalises to exactly this shape, which is what
@@ -1896,25 +1913,53 @@ impl GameState {
         s
     }
 
-    /// Parses a `.rtsmap` payload. Only `MAP_FORMAT_HEADER` is accepted; anything
-    /// else is rejected outright so callers never operate on a half-understood map.
+    /// Parses a `.rtsmap` payload.
+    ///
+    /// Accepts the current header and the one before it. `RTSMAP2` only appended
+    /// the water mask, so a `RTSMAP1` payload is fully representable and loads as
+    /// a map with no surface water -- there is nothing to guess at. Anything older
+    /// or unlabelled is rejected outright, so callers never operate on a
+    /// half-understood map; `rts migrate` is the path for those.
     pub fn load_map(&mut self, data: &str) -> bool {
-        let lines: Vec<&str> = data.lines().collect();
-        if lines.len() != 3 {
-            log::error!(
-                "load_map: expected 3 lines (header, grid, elevation), got {}",
-                lines.len()
-            );
-            return false;
+        let mut lines: Vec<&str> = data.lines().collect();
+        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.pop();
         }
-        if lines[0].trim() != MAP_FORMAT_HEADER {
-            log::error!(
-                "load_map: bad header {:?}, expected {:?}",
-                lines[0].trim(),
-                MAP_FORMAT_HEADER
-            );
-            return false;
-        }
+
+        let header = lines.first().copied().unwrap_or("").trim();
+        let water_part: Option<&str> = match header {
+            MAP_FORMAT_HEADER => {
+                if lines.len() != 4 {
+                    log::error!(
+                        "load_map: {} expects 4 lines (header, grid, elevation, water), got {}",
+                        MAP_FORMAT_HEADER,
+                        lines.len()
+                    );
+                    return false;
+                }
+                lines.get(3).copied()
+            }
+            MAP_FORMAT_HEADER_V1 => {
+                if lines.len() != 3 {
+                    log::error!(
+                        "load_map: {} expects 3 lines (header, grid, elevation), got {}",
+                        MAP_FORMAT_HEADER_V1,
+                        lines.len()
+                    );
+                    return false;
+                }
+                None
+            }
+            other => {
+                log::error!(
+                    "load_map: bad header {:?}, expected {:?} or {:?}",
+                    other,
+                    MAP_FORMAT_HEADER,
+                    MAP_FORMAT_HEADER_V1
+                );
+                return false;
+            }
+        };
 
         let grid_part = lines[1];
         let elev_part = lines[2];
@@ -1956,6 +2001,35 @@ impl GameState {
                         );
                         return false;
                     }
+                }
+            }
+        }
+
+        // Water is cleared before it is set, so loading a `RTSMAP1` map over one
+        // that had water leaves none behind. Parsing straight into the field
+        // without clearing would let an old file inherit a previous map's water.
+        self.map.water = [[false; MAP_SIZE]; MAP_SIZE];
+        if let Some(part) = water_part {
+            if part.len() != MAP_SIZE * MAP_SIZE {
+                log::error!(
+                    "load_map: water must be {} cells, got {}",
+                    MAP_SIZE * MAP_SIZE,
+                    part.len()
+                );
+                return false;
+            }
+            let water_chars: Vec<char> = part.chars().collect();
+            for y in 0..MAP_SIZE {
+                for x in 0..MAP_SIZE {
+                    let c = water_chars[y * MAP_SIZE + x];
+                    if c != '0' && c != '1' {
+                        log::error!(
+                            "load_map: water cell ({x},{y}) is {:?}, expected '0' or '1'",
+                            c
+                        );
+                        return false;
+                    }
+                    self.map.water[x][y] = c == '1';
                 }
             }
         }

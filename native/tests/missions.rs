@@ -682,7 +682,15 @@ fn migration_of_a_real_map_round_trips() {
     assert_eq!(migrated, original, "a current map must migrate to itself");
 
     // The pre-header layout the v0 arm handles.
-    let pre_header: String = original.lines().skip(1).map(|l| format!("{l}\n")).collect();
+    // Grid and elevation only. The v0 layout predates the water line, so taking
+    // every line after the header would hand the migrator three data lines and a
+    // v0 payload it is right to refuse.
+    let pre_header: String = original
+        .lines()
+        .skip(1)
+        .take(2)
+        .map(|l| format!("{l}\n"))
+        .collect();
     let upgraded = native::migrations::migrate_map(&pre_header).expect("v0 upgrades");
     assert_eq!(
         upgraded, original,

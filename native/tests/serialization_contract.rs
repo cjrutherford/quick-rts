@@ -5,7 +5,7 @@
 //! consumer read them as row-major, so the two representations of a map
 //! disagreed and nothing detected it.
 
-use native::game::{GameState, MAP_FORMAT_HEADER, MAP_SIZE};
+use native::game::{GameState, MAP_FORMAT_HEADER, MAP_FORMAT_HEADER_V1, MAP_SIZE};
 
 /// Row-major means index == y * MAP_SIZE + x.
 #[test]
@@ -74,7 +74,11 @@ fn accessors_and_save_map_agree() {
     let saved = game.save_map();
     let lines: Vec<&str> = saved.lines().collect();
 
-    assert_eq!(lines.len(), 3, "payload must be header/grid/elevations");
+    assert_eq!(
+        lines.len(),
+        4,
+        "payload must be header/grid/elevations/water"
+    );
     assert_eq!(lines[0], MAP_FORMAT_HEADER);
 
     let saved_grid: Vec<bool> = lines[1].chars().map(|c| c == '1').collect();
@@ -165,6 +169,70 @@ fn load_map_rejects_malformed_payloads() {
         !game.load_map(&bad_elev),
         "non-numeric elevation must be rejected"
     );
+}
+
+/// The Dart model and the Rust engine both claim to own the format header.
+/// Nothing stopped them drifting, and a drift here would show up as the editor
+/// rejecting every map the engine writes -- the same class of bug as the
+/// whitespace-vs-comma validator that rejected every real map.
+#[test]
+fn the_dart_payload_knows_the_same_header_as_the_engine() {
+    let dart = include_str!("../../app/lib/src/map_payload.dart");
+    let declared = format!("static const String header = '{MAP_FORMAT_HEADER}';");
+    assert!(
+        dart.contains(&declared),
+        "MapPayload.header must be '{MAP_FORMAT_HEADER}' to match MAP_FORMAT_HEADER; \
+         the Dart source no longer declares it that way"
+    );
+    // And the previous header must stay declared, because `load_map` still reads
+    // it and the Dart parser has to agree about which files are openable.
+    assert!(
+        dart.contains(&format!(
+            "static const String previousHeader = '{MAP_FORMAT_HEADER_V1}';"
+        )),
+        "MapPayload.previousHeader must be '{MAP_FORMAT_HEADER_V1}'"
+    );
+}
+
+/// Water survives a save/load round trip, which is the entire point of adding it
+/// to the format.
+#[test]
+fn water_survives_a_save_and_load_round_trip() {
+    let mut game = GameState::new();
+    game.paint_water(0.44, 0.31, 0.25, true);
+    let saved = game.save_map();
+
+    let mut reloaded = GameState::new();
+    assert!(reloaded.load_map(&saved), "a freshly saved map must load");
+    assert_eq!(
+        reloaded.map.water, game.map.water,
+        "the water mask must survive the round trip"
+    );
+    assert!(
+        reloaded.map.water.iter().flatten().any(|w| *w),
+        "the fixture should actually have water in it, or this test proves nothing"
+    );
+}
+
+/// A `RTSMAP1` payload loads as a map with no water, rather than being refused.
+#[test]
+fn a_previous_version_map_loads_as_dry() {
+    let mut game = GameState::new();
+    game.paint_water(0.44, 0.31, 0.25, true);
+    let saved = game.save_map();
+    let lines: Vec<&str> = saved.lines().collect();
+    let as_v1 = format!("{MAP_FORMAT_HEADER_V1}\n{}\n{}\n", lines[1], lines[2]);
+
+    let mut reloaded = GameState::new();
+    assert!(
+        reloaded.load_map(&as_v1),
+        "an older map must still open; refusing it would strand existing work"
+    );
+    assert!(
+        reloaded.map.water.iter().flatten().all(|w| !*w),
+        "a map with no water line must load with no water, not inherit any"
+    );
+    assert_eq!(reloaded.map.grid, game.map.grid, "the grid must survive");
 }
 
 #[test]

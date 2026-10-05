@@ -354,10 +354,30 @@ async function main() {
       pass('grid serialises 400 row-major cells');
     }
 
-    if (result.mapFormat !== 'RTSMAP1') {
-      fail(`unexpected map format header ${result.mapFormat}`);
+    // Read the header out of the Dart source rather than repeating it here.
+    //
+    // This check used to hardcode `RTSMAP1` and correctly failed the moment the
+    // format grew a water line -- which is the guard working, but it also means
+    // every format bump has to touch this file by hand. Deriving it from the one
+    // declaration that owns the header cannot drift, and the Rust contract test
+    // `the_dart_payload_knows_the_same_header_as_the_engine` asserts the same
+    // relationship from the other side.
+    const dartPayload = readFileSync(
+      resolve(REPO, 'app/lib/src/map_payload.dart'),
+      'utf8',
+    );
+    const declaredHeader = /static const String header = '([^']+)'/.exec(
+      dartPayload,
+    )?.[1];
+    if (!declaredHeader) {
+      fail('could not read the map header from app/lib/src/map_payload.dart');
+    } else if (result.mapFormat !== declaredHeader) {
+      fail(
+        `map payload header ${result.mapFormat} does not match ` +
+          `MapPayload.header ${declaredHeader}`,
+      );
     } else {
-      pass('map payload carries the RTSMAP1 header');
+      pass(`map payload carries the ${declaredHeader} header`);
     }
 
     // --- Slice 4 economy -------------------------------------------------
