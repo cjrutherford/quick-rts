@@ -963,36 +963,58 @@ pub fn probe_webgpu() -> js_sys::Promise {
     promise
 }
 
-/// Ask for an adapter and record what came back.
+/// Ask for an adapter (WebGPU first, then WebGL2 fallback) and record what came back.
 #[cfg(target_arch = "wasm32")]
 async fn run_webgpu_probe() {
+    let webgl2 = has_webgl2_context();
+
     let Some(gpu) = navigator_gpu() else {
-        store_probe(false, false, false, "");
+        if webgl2 {
+            store_probe(false, true, true, "webgl2");
+        } else {
+            store_probe(false, false, false, "");
+        }
         return;
     };
     let Ok(call) = js_sys::Reflect::get(&gpu, &JsValue::from_str("requestAdapter")) else {
-        store_probe(true, false, false, "");
+        if webgl2 {
+            store_probe(true, true, true, "webgl2");
+        } else {
+            store_probe(true, false, false, "");
+        }
         return;
     };
     let Ok(call) = call.dyn_into::<js_sys::Function>() else {
-        store_probe(true, false, false, "");
+        if webgl2 {
+            store_probe(true, true, true, "webgl2");
+        } else {
+            store_probe(true, false, false, "");
+        }
         return;
     };
     let Ok(request) = call.call0(&gpu) else {
-        store_probe(true, false, false, "");
+        if webgl2 {
+            store_probe(true, true, true, "webgl2");
+        } else {
+            store_probe(true, false, false, "");
+        }
         return;
     };
 
     // `forceFallbackAdapter` is deliberately not passed. Measured on an unflagged
-    // browser it returns null exactly as the default call does, so there is no
-    // software path to fall back to and asking would only suggest one exists.
+    // browser it returns null exactly as the default call does; when WebGPU
+    // yields no adapter we fall back cleanly to WebGL2 instead.
     let adapter = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&request))
         .await
         .ok()
         .filter(|v| v.is_object());
 
     let Some(adapter) = adapter else {
-        store_probe(true, false, false, "");
+        if webgl2 {
+            store_probe(true, true, true, "webgl2");
+        } else {
+            store_probe(true, false, false, "");
+        }
         return;
     };
 
@@ -1011,6 +1033,22 @@ async fn run_webgpu_probe() {
         .and_then(|v| v.as_string())
         .unwrap_or_default();
     store_probe(true, true, fallback, &vendor);
+}
+
+/// Returns `true` when the browser can create a WebGL2 rendering context on a
+/// detached `<canvas>`, proving the WebGL2 fallback renderer can start.
+#[cfg(target_arch = "wasm32")]
+fn has_webgl2_context() -> bool {
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+        return false;
+    };
+    let Ok(canvas) = document.create_element("canvas").and_then(|el| {
+        el.dyn_into::<web_sys::HtmlCanvasElement>()
+            .map_err(Into::into)
+    }) else {
+        return false;
+    };
+    canvas.get_context("webgl2").ok().flatten().is_some()
 }
 
 /// `navigator.gpu`, or `None` when WebGPU is not exposed at all.
@@ -1083,12 +1121,19 @@ fn store_probe(exposed: bool, adapter: bool, fallback: bool, vendor: &str) {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(js_name = rendererStatus)]
 pub fn renderer_status() -> String {
-    let ready = BROWSER_RENDERER.with(|r| r.borrow().is_some());
+    let (ready, backend) = BROWSER_RENDERER.with(|r| {
+        let guard = r.borrow();
+        match guard.as_ref() {
+            Some(renderer) => (true, renderer.backend_name()),
+            None => (false, ""),
+        }
+    });
     let detail = BROWSER_RENDERER_ERROR.with(|e| e.borrow().clone());
     // Hand-rolled JSON, as elsewhere in this file.
     format!(
-        "{{\"ready\":{},\"detail\":\"{}\"}}",
+        "{{\"ready\":{},\"backend\":\"{}\",\"detail\":\"{}\"}}",
         ready,
+        backend,
         detail.replace('\\', "/").replace('"', "'")
     )
 }

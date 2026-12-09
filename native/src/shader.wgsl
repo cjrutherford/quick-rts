@@ -1,15 +1,22 @@
 // Quick-RTS forward renderer.
 //
-// Primitives are drawn instanced: one storage buffer holds every per-draw
-// transform for the frame, and the vertex shader indexes it by
-// `instance_index`. Per-draw uniform buffer rewrites are not used, because
-// queue writes are ordered ahead of command-buffer submission and would make
-// every draw observe only the final value.
+// Primitives are drawn instanced via a `VertexStepMode::Instance` vertex buffer
+// so the exact same WGSL runs on WebGPU, Vulkan, Metal, DX12, GLES, and WebGL2
+// (WebGL2 has no vertex-stage storage buffers). Per-draw uniform buffer rewrites
+// are not used, because queue writes are ordered ahead of command-buffer
+// submission and would make every draw observe only the final value.
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) tex_coords: vec2<f32>,
+};
+
+// Layout must match `InstanceData` in renderer.rs (64 bytes, stride 64).
+struct InstanceInput {
+    @location(3) pos_scale: vec4<f32>,
+    @location(4) color_type: vec4<f32>,
+    @location(5) normal_walk: vec4<f32>,
 };
 
 struct VertexOutput {
@@ -42,22 +49,9 @@ struct Globals {
     view_extent: vec4<f32>,
 };
 
-// Layout must match `InstanceData` in renderer.rs (64 bytes).
-struct InstanceData {
-    pos: vec3<f32>,
-    scale: f32,
-    color: vec3<f32>,
-    render_type: f32,
-    normal: vec3<f32>,
-    walkable: f32,
-    _pad: vec4<f32>,
-};
-
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var fog_sampler: sampler;
 @group(0) @binding(2) var fog_tex: texture_2d<f32>;
-
-@group(1) @binding(0) var<storage, read> instances: array<InstanceData>;
 
 // The unit skin atlas: every mesh kind owns a cell in one shared texture.
 //
@@ -65,8 +59,8 @@ struct InstanceData {
 // is drawn from the same bind group -- switching textures per mesh would mean a
 // bind group change per draw call, and the instanced draw is the thing that
 // keeps a hundred units at one draw each.
-@group(2) @binding(0) var skin_sampler: sampler;
-@group(2) @binding(1) var skin_atlas: texture_2d<f32>;
+@group(1) @binding(0) var skin_sampler: sampler;
+@group(1) @binding(1) var skin_atlas: texture_2d<f32>;
 
 const RT_MESH: f32 = 0.0;
 const RT_RING: f32 = 1.0;
@@ -202,38 +196,43 @@ fn rock_colour(base: vec3<f32>, slope: f32, grit: f32) -> vec3<f32> {
 // motion, and fog.
 
 @vertex
-fn vs_main(model: VertexInput, @builtin(instance_index) index: u32) -> VertexOutput {
-    let inst = instances[index];
+fn vs_main(model: VertexInput, inst: InstanceInput) -> VertexOutput {
+    let inst_pos = inst.pos_scale.xyz;
+    let inst_scale = inst.pos_scale.w;
+    let inst_color = inst.color_type.xyz;
+    let inst_render_type = inst.color_type.w;
+    let inst_normal = inst.normal_walk.xyz;
+    let inst_walkable = inst.normal_walk.w;
     var out: VertexOutput;
 
     var world_pos: vec3<f32>;
     var world_normal: vec3<f32> = model.normal;
-    if (inst.render_type == RT_TRACER) {
+    if (inst_render_type == RT_TRACER) {
         // Orient the quad along the bolt's XY travel direction so `local_xy.x`
-        // runs tail->head (half-length in `inst.normal.z`) and `local_xy.y`
-        // spans its glowing width (`inst.scale`).
-        let raw_dir = inst.normal.xy;
+        // runs tail->head (half-length in `inst_normal.z`) and `local_xy.y`
+        // spans its glowing width (`inst_scale`).
+        let raw_dir = inst_normal.xy;
         let dir_len = max(length(raw_dir), 0.0001);
         let fwd = raw_dir / dir_len;
         let right = vec2<f32>(-fwd.y, fwd.x);
-        let half_len = inst.normal.z;
-        let offset_xy = fwd * (model.position.x * half_len) + right * (model.position.y * inst.scale);
+        let half_len = inst_normal.z;
+        let offset_xy = fwd * (model.position.x * half_len) + right * (model.position.y * inst_scale);
         world_pos = vec3<f32>(
-            inst.pos.x + offset_xy.x,
-            inst.pos.y + offset_xy.y,
-            inst.pos.z + model.position.z
+            inst_pos.x + offset_xy.x,
+            inst_pos.y + offset_xy.y,
+            inst_pos.z + model.position.z
         );
-    } else if (inst.render_type == RT_MESH) {
-        // Rotate unit meshes around Z by facing `(cos, sin)` carried in `inst.normal.xy`.
-        let fl = length(inst.normal.xy);
-        let cf = select(1.0, inst.normal.x / max(fl, 0.0001), fl > 0.01);
-        let sf = select(0.0, inst.normal.y / max(fl, 0.0001), fl > 0.01);
+    } else if (inst_render_type == RT_MESH) {
+        // Rotate unit meshes around Z by facing `(cos, sin)` carried in `inst_normal.xy`.
+        let fl = length(inst_normal.xy);
+        let cf = select(1.0, inst_normal.x / max(fl, 0.0001), fl > 0.01);
+        let sf = select(0.0, inst_normal.y / max(fl, 0.0001), fl > 0.01);
         let rx = model.position.x * cf - model.position.y * sf;
         let ry = model.position.x * sf + model.position.y * cf;
         world_pos = vec3<f32>(
-            rx * inst.scale + inst.pos.x,
-            ry * inst.scale + inst.pos.y,
-            model.position.z * inst.scale + inst.pos.z
+            rx * inst_scale + inst_pos.x,
+            ry * inst_scale + inst_pos.y,
+            model.position.z * inst_scale + inst_pos.z
         );
         world_normal = vec3<f32>(
             model.normal.x * cf - model.normal.y * sf,
@@ -242,25 +241,25 @@ fn vs_main(model: VertexInput, @builtin(instance_index) index: u32) -> VertexOut
         );
     } else {
         world_pos = vec3<f32>(
-            model.position.x * inst.scale + inst.pos.x,
-            model.position.y * inst.scale + inst.pos.y,
-            model.position.z * inst.scale + inst.pos.z
+            model.position.x * inst_scale + inst_pos.x,
+            model.position.y * inst_scale + inst_pos.y,
+            model.position.z * inst_scale + inst_pos.z
         );
     }
 
     out.clip_position = globals.view_proj * vec4<f32>(world_pos, 1.0);
     out.local_xy = model.position.xy;
     out.uv = model.tex_coords;
-    out.render_type = inst.render_type;
+    out.render_type = inst_render_type;
     out.normal = world_normal;
     out.world_pos = world_pos;
-    out.is_water = inst.walkable;
+    out.is_water = inst_walkable;
 
-    if (inst.render_type == RT_TERRAIN) {
-        let diffuse = clamp(dot(normalize(inst.normal), LIGHT_DIR), 0.38, 1.0);
-        out.color = inst.color * diffuse;
+    if (inst_render_type == RT_TERRAIN) {
+        let diffuse = clamp(dot(normalize(inst_normal), LIGHT_DIR), 0.38, 1.0);
+        out.color = inst_color * diffuse;
     } else {
-        out.color = inst.color;
+        out.color = inst_color;
     }
 
     return out;

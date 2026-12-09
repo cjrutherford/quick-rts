@@ -313,13 +313,16 @@ pub struct Renderer {
     started_at_secs: f64,
     globals_bind_group: wgpu::BindGroup,
     instance_buffer: wgpu::Buffer,
-    instance_bind_group: wgpu::BindGroup,
-    /// Group 2: the sampler and view for the shared unit skin atlas.
+    /// Group 1: the sampler and view for the shared unit skin atlas.
     ///
     /// Held for the renderer's lifetime because every pass binds it. The atlas
     /// texture itself is kept alive by the view, and the sampler by the bind
     /// group, so neither needs a field.
     skin_bind_group: wgpu::BindGroup,
+    /// Active graphics backend name (e.g. `"webgpu"`, `"webgl2"`, `"vulkan"`).
+    backend_name: &'static str,
+    /// True when running on a CPU software rasteriser (e.g. Mesa lavapipe in CI).
+    is_software_adapter: bool,
     /// Present target, when rendering straight to the browser's canvas.
     ///
     /// `None` on the desktop and in the readback path, which render to
@@ -1115,71 +1118,202 @@ fn create_render_targets(
 
 impl Renderer {
     pub async fn new(width: u32, height: u32) -> anyhow::Result<Self> {
-        Self::new_with_surface(width, height, None).await
+        #[cfg(target_arch = "wasm32")]
+        {
+            stage(1);
+            // 1. Prefer native WebGPU when the browser exposes a working adapter.
+            let webgpu_instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::BROWSER_WEBGPU,
+                ..Default::default()
+            });
+            stage(2);
+            web_sys::console::log_1(&wasm_bindgen::JsValue::from_str(
+                "[rts spike] request_adapter: trying WebGPU first (surface=None)",
+            ));
+            if let Some(adapter) = webgpu_instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    force_fallback_adapter: false,
+                    compatible_surface: None,
+                })
+                .await
+            {
+                return Self::init_from_adapter(width, height, adapter, None).await;
+            }
+
+            // 2. Fall back to WebGL2 (zero flags required on Linux Chrome, Firefox, Safari).
+            // WebGL2 contexts only exist on an HTMLCanvasElement, so allocate a
+            // detached offscreen canvas to host the GL surface.
+            web_sys::console::log_1(&wasm_bindgen::JsValue::from_str(
+                "[rts spike] WebGPU adapter unavailable; falling back to WebGL2",
+            ));
+            let canvas = Self::create_offscreen_canvas(width, height)?;
+            let gl_instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::GL,
+                ..Default::default()
+            });
+            let surface = gl_instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas))?;
+            let adapter = gl_instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    force_fallback_adapter: false,
+                    compatible_surface: Some(&surface),
+                })
+                .await
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Failed to find a suitable WebGPU or WebGL2 GPU adapter")
+                })?;
+            Self::init_from_adapter(width, height, adapter, Some(surface)).await
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            stage(1);
+            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::PRIMARY | wgpu::Backends::GL,
+                ..Default::default()
+            });
+            stage(2);
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    force_fallback_adapter: false,
+                    compatible_surface: None,
+                })
+                .await
+                .ok_or_else(|| anyhow::anyhow!("Failed to find a suitable GPU adapter"))?;
+            Self::init_from_adapter(width, height, adapter, None).await
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn create_offscreen_canvas(
+        width: u32,
+        height: u32,
+    ) -> anyhow::Result<web_sys::HtmlCanvasElement> {
+        use wasm_bindgen::JsCast;
+        let document = web_sys::window()
+            .and_then(|w| w.document())
+            .ok_or_else(|| anyhow::anyhow!("no DOM document for WebGL2 fallback canvas"))?;
+        let canvas: web_sys::HtmlCanvasElement = document
+            .create_element("canvas")
+            .map_err(|e| anyhow::anyhow!("failed to create WebGL2 fallback canvas: {e:?}"))?
+            .dyn_into::<web_sys::HtmlCanvasElement>()
+            .map_err(|_| anyhow::anyhow!("created element is not an HtmlCanvasElement"))?;
+        canvas.set_width(width.max(1));
+        canvas.set_height(height.max(1));
+        Ok(canvas)
     }
 
     /// Builds a renderer that presents straight into a browser canvas.
     ///
     /// This is the zero-copy path: the compositor's own texture is the render
     /// target, so nothing is copied back to the CPU and there is no readback
-    /// round trip per frame. `None` gives the ordinary offscreen renderer.
+    /// round trip per frame. Tries WebGPU first and falls back to WebGL2 without
+    /// touching the canvas's WebGPU context when WebGPU has no adapter.
     #[cfg(target_arch = "wasm32")]
     pub async fn new_canvas(
         width: u32,
         height: u32,
         canvas: web_sys::HtmlCanvasElement,
     ) -> anyhow::Result<Self> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
-            ..Default::default()
-        });
-        let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas))?;
-        Self::new_with_surface(width, height, Some((instance, surface))).await
-    }
-
-    async fn new_with_surface(
-        width: u32,
-        height: u32,
-        surface: Option<(wgpu::Instance, wgpu::Surface<'static>)>,
-    ) -> anyhow::Result<Self> {
         stage(1);
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: if cfg!(target_arch = "wasm32") {
-                wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL
-            } else {
-                wgpu::Backends::PRIMARY | wgpu::Backends::GL
-            },
+        let webgpu_instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::BROWSER_WEBGPU,
             ..Default::default()
         });
-
         stage(2);
-        #[cfg(target_arch = "wasm32")]
-        web_sys::console::log_1(&wasm_bindgen::JsValue::from_str(
-            "[rts spike] request_adapter: power=high-performance, fallback=false, surface=None",
-        ));
-        let adapter = instance
+        // Probe WebGPU adapter *before* creating a WebGPU canvas surface: once
+        // `canvas.getContext("webgpu")` has been acquired on an HTMLCanvasElement,
+        // the browser permanently blocks `canvas.getContext("webgl2")` on it.
+        if webgpu_instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 force_fallback_adapter: false,
-                // A surface and an offscreen path ask for different adapters: the
-                // surface has to be one the browser can actually present to.
-                compatible_surface: surface.as_ref().map(|(_, s)| s),
+                compatible_surface: None,
             })
             .await
-            .ok_or_else(|| anyhow::anyhow!("Failed to find a suitable GPU adapter"))?;
+            .is_some()
+        {
+            let surface = webgpu_instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas))?;
+            if let Some(adapter) = webgpu_instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    force_fallback_adapter: false,
+                    compatible_surface: Some(&surface),
+                })
+                .await
+            {
+                return Self::init_from_adapter(width, height, adapter, Some(surface)).await;
+            }
+            return Err(anyhow::anyhow!(
+                "WebGPU adapter was present but incompatible with the target canvas"
+            ));
+        }
 
+        web_sys::console::log_1(&wasm_bindgen::JsValue::from_str(
+            "[rts spike] new_canvas: WebGPU unavailable; using WebGL2 surface",
+        ));
+        let gl_instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::GL,
+            ..Default::default()
+        });
+        let surface = gl_instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas))?;
+        let adapter = gl_instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: Some(&surface),
+            })
+            .await
+            .ok_or_else(|| {
+                anyhow::anyhow!("Failed to find a suitable WebGPU or WebGL2 canvas adapter")
+            })?;
+        Self::init_from_adapter(width, height, adapter, Some(surface)).await
+    }
+
+    async fn init_from_adapter(
+        width: u32,
+        height: u32,
+        adapter: wgpu::Adapter,
+        surface: Option<wgpu::Surface<'static>>,
+    ) -> anyhow::Result<Self> {
+        let adapter_info = adapter.get_info();
+        let is_software_adapter = adapter_info.device_type == wgpu::DeviceType::Cpu;
+        let backend_name: &'static str = match adapter_info.backend {
+            wgpu::Backend::BrowserWebGpu => "webgpu",
+            wgpu::Backend::Gl => {
+                if cfg!(target_arch = "wasm32") {
+                    "webgl2"
+                } else {
+                    "gles"
+                }
+            }
+            wgpu::Backend::Vulkan => "vulkan",
+            wgpu::Backend::Metal => "metal",
+            wgpu::Backend::Dx12 => "dx12",
+            wgpu::Backend::Empty => "empty",
+        };
         #[cfg(target_arch = "wasm32")]
         web_sys::console::log_1(&wasm_bindgen::JsValue::from_str(&format!(
-            "[rts spike] adapter OK: {:?}",
-            adapter.get_info()
+            "[rts spike] adapter OK ({backend_name}): {adapter_info:?}"
         )));
+
+        // Use WebGL2-compatible limits on GL/WebGL2 backends so downlevel
+        // contexts never fail device creation, while keeping full texture
+        // resolution offered by the adapter.
+        let required_limits = if adapter_info.backend == wgpu::Backend::Gl {
+            wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+        } else {
+            wgpu::Limits::default().using_resolution(adapter.limits())
+        };
+
         stage(3);
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: Some("Renderer Device"),
                     required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::default(),
+                    required_limits,
                     memory_hints: wgpu::MemoryHints::default(),
                 },
                 None,
@@ -1188,37 +1322,34 @@ impl Renderer {
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         stage(4);
 
-        // A browser surface dictates the colour format: wgpu will not render to a
-        // surface configured for a different one than the pipelines were built
-        // with. So when there is a surface, ask it; otherwise use the offscreen
-        // format we have always used.
-        //
-        // This is a real fidelity difference, not a detail: `Rgba8UnormSrgb`
-        // encodes to sRGB on write, and a plain `Bgra8Unorm` surface would not, so
-        // colours would come out washed. Worth settling properly in the cutover.
+        // Prefer an sRGB colour target so linear-space lighting encodes cleanly
+        // to sRGB on write, falling back to the surface's preferred format if
+        // sRGB isn't advertised by the browser/driver.
         let format = match &surface {
-            Some((_, s)) => *s
-                .get_capabilities(&adapter)
-                .formats
-                .first()
-                .ok_or_else(|| anyhow::anyhow!("the surface reports no supported formats"))?,
+            Some(s) => {
+                let caps = s.get_capabilities(&adapter);
+                caps.formats
+                    .iter()
+                    .copied()
+                    .find(|f| *f == TextureFormat::Rgba8UnormSrgb)
+                    .or_else(|| caps.formats.iter().copied().find(|f| f.is_srgb()))
+                    .or_else(|| caps.formats.first().copied())
+                    .ok_or_else(|| anyhow::anyhow!("the surface reports no supported formats"))?
+            }
             None => TextureFormat::Rgba8UnormSrgb,
         };
 
         let surface = match surface {
-            Some((_, s)) => {
+            Some(s) => {
                 s.configure(
                     &device,
                     &wgpu::SurfaceConfiguration {
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                         format,
-                        width,
-                        height,
+                        width: width.max(1),
+                        height: height.max(1),
                         // Fifo is the one present mode every browser supports.
                         present_mode: wgpu::PresentMode::Fifo,
-                        // Two frames in flight: the standard latency/throughput
-                        // trade, and what keeps the GPU busy while the CPU builds
-                        // the next frame.
                         desired_maximum_frame_latency: 2,
                         alpha_mode: wgpu::CompositeAlphaMode::Auto,
                         view_formats: vec![],
@@ -1342,43 +1473,19 @@ impl Renderer {
             ],
         });
 
-        // Read-only storage buffer of per-instance transforms for the frame.
+        // Instanced vertex buffer of per-instance transforms for the frame.
+        // Using `VERTEX` with `VertexStepMode::Instance` instead of a storage
+        // buffer makes the renderer run identically on WebGL2 and WebGPU.
         let instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Instance Buffer"),
             size: (MAX_INSTANCES * std::mem::size_of::<InstanceData>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
-        let instance_bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Instance Bind Group Layout"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-            });
-
-        let instance_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Instance Bind Group"),
-            layout: &instance_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: instance_buffer.as_entire_binding(),
-            }],
-        });
-
-        // Group 2: the unit skin atlas. Kept separate from globals and instances
-        // because it changes on a completely different cadence -- the atlas is
-        // built once at startup, the globals every frame -- and because a sampler
-        // is fragment-stage state while the other two are consumed by the vertex
-        // stage.
+        // Group 1: the unit skin atlas. Kept separate from globals because it
+        // changes on a completely different cadence -- the atlas is built once
+        // at startup, the globals every frame.
         let skin_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Skin Bind Group Layout"),
@@ -1501,11 +1608,7 @@ impl Renderer {
         let render_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Render Pipeline Layout"),
-                bind_group_layouts: &[
-                    &globals_bind_group_layout,
-                    &instance_bind_group_layout,
-                    &skin_bind_group_layout,
-                ],
+                bind_group_layouts: &[&globals_bind_group_layout, &skin_bind_group_layout],
                 push_constant_ranges: &[],
             });
 
@@ -1519,13 +1622,35 @@ impl Renderer {
             ],
         };
 
+        let instance_vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<InstanceData>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 3,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: 16,
+                    shader_location: 4,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: 32,
+                    shader_location: 5,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+            ],
+        };
+
         let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Render Pipeline"),
             layout: Some(&render_pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: std::slice::from_ref(&vertex_layout),
+                buffers: &[vertex_layout.clone(), instance_vertex_layout.clone()],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -1562,7 +1687,7 @@ impl Renderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[vertex_layout],
+                buffers: &[vertex_layout, instance_vertex_layout],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -1678,8 +1803,9 @@ impl Renderer {
             started_at_secs: now_seconds(),
             globals_bind_group,
             instance_buffer,
-            instance_bind_group,
             skin_bind_group,
+            backend_name,
+            is_software_adapter,
             targets: std::sync::RwLock::new(RenderTargets {
                 width,
                 height,
@@ -1699,6 +1825,16 @@ impl Renderer {
             terrain_props: std::sync::Mutex::new(Vec::new()),
             terrain_hash: std::sync::Mutex::new(None),
         })
+    }
+
+    /// Active graphics backend name (e.g. `"webgpu"`, `"webgl2"`, `"vulkan"`).
+    pub fn backend_name(&self) -> &'static str {
+        self.backend_name
+    }
+
+    /// True when the renderer is running on a CPU software rasteriser (e.g. lavapipe).
+    pub fn is_software_adapter(&self) -> bool {
+        self.is_software_adapter
     }
 
     /// Current offscreen/surface dimensions in pixels.
@@ -2535,38 +2671,50 @@ impl Renderer {
 
             let quad_slot = crate::meshes::MeshKind::Quad as usize;
             let _ = w.kind_label(0);
+            let inst_stride = std::mem::size_of::<InstanceData>() as u64;
 
             // 1b. Ground contact shadows (alpha-blended directly onto terrain, under units).
+            // Slicing the instanced vertex buffer at `first * stride` and drawing `0..count`
+            // keeps `first_instance == 0`, which WebGL2 requires (`glDrawElementsInstanced`
+            // has no base-instance parameter).
             if shadows_end > 0
                 && let Some((start, _)) = ranges[quad_slot]
             {
                 render_pass.set_pipeline(&self.vfx_pipeline);
                 render_pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                render_pass.set_bind_group(1, &self.instance_bind_group, &[]);
-                render_pass.set_bind_group(2, &self.skin_bind_group, &[]);
+                render_pass.set_bind_group(1, &self.skin_bind_group, &[]);
                 render_pass.set_vertex_buffer(0, self.quad_vertex_buffer.slice(..));
+                render_pass.set_vertex_buffer(
+                    1,
+                    self.instance_buffer.slice((start as u64 * inst_stride)..),
+                );
                 render_pass
                     .set_index_buffer(self.quad_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                render_pass.draw_indexed(0..6, 0, start..start + shadows_end);
+                render_pass.draw_indexed(0..6, 0, 0..shadows_end);
             }
 
             // 2. Opaque overlays (rings, waypoint dots) & 3D unit/structure/resource meshes.
             render_pass.set_pipeline(&self.render_pipeline);
             render_pass.set_bind_group(0, &self.globals_bind_group, &[]);
-            render_pass.set_bind_group(1, &self.instance_bind_group, &[]);
             // The atlas is bound once per pass, not once per mesh: every UV already
             // addresses its own cell, so the draws below all read the same texture.
-            render_pass.set_bind_group(2, &self.skin_bind_group, &[]);
+            render_pass.set_bind_group(1, &self.skin_bind_group, &[]);
 
             if let Some((start, _)) = ranges[quad_slot] {
                 render_pass.set_vertex_buffer(0, self.quad_vertex_buffer.slice(..));
                 render_pass
                     .set_index_buffer(self.quad_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 if rings_end > shadows_end {
-                    render_pass.draw_indexed(0..6, 0, start + shadows_end..start + rings_end);
+                    let first = (start + shadows_end) as u64;
+                    render_pass
+                        .set_vertex_buffer(1, self.instance_buffer.slice((first * inst_stride)..));
+                    render_pass.draw_indexed(0..6, 0, 0..(rings_end - shadows_end));
                 }
                 if dots_end > rings_end {
-                    render_pass.draw_indexed(0..6, 0, start + rings_end..start + dots_end);
+                    let first = (start + rings_end) as u64;
+                    render_pass
+                        .set_vertex_buffer(1, self.instance_buffer.slice((first * inst_stride)..));
+                    render_pass.draw_indexed(0..6, 0, 0..(dots_end - rings_end));
                 }
             }
 
@@ -2582,23 +2730,29 @@ impl Renderer {
                     continue;
                 }
                 render_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                render_pass.set_vertex_buffer(
+                    1,
+                    self.instance_buffer.slice((start as u64 * inst_stride)..),
+                );
                 render_pass
                     .set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                render_pass.draw_indexed(0..mesh.index_count, 0, start..start + count);
+                render_pass.draw_indexed(0..mesh.index_count, 0, 0..count);
             }
 
             // 3. Alpha-blended combat VFX (glowing projectile tracers & impact flashes).
             if vfx_end > dots_end
                 && let Some((start, _)) = ranges[quad_slot]
             {
+                let first = (start + dots_end) as u64;
                 render_pass.set_pipeline(&self.vfx_pipeline);
                 render_pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                render_pass.set_bind_group(1, &self.instance_bind_group, &[]);
-                render_pass.set_bind_group(2, &self.skin_bind_group, &[]);
+                render_pass.set_bind_group(1, &self.skin_bind_group, &[]);
                 render_pass.set_vertex_buffer(0, self.quad_vertex_buffer.slice(..));
                 render_pass
+                    .set_vertex_buffer(1, self.instance_buffer.slice((first * inst_stride)..));
+                render_pass
                     .set_index_buffer(self.quad_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                render_pass.draw_indexed(0..6, 0, start + dots_end..start + vfx_end);
+                render_pass.draw_indexed(0..6, 0, 0..(vfx_end - dots_end));
             }
         }
         drop(targets_guard);

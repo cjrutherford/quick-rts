@@ -38,11 +38,12 @@ const DEV_PORT = 10899;
 const LAUNCH_TIMEOUT_MS = 45_000;
 
 function parseArgs(argv) {
-  const args = { url: null, skipBuild: false, headful: false };
+  const args = { url: null, skipBuild: false, headful: false, webgl2: false };
   for (let i = 2; i < argv.length; i++) {
     if (argv[i] === '--url') args.url = argv[++i];
     else if (argv[i] === '--skip-build') args.skipBuild = true;
     else if (argv[i] === '--headful') args.headful = true;
+    else if (argv[i] === '--webgl2') args.webgl2 = true;
   }
   return args;
 }
@@ -233,16 +234,11 @@ async function main() {
       '--no-sandbox',
       '--disable-gpu-sandbox',
       // WebGPU is what wgpu requests first on the web, and Dawn's Linux backend
-      // is Vulkan. Without these the adapter request finds nothing.
-      //
-      // Note what is deliberately *absent*: `--use-angle=swiftshader`. It was here
-      // to make WebGL reliable in CI, and it forces software rendering for the
-      // whole browser -- which is why the first spike run reported "no suitable
-      // GPU adapter" on a machine with an RX 6600 XT sitting right there. A
-      // forced software path is the wrong tool for measuring hardware WebGPU.
-      '--enable-unsafe-webgpu',
-      '--enable-features=Vulkan',
-      '--use-vulkan',
+      // is Vulkan. Pass `--webgl2` to launch completely unflagged Chrome (no
+      // WebGPU/Vulkan flags) and verify the automatic WebGL2 fallback path.
+      ...(args.webgl2
+        ? []
+        : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan']),
       // Last-resort software fallback for machines with no GPU at all. Keeping it
       // behind a flag means it is opt-in, so a run on real hardware never
       // silently reports the software path's numbers.
@@ -1135,6 +1131,19 @@ async function main() {
         'the app gets a full RGBA frame from the engine (' +
           appFrame.bytes + ' bytes)',
       );
+      if (args.webgl2) {
+        let parsedStatus = null;
+        try {
+          parsedStatus = JSON.parse(appFrame.status);
+        } catch {}
+        if (parsedStatus?.backend === 'webgl2') {
+          pass('unflagged Chrome automatically fell back to WebGL2 (backend: webgl2)');
+        } else {
+          fail(
+            '--webgl2 mode expected renderer backend "webgl2", got: ' + appFrame.status,
+          );
+        }
+      }
     }
 
     // ---- Zero-copy prototype ----------------------------------------------
