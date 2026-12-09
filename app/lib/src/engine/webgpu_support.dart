@@ -36,8 +36,11 @@ class WebgpuSupport {
   /// Adapter vendor, when the browser reports one. Often empty.
   final String vendor;
 
-  /// Nothing is wrong: a hardware adapter is available.
+  /// Nothing is wrong: a usable WebGPU or WebGL2 adapter is available.
   bool get usable => probed && adapter;
+
+  /// True when the browser is using the automatic WebGL2 fallback renderer.
+  bool get isWebgl2Fallback => probed && adapter && vendor == 'webgl2';
 
   /// The browser cannot give us a GPU at all, and the renderer will never start.
   ///

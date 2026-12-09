@@ -474,27 +474,42 @@
   </footer>
 
   <script>
-    (async function checkWebGpu() {
+    (async function checkGraphics() {
       const el = document.getElementById('webgpu-status');
+      const hasWebGl2 = (() => {
+        try {
+          const c = document.createElement('canvas');
+          return Boolean(c.getContext('webgl2'));
+        } catch (_) {
+          return false;
+        }
+      })();
       try {
-        if (!navigator.gpu) {
-          el.className = 'webgpu-banner warn';
-          el.innerHTML = '<span>&#9888;</span><div><strong>WebGPU not detected in this browser.</strong> Use Chrome/Edge on Windows or macOS, or download a native Desktop build below.</div>';
+        if (navigator.gpu) {
+          const adapter = await navigator.gpu.requestAdapter();
+          if (adapter) {
+            const info = adapter.info || {};
+            const label = [info.vendor, info.architecture].filter(Boolean).join(' · ') || 'Hardware GPU';
+            el.className = 'webgpu-banner ok';
+            el.innerHTML = '<span>&#10004;</span><div><strong>WebGPU Ready (' + label + ').</strong> You can launch the 3D Campaign or Designer Studio directly in this browser tab.</div>';
+            return;
+          }
+        }
+        if (hasWebGl2) {
+          el.className = 'webgpu-banner ok';
+          el.innerHTML = '<span>&#10004;</span><div><strong>WebGL2 Fallback Ready (Zero Flags Required).</strong> Launch the 3D Campaign or Designer Studio immediately — hardware WebGPU is also used automatically whenever enabled.</div>';
           return;
         }
-        const adapter = await navigator.gpu.requestAdapter();
-        if (adapter) {
-          const info = adapter.info || {};
-          const label = [info.vendor, info.architecture].filter(Boolean).join(' · ') || 'Hardware GPU';
+        el.className = 'webgpu-banner warn';
+        el.innerHTML = '<span>&#9888;</span><div><strong>Neither WebGPU nor WebGL2 was detected in this browser.</strong> Enable hardware acceleration or download a native Desktop build below.</div>';
+      } catch (e) {
+        if (hasWebGl2) {
           el.className = 'webgpu-banner ok';
-          el.innerHTML = '<span>&#10004;</span><div><strong>WebGPU Ready (' + label + ').</strong> You can launch the 3D Campaign or Designer Studio directly in this browser tab.</div>';
+          el.innerHTML = '<span>&#10004;</span><div><strong>WebGL2 Fallback Ready.</strong> Launch the 3D Campaign or Designer Studio directly in this browser tab.</div>';
         } else {
           el.className = 'webgpu-banner warn';
-          el.innerHTML = '<span>&#9888;</span><div><strong>WebGPU API found, but no GPU adapter was returned.</strong> On Linux Chrome, enable <code>chrome://flags/#enable-unsafe-webgpu</code> and relaunch — or grab the native Linux build below.</div>';
+          el.innerHTML = '<span>&#9888;</span><div>Could not probe browser graphics (' + String(e) + '). Native Desktop builds are available below.</div>';
         }
-      } catch (e) {
-        el.className = 'webgpu-banner warn';
-        el.innerHTML = '<span>&#9888;</span><div>Could not probe WebGPU (' + String(e) + '). Native Desktop builds are available below.</div>';
       }
     })();
 

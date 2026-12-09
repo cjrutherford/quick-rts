@@ -63,6 +63,18 @@ void main() {
     expect(notExposed.blocked, isTrue);
     expect(healthy.blocked, isFalse);
     expect(healthy.usable, isTrue);
+    expect(healthy.isWebgl2Fallback, isFalse);
+
+    const webgl2Fallback = WebgpuSupport(
+      probed: true,
+      exposed: true,
+      adapter: true,
+      fallback: true,
+      vendor: 'webgl2',
+    );
+    expect(webgl2Fallback.blocked, isFalse);
+    expect(webgl2Fallback.usable, isTrue);
+    expect(webgl2Fallback.isWebgl2Fallback, isTrue);
   });
 
   test('the model survives a status with fields missing', () {

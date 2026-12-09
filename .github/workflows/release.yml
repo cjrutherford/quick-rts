@@ -17,7 +17,7 @@ permissions:
 jobs:
   build-linux:
     name: Build Linux (x64)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - name: Install Rust & Linux desktop deps

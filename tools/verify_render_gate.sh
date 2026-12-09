@@ -27,8 +27,8 @@ RENDERER="native/src/renderer.rs"
 # instead of the mesh's whole range collapses every unit of that kind into one
 # another, which is the same defect by another route.
 # exactly one unit. One instance instead of the whole range.
-GOOD='render_pass.draw_indexed(0..mesh.index_count, 0, start..start + count);'
-BAD='render_pass.draw_indexed(0..mesh.index_count, 0, start..start + 1);'
+GOOD='render_pass.draw_indexed(0..mesh.index_count, 0, 0..count);'
+BAD='render_pass.draw_indexed(0..mesh.index_count, 0, 0..1);'
 
 # Restored by copying a backup, never by `git checkout`.
 #

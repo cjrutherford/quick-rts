@@ -235,8 +235,11 @@ jobs:
             google-chrome-stable fonts-liberation libgl1-mesa-dri mesa-vulkan-drivers \
             clang cmake ninja-build pkg-config libgtk-3-dev
 
-      - name: Verify
+      - name: Verify (WebGPU)
         run: ./rts verify web
+
+      - name: Verify (unflagged Chrome WebGL2 fallback)
+        run: node tools/verify_web.mjs --skip-build --webgl2
 
       - name: Cross-target determinism
         working-directory: native
@@ -246,7 +249,7 @@ jobs:
 
   cleanroom:
     name: Clean-room launch (Linux bundle)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5

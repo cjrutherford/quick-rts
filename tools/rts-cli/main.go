@@ -221,6 +221,10 @@ func stageWasm() error {
 	os.Chdir("native")
 	defer os.Chdir("..")
 
+	if err := os.MkdirAll("../app/web/pkg", 0o755); err != nil {
+		return fmt.Errorf("creating ../app/web/pkg: %w", err)
+	}
+
 	for _, f := range []string{"native.js", "native_bg.wasm", "package.json"} {
 		data, err := os.ReadFile("pkg/" + f)
 		if err != nil {

@@ -19,8 +19,9 @@ destination, not the current state.
 | Target | Status | Notes |
 |---|---|---|
 | **Linux x86-64 desktop** | **Supported.** Primary target. Unified Rust WGPU 3D renderer active. Requires **Ubuntu 24.04 or newer** (glibc 2.39+, GCC 13+ libstdc++). |
-| **Web (WASM + WebGPU)** | **Supported.** Same Rust simulation & WGPU 3D renderer via a `wasm-bindgen` facade (zero-copy WebGPU canvas + readback). |
-| Windows / macOS / Android / iOS | Not built or tested. The native runner exists for Linux only. |
+| **Windows x64 / macOS arm64** | **Supported.** Native desktop runners packaged via GitHub Actions (`./rts package <mode> windows|macos`). |
+| **Web (WASM + WebGPU / WebGL2)** | **Supported.** Same Rust simulation & WGPU 3D renderer via `wasm-bindgen`: uses hardware WebGPU when available and automatically falls back to **WebGL2** with zero browser flags on Linux Chrome, Firefox, and Safari. |
+| Android / iOS | Planned; not built or tested yet. |
 
 ### Why Ubuntu 24.04 is the Linux floor
 
@@ -60,7 +61,7 @@ implementation, not two. It reaches it through a different binding:
 |---|---|---|
 | Binding | `flutter_rust_bridge` (FFI) | wasm-bindgen facade |
 | Rust entry point | `native/src/api.rs` | `native/src/web_api.rs` |
-| Renderer | Rust WGPU 3D (`128×128` multi-biome terrain, 22 meshes, `1024×1024` atlas) | Same Rust WGPU 3D renderer (WebGPU) |
+| Renderer | Rust WGPU 3D (`128×128` multi-biome terrain, 22 meshes, `1024×1024` atlas) | Same Rust WGPU 3D renderer (WebGPU with automatic WebGL2 fallback) |
 | Build | `cargo build --release` | `wasm-pack build --target web --release --no-default-features` |
 
 `flutter_rust_bridge` 2.x cannot be used in the browser: it unconditionally
