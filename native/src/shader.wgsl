@@ -54,6 +54,8 @@ struct InstanceData {
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
+@group(0) @binding(1) var fog_sampler: sampler;
+@group(0) @binding(2) var fog_tex: texture_2d<f32>;
 
 @group(1) @binding(0) var<storage, read> instances: array<InstanceData>;
 
@@ -111,6 +113,21 @@ fn value_noise(p: vec2<f32>) -> f32 {
     let c = hash21(i + vec2<f32>(0.0, 1.0));
     let d = hash21(i + vec2<f32>(1.0, 1.0));
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn apply_fog_of_war(col: vec3<f32>, vis: f32) -> vec3<f32> {
+    let shroud_col = vec3<f32>(0.014, 0.018, 0.028);
+    let explored_col = col * vec3<f32>(0.36, 0.40, 0.48);
+    return select(
+        mix(shroud_col, explored_col, clamp(vis * 2.0, 0.0, 1.0)),
+        mix(explored_col, col, clamp((vis - 0.5) * 2.0, 0.0, 1.0)),
+        vis >= 0.5,
+    );
+}
+
+fn fog_of_war_sample(world_xy: vec2<f32>) -> f32 {
+    let uv = clamp(world_xy * 0.5 + vec2<f32>(0.5, 0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+    return textureSampleLevel(fog_tex, fog_sampler, uv, 0.0).r;
 }
 
 /// How fogged a world position is, from 0 at the centre of the view to 1 at its
@@ -288,6 +305,7 @@ fn fs_terrain(in: TerrainVertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
     let wp = in.world_pos.xy;
     let t = globals.time.x;
+    let fow_vis = fog_of_war_sample(wp);
 
     // Solid diorama bedrock edge skirt: stratified dark geological cutaway
     // fading cleanly into the dark studio obsidian void.
@@ -432,16 +450,16 @@ fn fs_terrain(in: TerrainVertexOutput) -> @location(0) vec4<f32> {
     let water_mix = smoothstep(0.33, 0.43, in.is_water);
     var final_col = mix(land, water, water_mix);
     final_col = mix(final_col, FOG_COLOR, fog_amount(in.world_pos));
+    final_col = apply_fog_of_war(final_col, fow_vis);
     return vec4<f32>(final_col, 1.0);
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    // Sample the unit skin atlas in uniform control flow at the top of the
-    // fragment shader. WGSL/WebGPU rejects `textureSample` inside a branch on
-    // `in.render_type` because fragment inputs are non-uniform, which caused
-    // WebGPU pipeline validation to fail silently and draw solid black.
+    // Sample textures in uniform control flow at the top of the fragment shader
+    // so WebGPU validation stays satisfied across every render_type branch.
     let skin = textureSample(skin_atlas, skin_sampler, in.uv).rgb;
+    let fow_vis = fog_of_war_sample(in.world_pos.xy);
 
     // Selection ring: an annulus, so the selected unit stays visible inside it.
     // Quad vertices span `[-0.5, 0.5]`, so `* 2.0` maps the circle to `[0, 1]`.
@@ -617,6 +635,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
         var lit = surface * lighting + vec3<f32>(0.98, 0.97, 0.94) * specular + surface * rim;
         lit = mix(lit, FOG_COLOR, fog_amount(in.world_pos) * 0.72);
+        lit = apply_fog_of_war(lit, fow_vis);
         return vec4<f32>(lit, 1.0);
     }
 

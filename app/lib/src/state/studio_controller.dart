@@ -54,6 +54,95 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Fog of War vision masking (enabled in Game Mode, off in Studio Editor).
+  bool fogOfWarEnabled = false;
+
+  /// Latest 64x64 row-major visibility bytes (`0` shroud, `1` fog, `2` vision).
+  Uint8List visibilityGrid = Uint8List(0);
+
+  /// RTS Control Groups (`1..9` -> set of unit entity IDs).
+  final Map<int, Set<BigInt>> controlGroups = <int, Set<BigInt>>{};
+  int? _lastRecalledGroup;
+  DateTime _lastRecalledAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Latest battlefield alert coordinate (under attack or incoming wave).
+  ({double x, double y})? lastAlert;
+
+  void updateFogOfWar(bool enabled) {
+    fogOfWarEnabled = enabled;
+    engine.setFogOfWar(enabled);
+    invalidateScene(map: true);
+    notifyListeners();
+  }
+
+  void toggleFogOfWar() => updateFogOfWar(!fogOfWarEnabled);
+
+  /// Assign currently selected player units to RTS Control Group `slot` (`1..9`).
+  void assignControlGroup(int slot) {
+    if (slot < 1 || slot > 9) return;
+    final ids = units
+        .where((u) => u.isSelected && u.alliance == 0)
+        .map((u) => u.id)
+        .toSet();
+    if (ids.isEmpty) return;
+    controlGroups[slot] = ids;
+    sound.playEvent('order_hold');
+    log('Assigned ${ids.length} unit(s) to Control Group $slot.');
+    notifyListeners();
+  }
+
+  /// Number of still-living units in Control Group `slot`.
+  int controlGroupCount(int slot) {
+    final ids = controlGroups[slot];
+    if (ids == null || ids.isEmpty) return 0;
+    final live = units.map((u) => u.id).toSet();
+    return ids.where(live.contains).length;
+  }
+
+  /// Recall Control Group `slot`. Double-tapping within 420ms centers the camera
+  /// on the group's average position.
+  Future<void> recallControlGroup(int slot) async {
+    final ids = controlGroups[slot];
+    if (ids == null || ids.isEmpty) return;
+    final liveMap = {for (final u in units) u.id: u};
+    final aliveIds = ids.where(liveMap.containsKey).toList();
+    if (aliveIds.isEmpty) {
+      controlGroups.remove(slot);
+      notifyListeners();
+      return;
+    }
+    controlGroups[slot] = aliveIds.toSet();
+    await engine.selectEntityIds(aliveIds);
+    invalidateScene();
+
+    final now = DateTime.now();
+    final isDoubleTap =
+        _lastRecalledGroup == slot &&
+        now.difference(_lastRecalledAt).inMilliseconds <= 420;
+    _lastRecalledGroup = slot;
+    _lastRecalledAt = now;
+
+    if (isDoubleTap) {
+      var sx = 0.0;
+      var sy = 0.0;
+      for (final id in aliveIds) {
+        final u = liveMap[id]!;
+        sx += u.x;
+        sy += u.y;
+      }
+      await StudioCommands(this).focusCamera(sx / aliveIds.length, sy / aliveIds.length);
+    }
+    notifyListeners();
+  }
+
+  /// Snap the camera to the most recent combat or wave alert (`Space` hotkey).
+  Future<void> jumpToLastAlert() async {
+    final a = lastAlert;
+    if (a == null) return;
+    await StudioCommands(this).focusCamera(a.x, a.y);
+    sound.playEvent('order_move');
+  }
+
   final bool isWeb;
 
   late final ProjectStore project = ProjectStore(engine);
@@ -625,6 +714,12 @@ class StudioController extends ChangeNotifier {
       buildings = await engine.buildings();
       buildableStructures = await engine.buildableStructures();
       await _refreshProductionOptions();
+      if (fogOfWarEnabled) {
+        visibilityGrid = await engine.visibilityGrid();
+      } else if (visibilityGrid.isNotEmpty) {
+        visibilityGrid = Uint8List(0);
+      }
+      await _pollLastAlert();
       drainEngineDiagnostics();
 
       _lastStatusAt = now;
@@ -790,6 +885,20 @@ class StudioController extends ChangeNotifier {
     } catch (_) {
       // Never let audio draining disrupt the frame loop or fake-engine tests.
     }
+  }
+
+  Future<void> _pollLastAlert() async {
+    try {
+      final raw = await engine.lastAlertJson();
+      if (raw.isEmpty) {
+        lastAlert = null;
+        return;
+      }
+      final m = jsonDecode(raw);
+      if (m is Map && m['x'] is num && m['y'] is num) {
+        lastAlert = (x: (m['x'] as num).toDouble(), y: (m['y'] as num).toDouble());
+      }
+    } catch (_) {}
   }
 
   @override

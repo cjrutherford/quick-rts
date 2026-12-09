@@ -279,6 +279,13 @@ class _StudioViewState extends State<StudioView> {
             const SingleActivator(LogicalKeyboardKey.keyZ, control: true): _UndoIntent(),
             const SingleActivator(LogicalKeyboardKey.keyY, control: true): _RedoIntent(),
             const SingleActivator(LogicalKeyboardKey.delete): _DeleteSelectedIntent(),
+            const SingleActivator(LogicalKeyboardKey.space): _AlertJumpIntent(),
+            // Classic RTS Control Groups: Ctrl+1..9 assigns, 1..9 recalls
+            // (double-tap centers camera on the squad).
+            for (var i = 0; i < 9; i++) ...{
+              SingleActivator(_digitKeys[i], control: true): _AssignGroupIntent(i + 1),
+              SingleActivator(_digitKeys[i]): _RecallGroupIntent(i + 1),
+            },
           },
           child: Actions(
             actions: {
@@ -343,6 +350,30 @@ class _StudioViewState extends State<StudioView> {
               _CentreIntent: CallbackAction<_CentreIntent>(
                 onInvoke: (_) {
                   _controller.focusCamera(0, 0);
+                  return null;
+                },
+              ),
+              _AlertJumpIntent: CallbackAction<_AlertJumpIntent>(
+                onInvoke: (_) {
+                  if (_controller.isGameMode && _controller.lastAlert != null) {
+                    _controller.jumpToLastAlert();
+                  }
+                  return null;
+                },
+              ),
+              _AssignGroupIntent: CallbackAction<_AssignGroupIntent>(
+                onInvoke: (intent) {
+                  if (_controller.isGameMode || _controller.isPlaying) {
+                    _controller.assignControlGroup(intent.slot);
+                  }
+                  return null;
+                },
+              ),
+              _RecallGroupIntent: CallbackAction<_RecallGroupIntent>(
+                onInvoke: (intent) {
+                  if (_controller.isGameMode || _controller.isPlaying) {
+                    _controller.recallControlGroup(intent.slot);
+                  }
                   return null;
                 },
               ),
@@ -448,11 +479,74 @@ class _GameTacticalRail extends StatelessWidget {
             ),
             child: Column(
               children: [
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: SectionHeader('Tactical Map'),
+                Row(
+                  children: [
+                    const Expanded(child: SectionHeader('Tactical Map')),
+                    if (controller.lastAlert != null)
+                      Tooltip(
+                        message: 'Jump to latest alert (Space)',
+                        child: InkWell(
+                          onTap: controller.jumpToLastAlert,
+                          borderRadius: BorderRadius.circular(4),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            margin: const EdgeInsets.only(right: 6),
+                            decoration: BoxDecoration(
+                              color: StudioColors.crimson.withValues(alpha: 0.22),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(color: StudioColors.crimson),
+                            ),
+                            child: const Text(
+                              'ALERT',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFFFCA5A5),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    Tooltip(
+                      message: controller.fogOfWarEnabled
+                          ? 'Fog of War: ON (click to toggle)'
+                          : 'Fog of War: OFF (click to toggle)',
+                      child: InkWell(
+                        onTap: controller.toggleFogOfWar,
+                        borderRadius: BorderRadius.circular(4),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: controller.fogOfWarEnabled
+                                ? StudioColors.violetWash
+                                : StudioColors.surfaceAlt,
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: controller.fogOfWarEnabled
+                                  ? StudioColors.violet
+                                  : StudioColors.border,
+                            ),
+                          ),
+                          child: Text(
+                            controller.fogOfWarEnabled ? 'FOW' : 'ALL',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                              color: controller.fogOfWarEnabled
+                                  ? Colors.white
+                                  : StudioColors.textMuted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 Center(child: Minimap(controller: controller)),
+                _ControlGroupsBar(controller: controller),
               ],
             ),
           ),
@@ -515,4 +609,100 @@ class _CentreIntent extends Intent {
 
 class _ZoomOutIntent extends Intent {
   const _ZoomOutIntent();
+}
+
+class _AlertJumpIntent extends Intent {
+  const _AlertJumpIntent();
+}
+
+class _AssignGroupIntent extends Intent {
+  const _AssignGroupIntent(this.slot);
+  final int slot;
+}
+
+class _RecallGroupIntent extends Intent {
+  const _RecallGroupIntent(this.slot);
+  final int slot;
+}
+
+const List<LogicalKeyboardKey> _digitKeys = <LogicalKeyboardKey>[
+  LogicalKeyboardKey.digit1,
+  LogicalKeyboardKey.digit2,
+  LogicalKeyboardKey.digit3,
+  LogicalKeyboardKey.digit4,
+  LogicalKeyboardKey.digit5,
+  LogicalKeyboardKey.digit6,
+  LogicalKeyboardKey.digit7,
+  LogicalKeyboardKey.digit8,
+  LogicalKeyboardKey.digit9,
+];
+
+/// Compact RTS Control Groups bar (`1..6`, Ctrl+1..9 assigns, click or tap key
+/// recalls, double-tap centers camera).
+class _ControlGroupsBar extends StatelessWidget {
+  const _ControlGroupsBar({required this.controller});
+  final StudioController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          for (var slot = 1; slot <= 6; slot++)
+            _GroupChip(slot: slot, controller: controller),
+        ],
+      ),
+    );
+  }
+}
+
+class _GroupChip extends StatelessWidget {
+  const _GroupChip({required this.slot, required this.controller});
+  final int slot;
+  final StudioController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = controller.controlGroupCount(slot);
+    final active = count > 0;
+    return Tooltip(
+      message: active
+          ? 'Group $slot ($count units) — click or press $slot (double-tap to center); Ctrl+$slot to reassign'
+          : 'Group $slot (empty) — select units and press Ctrl+$slot or right-click to assign',
+      child: GestureDetector(
+        onSecondaryTap: () => controller.assignControlGroup(slot),
+        child: InkWell(
+          onTap: () => active
+              ? controller.recallControlGroup(slot)
+              : controller.assignControlGroup(slot),
+          borderRadius: BorderRadius.circular(4),
+          child: Container(
+            width: 38,
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            decoration: BoxDecoration(
+              color: active
+                  ? StudioColors.emerald.withValues(alpha: 0.16)
+                  : StudioColors.surfaceAlt,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(
+                color: active ? StudioColors.emerald : StudioColors.border,
+              ),
+            ),
+            child: Center(
+              child: Text(
+                active ? '$slot:$count' : '$slot',
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.bold,
+                  color: active ? StudioColors.emerald : StudioColors.textMuted,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

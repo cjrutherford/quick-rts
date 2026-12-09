@@ -524,6 +524,43 @@ class GameEngine {
   Future<String> drainAudioEventsJson() async =>
       await _maybe(bridge.drainAudioEventsJson());
 
+  void setFogOfWar(bool enabled) {
+    try {
+      bridge.setFogOfWar(enabled: enabled);
+    } catch (_) {}
+  }
+
+  Future<Uint8List> visibilityGrid() async {
+    try {
+      return await _maybe(bridge.getVisibilityGrid());
+    } catch (_) {
+      return Uint8List(0);
+    }
+  }
+
+  void setSkirmishAi(bool enabled) {
+    try {
+      bridge.setSkirmishAi(enabled: enabled);
+    } catch (_) {}
+  }
+
+  Future<String> lastAlertJson() async {
+    try {
+      return await _maybe(bridge.getLastAlertJson());
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<int> selectEntityIds(List<BigInt> ids) async {
+    try {
+      final encoded = jsonEncode(ids.map((id) => id.toString()).toList());
+      return await _maybe(bridge.selectEntityIdsJson(idsJson: encoded));
+    } catch (_) {
+      return 0;
+    }
+  }
+
   // --- rendering ---------------------------------------------------------
 
   Future<Uint8List> renderFrameToBytes() => bridge.renderFrameToBytes();

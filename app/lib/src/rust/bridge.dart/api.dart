@@ -342,6 +342,25 @@ String getMissionDocumentJson({required int index}) =>
 /// construction, radio messages) as a JSON array for the Flutter audio layer.
 String drainAudioEventsJson() => RustLib.instance.api.crateApiDrainAudioEventsJson();
 
+/// Enable or disable Fog of War vision masking (Game Mode vs Studio Editor).
+void setFogOfWar({required bool enabled}) =>
+    RustLib.instance.api.crateApiSetFogOfWar(enabled: enabled);
+
+/// Row-major 64x64 player vision grid (`0` unexplored, `1` explored, `2` active).
+Uint8List getVisibilityGrid() => RustLib.instance.api.crateApiGetVisibilityGrid();
+
+/// Enable or disable the autonomous Skirmish AI wave director.
+void setSkirmishAi({required bool enabled}) =>
+    RustLib.instance.api.crateApiSetSkirmishAi(enabled: enabled);
+
+/// Most recent battlefield alert position (`{"x":..,"y":..}`) or empty string.
+String getLastAlertJson() => RustLib.instance.api.crateApiGetLastAlertJson();
+
+/// Select live player-owned entities matching a JSON array of decimal u64 IDs.
+/// Used by RTS Control Groups (`1..9`).
+int selectEntityIdsJson({required String idsJson}) =>
+    RustLib.instance.api.crateApiSelectEntityIdsJson(idsJson: idsJson);
+
 class BuildingState {
   final BigInt entityBits;
   final String defId;

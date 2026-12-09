@@ -1075,6 +1075,10 @@ impl GameState {
         self.set_camera(0.0, 0.0, 1.0);
         self.invalidate_flow_fields();
         self.evaluate_objectives();
+        if self.fog_of_war_enabled {
+            self.visibility = [[0; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
+            self.recompute_visibility();
+        }
         Ok(())
     }
 
@@ -1354,6 +1358,7 @@ impl GameState {
                                     let _ = self.world.insert_one(entity, crate::game::WaveRaider);
                                 }
                             }
+                            self.record_alert(glam::Vec3::new(spawn.x, spawn.y, 0.0));
                         }
                     }
                     if !label.is_empty()

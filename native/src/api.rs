@@ -1077,3 +1077,45 @@ pub fn get_mission_document_json(index: u32) -> String {
 pub fn drain_audio_events_json() -> String {
     GAME_STATE.write().unwrap().drain_audio_events_json()
 }
+
+/// Enable or disable Fog of War vision masking (Game Mode vs Studio Editor).
+#[frb(sync)]
+pub fn set_fog_of_war(enabled: bool) {
+    GAME_STATE.write().unwrap().set_fog_of_war(enabled);
+}
+
+/// Row-major 64x64 player vision grid (`0` unexplored, `1` explored, `2` active).
+#[frb(sync)]
+pub fn get_visibility_grid() -> Vec<u8> {
+    GAME_STATE.read().unwrap().visibility_grid_bytes()
+}
+
+/// Enable or disable the autonomous Skirmish AI wave director.
+#[frb(sync)]
+pub fn set_skirmish_ai(enabled: bool) {
+    GAME_STATE.write().unwrap().skirmish_ai_enabled = enabled;
+}
+
+/// Most recent battlefield alert position (`{"x":..,"y":..}`) or empty string.
+#[frb(sync)]
+pub fn get_last_alert_json() -> String {
+    GAME_STATE.read().unwrap().last_alert_json()
+}
+
+/// Select live player-owned entities matching a JSON array of decimal u64 IDs.
+/// Used by RTS Control Groups (`1..9`).
+#[frb(sync)]
+pub fn select_entity_ids_json(ids_json: String) -> u32 {
+    let raw: Vec<String> = serde_json::from_str(&ids_json).unwrap_or_default();
+    let ids: Vec<u64> = raw
+        .iter()
+        .filter_map(|s| {
+            if let Some(hex) = s.strip_prefix("0x") {
+                u64::from_str_radix(hex, 16).ok()
+            } else {
+                s.parse::<u64>().ok()
+            }
+        })
+        .collect();
+    GAME_STATE.write().unwrap().select_entity_ids(&ids) as u32
+}

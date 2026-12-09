@@ -1653,3 +1653,39 @@ pub fn get_mission_document_json(index: u32) -> String {
 pub fn drain_audio_events_json() -> String {
     GAME_STATE.write().unwrap().drain_audio_events_json()
 }
+
+#[wasm_bindgen(js_name = setFogOfWar)]
+pub fn set_fog_of_war(enabled: bool) {
+    GAME_STATE.write().unwrap().set_fog_of_war(enabled);
+}
+
+#[wasm_bindgen(js_name = getVisibilityGrid)]
+pub fn get_visibility_grid() -> Vec<u8> {
+    GAME_STATE.read().unwrap().visibility_grid_bytes()
+}
+
+#[wasm_bindgen(js_name = setSkirmishAi)]
+pub fn set_skirmish_ai(enabled: bool) {
+    GAME_STATE.write().unwrap().skirmish_ai_enabled = enabled;
+}
+
+#[wasm_bindgen(js_name = getLastAlertJson)]
+pub fn get_last_alert_json() -> String {
+    GAME_STATE.read().unwrap().last_alert_json()
+}
+
+#[wasm_bindgen(js_name = selectEntityIdsJson)]
+pub fn select_entity_ids_json(ids_json: String) -> u32 {
+    let raw: Vec<String> = serde_json::from_str(&ids_json).unwrap_or_default();
+    let ids: Vec<u64> = raw
+        .iter()
+        .filter_map(|s| {
+            if let Some(hex) = s.strip_prefix("0x") {
+                u64::from_str_radix(hex, 16).ok()
+            } else {
+                s.parse::<u64>().ok()
+            }
+        })
+        .collect();
+    GAME_STATE.write().unwrap().select_entity_ids(&ids) as u32
+}

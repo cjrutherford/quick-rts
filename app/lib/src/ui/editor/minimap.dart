@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../../coords.dart';
@@ -52,7 +54,11 @@ class Minimap extends StatelessWidget {
                 painter: _MinimapPainter(
                   grid: grid,
                   appearance: appearance,
+                  visibility: controller.fogOfWarEnabled
+                      ? controller.visibilityGrid
+                      : Uint8List(0),
                   units: controller.units,
+                  alert: controller.lastAlert,
                   camX: controller.camX,
                   camY: controller.camY,
                   camHalfExtent: controller.camHalfExtent,
@@ -80,7 +86,9 @@ class _MinimapPainter extends CustomPainter {
   _MinimapPainter({
     required this.grid,
     required this.appearance,
+    required this.visibility,
     required this.units,
+    required this.alert,
     required this.camX,
     required this.camY,
     required this.camHalfExtent,
@@ -90,7 +98,11 @@ class _MinimapPainter extends CustomPainter {
 
   /// Per-cell RGB from the engine. See [StudioController.mapAppearance].
   final List<({int r, int g, int b})> appearance;
+
+  /// Per-cell Fog of War visibility (`0` shroud, `1` explored, `2` active).
+  final Uint8List visibility;
   final List<UnitBridge> units;
+  final ({double x, double y})? alert;
   final double camX;
   final double camY;
   final double camHalfExtent;
@@ -104,33 +116,66 @@ class _MinimapPainter extends CustomPainter {
     final cell = size.width / MapGrid.size;
     final paint = Paint()..style = PaintingStyle.fill;
 
+    final hasFog = visibility.length == MapGrid.size * MapGrid.size;
+
     for (var x = 0; x < MapGrid.size; x++) {
       for (var y = 0; y < MapGrid.size; y++) {
         final index = MapGrid.indexOf(x, y);
-        // The engine's colour, verbatim.
-        //
-        // This used to call a local `_colorFor` with four hardcoded elevation
-        // bands. Two palettes in two languages do not stay in step, and the
-        // symptom is a minimap that disagrees with the battlefield it is
-        // navigating -- which is the only thing a minimap is for.
-        if (index < appearance.length) {
+        final vis = hasFog ? visibility[index] : 2;
+        if (vis == 0) {
+          paint.color = const Color(0xFF0A0D14);
+        } else if (index < appearance.length) {
           final c = appearance[index];
-          paint.color = Color.fromARGB(255, c.r, c.g, c.b);
+          if (vis == 1) {
+            paint.color = Color.fromARGB(
+              255,
+              (c.r * 0.40).round(),
+              (c.g * 0.43).round(),
+              (c.b * 0.50).round(),
+            );
+          } else {
+            paint.color = Color.fromARGB(255, c.r, c.g, c.b);
+          }
         } else {
-          // A gap in the grid is a bug, but drawing a plausible colour would hide
-          // it. Neutral grey says "unknown" without pretending.
           paint.color = const Color(0xFF3A3F46);
         }
-        // +1 closes the hairline gaps a fractional cell would otherwise leave.
+        // +0.5 closes the hairline gaps a fractional cell would otherwise leave.
         canvas.drawRect(Rect.fromLTWH(x * cell, y * cell, cell + 0.5, cell + 0.5), paint);
       }
     }
 
     // Unit dots, coloured by alliance so territory reads at a glance.
+    // Under Fog of War, hide unseen enemy mobile units outside active sight.
     for (final unit in units) {
+      if (hasFog && (unit.alliance == 1 || unit.alliance == 2)) {
+        final gx = (((unit.x + 1.0) * 0.5) * MapGrid.size).floor().clamp(
+          0,
+          MapGrid.size - 1,
+        );
+        final gy = (((unit.y + 1.0) * 0.5) * MapGrid.size).floor().clamp(
+          0,
+          MapGrid.size - 1,
+        );
+        final vis = visibility[gy * MapGrid.size + gx];
+        final requiredVis = unit.speed > 0.0 ? 2 : 1;
+        if (vis < requiredVis) continue;
+      }
       final p = WorldCoords.worldToMap(Offset(unit.x, unit.y), size);
       paint.color = _factionColor(unit.alliance, unit.isSelected);
       canvas.drawCircle(p, _dotRadius, paint);
+    }
+
+    // Latest battlefield alert indicator ring.
+    if (alert != null) {
+      final ap = WorldCoords.worldToMap(Offset(alert!.x, alert!.y), size);
+      canvas.drawCircle(
+        ap,
+        6.0,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6
+          ..color = const Color(0xFFF87171),
+      );
     }
 
     // Camera rectangle: the visible world extent, in minimap space.
@@ -172,5 +217,7 @@ class _MinimapPainter extends CustomPainter {
       old.camY != camY ||
       old.camHalfExtent != camHalfExtent ||
       old.units.length != units.length ||
+      old.visibility != visibility ||
+      old.alert != alert ||
       old.grid != grid;
 }

@@ -485,3 +485,149 @@ fn combat_and_orders_emit_vfx_bursts_pings_flashes_and_audio_events() {
         "unit death must emit a unit_death audio cue"
     );
 }
+
+#[test]
+fn fog_of_war_reveals_within_sight_and_retains_explored_memory() {
+    let mut g = empty_arena();
+    let scout = g.spawn_definition("vanguard_scout", -0.60, -0.60, None);
+    g.set_fog_of_war(true);
+
+    assert!(
+        g.is_visible_to_player(glam::Vec3::new(-0.60, -0.60, 0.0)),
+        "scout's own tile must be in active sight"
+    );
+    assert!(
+        !g.is_explored_by_player(glam::Vec3::new(0.75, 0.75, 0.0)),
+        "far opposite corner must start unexplored"
+    );
+
+    // Move scout to the far corner and recompute vision.
+    g.world.get::<&mut Unit>(scout).unwrap().position = glam::Vec3::new(0.75, 0.75, 0.0);
+    g.recompute_visibility();
+
+    assert!(
+        g.is_visible_to_player(glam::Vec3::new(0.75, 0.75, 0.0)),
+        "scout's new location must now be in active sight"
+    );
+    assert!(
+        !g.is_visible_to_player(glam::Vec3::new(-0.60, -0.60, 0.0)),
+        "vacated tile should no longer have active sight"
+    );
+    assert!(
+        g.is_explored_by_player(glam::Vec3::new(-0.60, -0.60, 0.0)),
+        "vacated tile must remain explored (fog memory)"
+    );
+}
+
+#[test]
+fn signature_abilities_splash_aura_paladin_heal_and_worker_repair() {
+    // 1. Tank splash damage hits a second adjacent hostile on the very first shot.
+    let mut splash_arena = empty_arena();
+    splash_arena.spawn_definition("vanguard_tank", -0.18, 0.0, None);
+    let primary = splash_arena.spawn_definition("swarm_broodling", 0.04, 0.0, None);
+    let bystander = splash_arena.spawn_definition("swarm_broodling", 0.09, 0.02, None);
+    let start_hp = splash_arena
+        .world
+        .get::<&CombatStats>(bystander)
+        .unwrap()
+        .hp;
+    splash_arena.tick();
+    let primary_hp = splash_arena.world.get::<&CombatStats>(primary).unwrap().hp;
+    let bystander_hp = splash_arena
+        .world
+        .get::<&CombatStats>(bystander)
+        .unwrap()
+        .hp;
+    assert!(primary_hp < start_hp, "tank should damage primary target");
+    assert!(
+        bystander_hp < start_hp,
+        "tank shell splash must damage adjacent hostile ({bystander_hp} vs {start_hp})"
+    );
+
+    // 2. Vanguard Commander +20% aura increases nearby Infantry shot damage.
+    let mut no_aura = empty_arena();
+    no_aura.spawn_definition("vanguard_infantry", -0.12, 0.0, None);
+    let t_no = no_aura.spawn_definition("obsidian_sentinel", 0.06, 0.0, None);
+    no_aura.tick();
+    let dmg_no_aura = no_aura.world.get::<&CombatStats>(t_no).unwrap().max_hp
+        - no_aura.world.get::<&CombatStats>(t_no).unwrap().hp;
+
+    let mut with_aura = empty_arena();
+    with_aura.spawn_definition("vanguard_infantry", -0.12, 0.0, None);
+    with_aura.spawn_definition("vanguard_commander", -0.34, 0.0, None); // within 0.26 of infantry, out of range of target (0.40 > 0.25)
+    let t_yes = with_aura.spawn_definition("obsidian_sentinel", 0.06, 0.0, None);
+    with_aura.tick();
+    let dmg_with_aura = with_aura.world.get::<&CombatStats>(t_yes).unwrap().max_hp
+        - with_aura.world.get::<&CombatStats>(t_yes).unwrap().hp;
+    assert!(
+        dmg_with_aura > dmg_no_aura,
+        "Commander aura must boost nearby Infantry damage ({dmg_with_aura} vs {dmg_no_aura})"
+    );
+
+    // 3. Solar Paladin radiant heal pulse heals wounded ally within 4 seconds.
+    let mut heal_arena = empty_arena();
+    heal_arena.spawn_definition("vanguard_paladin", 0.0, 0.0, None);
+    let wounded = heal_arena.spawn_definition("vanguard_infantry", 0.12, 0.0, None);
+    heal_arena
+        .world
+        .get::<&mut CombatStats>(wounded)
+        .unwrap()
+        .hp = 40.0;
+    step_seconds(&mut heal_arena, 4.1);
+    let healed_hp = heal_arena.world.get::<&CombatStats>(wounded).unwrap().hp;
+    assert!(
+        healed_hp >= 57.5,
+        "Paladin heal pulse should heal wounded ally by +18 HP (got {healed_hp})"
+    );
+
+    // 4. Idle Harvester repairs adjacent damaged friendly building.
+    let mut repair_arena = empty_arena();
+    let hq = repair_arena.spawn_definition(
+        "vanguard_headquarters",
+        0.0,
+        0.0,
+        Some(Building::new("vanguard_headquarters")),
+    );
+    repair_arena.world.get::<&mut CombatStats>(hq).unwrap().hp = 200.0;
+    repair_arena.spawn_definition("vanguard_worker", 0.14, 0.0, None);
+    step_seconds(&mut repair_arena, 2.0);
+    let repaired_hp = repair_arena.world.get::<&CombatStats>(hq).unwrap().hp;
+    assert!(
+        repaired_hp >= 218.0,
+        "Idle worker adjacent to damaged HQ should repair it (got {repaired_hp})"
+    );
+}
+
+#[test]
+fn skirmish_ai_spawns_raiding_waves_and_control_groups_recall_live_units() {
+    let mut g = empty_arena();
+    let u1 = g.spawn_definition("vanguard_infantry", -0.60, -0.60, None);
+    let u2 = g.spawn_definition("vanguard_tank", -0.52, -0.60, None);
+    let enemy_hive =
+        g.spawn_definition("swarm_hive", 0.65, 0.65, Some(Building::new("swarm_hive")));
+
+    // Control group recall selects exact live player entities and ignores enemy IDs.
+    let selected = g.select_entity_ids(&[
+        u1.to_bits().get(),
+        u2.to_bits().get(),
+        enemy_hive.to_bits().get(),
+    ]);
+    assert_eq!(
+        selected, 2,
+        "control group must select only player-owned live units"
+    );
+
+    // Autonomous Skirmish AI wave director spawns WaveRaiders at t = 22s.
+    g.skirmish_ai_enabled = true;
+    let hostiles_before = alive_count(&g, 1);
+    step_seconds(&mut g, 22.5);
+    let hostiles_after = alive_count(&g, 1);
+    assert!(
+        hostiles_after > hostiles_before,
+        "Skirmish AI should spawn escalating enemy waves ({hostiles_before} -> {hostiles_after})"
+    );
+    assert!(
+        g.last_alert_pos.is_some(),
+        "Skirmish AI wave spawn should record a battlefield alert coordinate"
+    );
+}

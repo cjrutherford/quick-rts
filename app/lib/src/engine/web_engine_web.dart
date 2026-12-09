@@ -767,4 +767,21 @@ class WebEngineApi implements RustLibApi {
 
   @override
   String crateApiDrainAudioEventsJson() => _call<String>('drainAudioEventsJson');
+
+  @override
+  void crateApiSetFogOfWar({required bool enabled}) => _invoke('setFogOfWar', [enabled]);
+
+  @override
+  Uint8List crateApiGetVisibilityGrid() => _call<Uint8List>('getVisibilityGrid');
+
+  @override
+  void crateApiSetSkirmishAi({required bool enabled}) =>
+      _invoke('setSkirmishAi', [enabled]);
+
+  @override
+  String crateApiGetLastAlertJson() => _call<String>('getLastAlertJson');
+
+  @override
+  int crateApiSelectEntityIdsJson({required String idsJson}) =>
+      _call<int>('selectEntityIdsJson', [idsJson]);
 }

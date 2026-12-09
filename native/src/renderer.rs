@@ -295,6 +295,8 @@ pub struct Renderer {
     render_pipeline: wgpu::RenderPipeline,
     vfx_pipeline: wgpu::RenderPipeline,
     globals_buffer: wgpu::Buffer,
+    fog_texture: wgpu::Texture,
+    fog_was_enabled: std::sync::atomic::AtomicBool,
     /// Seconds since construction, for shader time uniforms.
     ///
     /// Not a `std::time::Instant`. That type **panics** on
@@ -1240,31 +1242,104 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
+        let fog_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Fog of War Texture"),
+            size: wgpu::Extent3d {
+                width: MAP_SIZE as u32,
+                height: MAP_SIZE as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let fog_init = [255u8; MAP_SIZE * MAP_SIZE];
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &fog_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &fog_init,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(MAP_SIZE as u32),
+                rows_per_image: Some(MAP_SIZE as u32),
+            },
+            wgpu::Extent3d {
+                width: MAP_SIZE as u32,
+                height: MAP_SIZE as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+        let fog_view = fog_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let fog_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Fog of War Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
         let globals_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Globals Bind Group Layout"),
                 // FRAGMENT as well as VERTEX: fog and the water ripple read the
                 // camera position and the clock in the fragment stage, and leaving
                 // this as VERTEX-only fails pipeline creation at runtime.
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                }],
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                ],
             });
 
         let globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Globals Bind Group"),
             layout: &globals_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: globals_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: globals_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&fog_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&fog_view),
+                },
+            ],
         });
 
         // Read-only storage buffer of per-instance transforms for the frame.
@@ -1598,6 +1673,8 @@ impl Renderer {
             render_pipeline,
             vfx_pipeline,
             globals_buffer,
+            fog_texture,
+            fog_was_enabled: std::sync::atomic::AtomicBool::new(false),
             started_at_secs: now_seconds(),
             globals_bind_group,
             instance_buffer,
@@ -1911,6 +1988,45 @@ impl Renderer {
         // Sync the continuous heightmap surface mesh only when terrain changed.
         self.sync_terrain_mesh(game);
 
+        // Upload the 64x64 Fog of War visibility texture (zero heap allocation).
+        let fog_on = game.fog_of_war_enabled;
+        let prev_fog = self
+            .fog_was_enabled
+            .swap(fog_on, std::sync::atomic::Ordering::Relaxed);
+        if fog_on || prev_fog {
+            let mut fog_bytes = [255u8; MAP_SIZE * MAP_SIZE];
+            if fog_on {
+                for y in 0..MAP_SIZE {
+                    for x in 0..MAP_SIZE {
+                        fog_bytes[y * MAP_SIZE + x] = match game.visibility[x][y] {
+                            0 => 0,
+                            1 => 128,
+                            _ => 255,
+                        };
+                    }
+                }
+            }
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.fog_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &fog_bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(MAP_SIZE as u32),
+                    rows_per_image: Some(MAP_SIZE as u32),
+                },
+                wgpu::Extent3d {
+                    width: MAP_SIZE as u32,
+                    height: MAP_SIZE as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+
         // One writer per mesh, because a draw call needs its instances
         // contiguous. A single writer cannot express that once there is more
         // than one shape.
@@ -1924,7 +2040,22 @@ impl Renderer {
         // while building a zero-allocation stack clearance mask so scenic trees and
         // boulders never crowd live units, bases, or mineral fields.
         let mut unit_clearance = [false; MAP_SIZE * MAP_SIZE];
-        for (_, (unit, def)) in game.world.query::<(&Unit, &DefinitionRef)>().iter() {
+        for (id, (unit, def)) in game.world.query::<(&Unit, &DefinitionRef)>().iter() {
+            let alliance = game
+                .world
+                .get::<&crate::game::CombatStats>(id)
+                .map(|s| s.alliance)
+                .unwrap_or(0);
+            if game.fog_of_war_enabled && (alliance == 1 || alliance == 2) {
+                let visible = if unit.speed > 0.0 {
+                    game.is_visible_to_player(unit.position)
+                } else {
+                    game.is_explored_by_player(unit.position)
+                };
+                if !visible {
+                    continue;
+                }
+            }
             let mesh = crate::meshes::definition_mesh(def.0);
             let elev = game.get_elevation_at(unit.position.x, unit.position.y) * TERRAIN_Z_SCALE;
             w.push(
@@ -2087,6 +2218,12 @@ impl Renderer {
         // Combat VFX: alpha-blended glowing projectile bolts, muzzle flashes, impact bursts,
         // death explosions, ground order pings, and selected rally beacons.
         for tracer in &game.tracers {
+            if game.fog_of_war_enabled
+                && !game.is_visible_to_player(tracer.from)
+                && !game.is_visible_to_player(tracer.to)
+            {
+                continue;
+            }
             let t = (tracer.age / tracer.lifetime.max(0.001)).clamp(0.0, 1.0);
             let delta = tracer.to - tracer.from;
             let dist_xy = (delta.x * delta.x + delta.y * delta.y).sqrt();
@@ -2261,6 +2398,21 @@ impl Renderer {
         // separate pass per category is how the mesh choice ends up duplicated in
         // four places.
         for (id, (unit, def)) in game.world.query::<(&Unit, &DefinitionRef)>().iter() {
+            let alliance = game
+                .world
+                .get::<&crate::game::CombatStats>(id)
+                .map(|s| s.alliance)
+                .unwrap_or(0);
+            if game.fog_of_war_enabled && (alliance == 1 || alliance == 2) {
+                let visible = if unit.speed > 0.0 {
+                    game.is_visible_to_player(unit.position)
+                } else {
+                    game.is_explored_by_player(unit.position)
+                };
+                if !visible {
+                    continue;
+                }
+            }
             let mesh = crate::meshes::definition_mesh(def.0);
             let elev = game.get_elevation_at(unit.position.x, unit.position.y) * TERRAIN_Z_SCALE;
             let (cf, sf) = if unit.speed > 0.0 {

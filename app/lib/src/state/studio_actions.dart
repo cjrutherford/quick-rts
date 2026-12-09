@@ -45,6 +45,7 @@ extension StudioCommands on StudioController {
   void enterGameMode() {
     isGameMode = true;
     isPlaying = true;
+    updateFogOfWar(true);
     invalidateScene();
     log('Switched to standalone campaign mode.');
   }
@@ -53,6 +54,10 @@ extension StudioCommands on StudioController {
     isGameMode = false;
     isPlaying = false;
     missionComplete = false;
+    updateFogOfWar(false);
+    engine.setSkirmishAi(false);
+    controlGroups.clear();
+    lastAlert = null;
     if (isPlaytestingCustomMission && _prePlaytestSceneSnapshot != null) {
       final snap = _prePlaytestSceneSnapshot!;
       _prePlaytestSceneSnapshot = null;
@@ -98,6 +103,9 @@ extension StudioCommands on StudioController {
     }
     selectedScenario = scenario;
     gameStatus = 'PLAYING';
+    controlGroups.clear();
+    lastAlert = null;
+    engine.setSkirmishAi(scenario.toLowerCase() == 'skirmish');
     invalidateScene(map: true);
     // Loading a scenario rewrites the camera in the engine, so the mirror has to
     // come back with the rest of the state.
@@ -658,6 +666,10 @@ extension StudioCommands on StudioController {
     briefingVisible = false;
     isGameMode = true;
     isPlaying = true;
+    controlGroups.clear();
+    lastAlert = null;
+    engine.setSkirmishAi(false);
+    updateFogOfWar(true);
 
     // Open on the player's own force, not on the middle of the map.
     await _frameLoadedBattlefield();
@@ -674,6 +686,10 @@ extension StudioCommands on StudioController {
   void exitMission() {
     isPlaying = false;
     isGameMode = false;
+    updateFogOfWar(false);
+    engine.setSkirmishAi(false);
+    controlGroups.clear();
+    lastAlert = null;
     objectives = const [];
     missionMessage = null;
     missionId = '';

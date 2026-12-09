@@ -603,6 +603,17 @@ pub struct GameState {
     pub order_pings: Vec<OrderPing>,
     /// Bounded audio event queue drained by Flutter once per frame.
     pub audio_events: Vec<AudioEvent>,
+    /// Fog of War enabled flag (off by default in Editor; active in Game Mode).
+    pub fog_of_war_enabled: bool,
+    /// Per-cell player vision state: `0` = unexplored shroud, `1` = explored fog,
+    /// `2` = active line of sight. Excluded from deterministic state checksums.
+    pub visibility: [[u8; MAP_SIZE]; MAP_SIZE],
+    /// Autonomous Skirmish AI opponent (active in non-mission Skirmish matches).
+    pub skirmish_ai_enabled: bool,
+    /// Most recent battlefield alert position (under attack / incoming wave)
+    /// for quick camera jump (`Space`).
+    pub last_alert_pos: Option<Vec3>,
+    last_alert_tick: u64,
 }
 
 pub struct Unit {
@@ -725,6 +736,11 @@ impl GameState {
             bursts: Vec::new(),
             order_pings: Vec::new(),
             audio_events: Vec::new(),
+            fog_of_war_enabled: false,
+            visibility: [[2; MAP_SIZE]; MAP_SIZE],
+            skirmish_ai_enabled: false,
+            last_alert_pos: None,
+            last_alert_tick: 0,
         };
 
         // Paint elevation ridge with chokepoint pass at (0.0, 0.0)
@@ -874,6 +890,21 @@ impl GameState {
         if self.mission.is_some() {
             self.run_mission_triggers();
             self.evaluate_objectives();
+        } else if self.skirmish_ai_enabled {
+            self.tick_skirmish_ai();
+        }
+
+        // Signature support & repair abilities (deterministic fixed-tick cadence).
+        if self.tick_count.is_multiple_of(240) {
+            self.tick_paladin_heal_pulse();
+        }
+        if self.tick_count.is_multiple_of(30) {
+            self.tick_worker_repair();
+        }
+
+        // Recompute Fog of War vision at 10 Hz when active.
+        if self.fog_of_war_enabled && self.tick_count.is_multiple_of(6) {
+            self.recompute_visibility();
         }
 
         // 2b. Autonomous Enemy Aggro, 3-Faction Skirmish & Wave Assault AI
@@ -1045,7 +1076,21 @@ impl GameState {
                 .map(|(id, (unit, stats))| (id, unit.position, stats.alliance))
                 .collect();
 
-            for (attacker_id, (unit, stats)) in self.world.query_mut::<(&Unit, &mut CombatStats)>()
+            // Living Vanguard Commanders grant a +20% tactical damage aura to
+            // friendly units within 0.26 world units.
+            let commander_auras: Vec<Vec3> = self
+                .world
+                .query::<(&Unit, &CombatStats, &DefinitionRef)>()
+                .iter()
+                .filter(|(_, (_, s, d))| {
+                    s.alliance == PLAYER_ALLIANCE && s.hp > 0.0 && d.0 == "vanguard_commander"
+                })
+                .map(|(_, (u, _, _))| u.position)
+                .collect();
+
+            for (attacker_id, (unit, stats, def_ref)) in
+                self.world
+                    .query_mut::<(&Unit, &mut CombatStats, &DefinitionRef)>()
             {
                 if stats.attack_cooldown > 0.0 {
                     stats.attack_cooldown -= dt;
@@ -1075,10 +1120,24 @@ impl GameState {
                     }
 
                     if let Some((target_id, target_pos)) = nearest_enemy {
+                        let mut dmg = stats.damage;
+                        if stats.alliance == PLAYER_ALLIANCE
+                            && commander_auras
+                                .iter()
+                                .any(|&cpos| (cpos - unit.position).length() <= 0.26)
+                        {
+                            dmg *= 1.20;
+                        }
+                        let splash_radius = match def_ref.0 {
+                            "vanguard_tank" => 0.11,
+                            "obsidian_colossus" => 0.12,
+                            _ => 0.0,
+                        };
                         attacks.push((
                             attacker_id,
                             target_id,
-                            stats.damage,
+                            dmg,
+                            splash_radius,
                             unit.position,
                             target_pos,
                             stats.alliance,
@@ -1089,7 +1148,7 @@ impl GameState {
             }
         }
 
-        for (attacker_id, target_id, damage, from_pos, to_pos, alliance) in attacks {
+        for (attacker_id, target_id, damage, splash_radius, from_pos, to_pos, alliance) in attacks {
             let aim = to_pos - from_pos;
             if aim.x * aim.x + aim.y * aim.y > 1e-8
                 && let Ok(mut u) = self.world.get::<&mut Unit>(attacker_id)
@@ -1117,13 +1176,53 @@ impl GameState {
                     lifetime: 0.34,
                 });
             }
+            let mut hit_player = false;
             if let Ok(mut target_stats) = self.world.get::<&mut CombatStats>(target_id) {
                 // Flat armor mitigation with a minimum 1.0 damage floor so light
                 // swarm units tickle heavy armor while anti-armor weapons punch through.
                 let effective_damage = (damage - target_stats.armor).max(1.0);
                 target_stats.hp -= effective_damage;
+                hit_player = target_stats.alliance == PLAYER_ALLIANCE;
             }
             let _ = self.world.insert_one(target_id, HitFlash(0.14));
+            if hit_player {
+                self.record_alert(to_pos);
+            }
+
+            // Heavy artillery splash (Ironclad Siege Tank & Obsidian Colossus):
+            // 50% splash damage to nearby hostiles around the impact site.
+            if splash_radius > 0.0 {
+                let splash_targets: Vec<hecs::Entity> = self
+                    .world
+                    .query::<(&Unit, &CombatStats)>()
+                    .iter()
+                    .filter(|(oid, (u, s))| {
+                        *oid != target_id
+                            && s.alliance != alliance
+                            && s.alliance != 3
+                            && s.hp > 0.0
+                            && (u.position - to_pos).length() <= splash_radius
+                    })
+                    .map(|(oid, _)| oid)
+                    .collect();
+                for sid in splash_targets {
+                    if let Ok(mut sstats) = self.world.get::<&mut CombatStats>(sid) {
+                        let splash_dmg = (damage * 0.50 - sstats.armor).max(1.0);
+                        sstats.hp -= splash_dmg;
+                    }
+                    let _ = self.world.insert_one(sid, HitFlash(0.12));
+                }
+                if self.bursts.len() < 128 {
+                    self.bursts.push(CombatBurst {
+                        position: to_pos,
+                        color: bolt_color,
+                        max_radius: splash_radius * 0.85,
+                        age: 0.0,
+                        lifetime: 0.28,
+                        sparks: 3,
+                    });
+                }
+            }
             self.push_audio("weapon_fire", alliance, damage >= 20.0);
         }
 
@@ -2491,6 +2590,314 @@ impl GameState {
         self.bursts.clear();
         self.order_pings.clear();
         self.audio_events.clear();
+        self.last_alert_pos = None;
+        self.last_alert_tick = 0;
+        if self.fog_of_war_enabled {
+            self.visibility = [[0; MAP_SIZE]; MAP_SIZE];
+        } else {
+            self.visibility = [[2; MAP_SIZE]; MAP_SIZE];
+        }
+    }
+
+    /// Enable or disable Fog of War. Turning it on resets unexplored shroud and
+    /// immediately stamps vision around all living player units and structures.
+    pub fn set_fog_of_war(&mut self, enabled: bool) {
+        self.fog_of_war_enabled = enabled;
+        if enabled {
+            self.visibility = [[0; MAP_SIZE]; MAP_SIZE];
+            self.recompute_visibility();
+        } else {
+            self.visibility = [[2; MAP_SIZE]; MAP_SIZE];
+        }
+    }
+
+    /// Recompute player line-of-sight from every living Vanguard unit & structure's
+    /// `sight` radius in `units.json`. Previously seen cells stay explored (`1`).
+    pub fn recompute_visibility(&mut self) {
+        for row in &mut self.visibility {
+            for cell in row.iter_mut() {
+                if *cell == 2 {
+                    *cell = 1;
+                }
+            }
+        }
+        let table = crate::content::content();
+        let cell_w = 2.0 / MAP_SIZE as f32;
+        let sight_sources: Vec<(Vec3, f32)> = self
+            .world
+            .query::<(&Unit, &CombatStats, &DefinitionRef)>()
+            .iter()
+            .filter(|(_, (_, s, _))| s.alliance == PLAYER_ALLIANCE && s.hp > 0.0)
+            .map(|(_, (u, _, d))| {
+                let sight = table.get(d.0).map(|def| def.sight).unwrap_or(0.42);
+                (u.position, sight.max(0.18))
+            })
+            .collect();
+
+        for (pos, sight) in sight_sources {
+            let (cx, cy) = self.world_to_grid(pos);
+            let r_cells = (sight / cell_w).ceil() as i32;
+            let sight_sq = sight * sight;
+            let x0 = (cx - r_cells).max(0);
+            let x1 = (cx + r_cells).min(MAP_SIZE as i32 - 1);
+            let y0 = (cy - r_cells).max(0);
+            let y1 = (cy + r_cells).min(MAP_SIZE as i32 - 1);
+            for gx in x0..=x1 {
+                for gy in y0..=y1 {
+                    let wp = self.grid_to_world((gx, gy));
+                    let dx = wp.x - pos.x;
+                    let dy = wp.y - pos.y;
+                    if dx * dx + dy * dy <= sight_sq {
+                        self.visibility[gx as usize][gy as usize] = 2;
+                    }
+                }
+            }
+        }
+    }
+
+    /// True if `pos` is currently inside active player sight (or Fog of War is off).
+    pub fn is_visible_to_player(&self, pos: Vec3) -> bool {
+        if !self.fog_of_war_enabled {
+            return true;
+        }
+        let (gx, gy) = self.world_to_grid(pos);
+        let cx = gx.clamp(0, MAP_SIZE as i32 - 1) as usize;
+        let cy = gy.clamp(0, MAP_SIZE as i32 - 1) as usize;
+        self.visibility[cx][cy] >= 2
+    }
+
+    /// True if `pos` has been explored at any point (or Fog of War is off).
+    pub fn is_explored_by_player(&self, pos: Vec3) -> bool {
+        if !self.fog_of_war_enabled {
+            return true;
+        }
+        let (gx, gy) = self.world_to_grid(pos);
+        let cx = gx.clamp(0, MAP_SIZE as i32 - 1) as usize;
+        let cy = gy.clamp(0, MAP_SIZE as i32 - 1) as usize;
+        self.visibility[cx][cy] >= 1
+    }
+
+    /// Row-major `MAP_SIZE * MAP_SIZE` visibility bytes (`0`/`1`/`2`) for the minimap.
+    pub fn visibility_grid_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
+        for y in 0..MAP_SIZE {
+            for x in 0..MAP_SIZE {
+                out.push(if self.fog_of_war_enabled {
+                    self.visibility[x][y]
+                } else {
+                    2
+                });
+            }
+        }
+        out
+    }
+
+    /// Record a battlefield alert position (throttled to every 4s for combat hits).
+    pub fn record_alert(&mut self, pos: Vec3) {
+        if self.last_alert_pos.is_none() || self.tick_count >= self.last_alert_tick + 240 {
+            self.last_alert_pos = Some(pos);
+            self.last_alert_tick = self.tick_count;
+        }
+    }
+
+    /// Latest battlefield alert coordinates as JSON `{"x":..,"y":..}`, or empty string.
+    pub fn last_alert_json(&self) -> String {
+        match self.last_alert_pos {
+            Some(p) => format!("{{\"x\":{:.4},\"y\":{:.4}}}", p.x, p.y),
+            None => String::new(),
+        }
+    }
+
+    /// Select a specific set of live player-owned entities by raw `Entity::to_bits()`.
+    /// Used by RTS Control Groups (`1..9`).
+    pub fn select_entity_ids(&mut self, ids: &[u64]) -> usize {
+        self.clear_selection();
+        let mut count = 0usize;
+        for &bits in ids {
+            if let Some(entity) = hecs::Entity::from_bits(bits)
+                && self.world.contains(entity)
+                && self.is_player_owned(entity)
+            {
+                let _ = self.world.insert_one(entity, Selected);
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Solar Paladin signature ability: every 4s, heals wounded nearby Vanguard
+    /// units within 0.25 world units for +18 HP with a golden radiant burst.
+    fn tick_paladin_heal_pulse(&mut self) {
+        let paladins: Vec<Vec3> = self
+            .world
+            .query::<(&Unit, &CombatStats, &DefinitionRef)>()
+            .iter()
+            .filter(|(_, (_, s, d))| {
+                s.alliance == PLAYER_ALLIANCE && s.hp > 0.0 && d.0 == "vanguard_paladin"
+            })
+            .map(|(_, (u, _, _))| u.position)
+            .collect();
+        if paladins.is_empty() {
+            return;
+        }
+
+        let mut pulsed_paladins = Vec::new();
+        for ppos in paladins {
+            let mut healed_any = false;
+            for (_, (u, stats)) in self.world.query_mut::<(&Unit, &mut CombatStats)>() {
+                if stats.alliance == PLAYER_ALLIANCE
+                    && stats.hp > 0.0
+                    && stats.hp < stats.max_hp
+                    && (u.position - ppos).length() <= 0.25
+                {
+                    stats.hp = (stats.hp + 18.0).min(stats.max_hp);
+                    healed_any = true;
+                }
+            }
+            if healed_any {
+                pulsed_paladins.push(ppos);
+            }
+        }
+        for ppos in pulsed_paladins {
+            if self.bursts.len() < 128 {
+                self.bursts.push(CombatBurst {
+                    position: ppos,
+                    color: [1.0, 0.90, 0.32],
+                    max_radius: 0.14,
+                    age: 0.0,
+                    lifetime: 0.45,
+                    sparks: 5,
+                });
+            }
+            self.push_audio("unit_trained", 0, false);
+        }
+    }
+
+    /// Idle Vanguard Harvesters near a damaged friendly building automatically
+    /// repair it (+12 HP/s) so forward towers and HQs can be sustained in sieges.
+    fn tick_worker_repair(&mut self) {
+        let idle_workers: Vec<Vec3> = self
+            .world
+            .query::<(&Unit, &CombatStats, &DefinitionRef)>()
+            .iter()
+            .filter(|(id, (_, s, d))| {
+                s.alliance == PLAYER_ALLIANCE
+                    && s.hp > 0.0
+                    && d.0 == "vanguard_worker"
+                    && self.world.get::<&Path>(*id).is_err()
+                    && self.world.get::<&FlowTarget>(*id).is_err()
+                    && self
+                        .world
+                        .get::<&Gatherer>(*id)
+                        .map(|g| g.target_mine.is_none())
+                        .unwrap_or(true)
+            })
+            .map(|(_, (u, _, _))| u.position)
+            .collect();
+        if idle_workers.is_empty() {
+            return;
+        }
+
+        let mut repaired_positions = Vec::new();
+        for wpos in idle_workers {
+            let mut target: Option<(hecs::Entity, Vec3, f32)> = None;
+            for (bid, (u, stats, _)) in self
+                .world
+                .query::<(&Unit, &CombatStats, &crate::economy::Building)>()
+                .iter()
+            {
+                if stats.alliance == PLAYER_ALLIANCE && stats.hp > 0.0 && stats.hp < stats.max_hp {
+                    let d = (u.position - wpos).length();
+                    if d <= 0.22 && target.map(|(_, _, bd)| d < bd).unwrap_or(true) {
+                        target = Some((bid, u.position, d));
+                    }
+                }
+            }
+            if let Some((bid, bpos, _)) = target
+                && let Ok(mut stats) = self.world.get::<&mut CombatStats>(bid)
+            {
+                stats.hp = (stats.hp + 6.0).min(stats.max_hp);
+                repaired_positions.push(bpos);
+            }
+        }
+        for bpos in repaired_positions {
+            if self.bursts.len() < 128 {
+                self.bursts.push(CombatBurst {
+                    position: bpos,
+                    color: [0.30, 0.96, 0.85],
+                    max_radius: 0.045,
+                    age: 0.0,
+                    lifetime: 0.24,
+                    sparks: 0,
+                });
+            }
+        }
+    }
+
+    /// Autonomous Skirmish AI director: escalates hostile raiding waves from
+    /// living enemy strongholds in non-mission Skirmish matches.
+    fn tick_skirmish_ai(&mut self) {
+        // Fire every 22 seconds (1320 ticks) once the match is underway.
+        if self.tick_count == 0 || !self.tick_count.is_multiple_of(1320) {
+            return;
+        }
+        let hostile_count = self
+            .world
+            .query::<&CombatStats>()
+            .iter()
+            .filter(|(_, s)| (s.alliance == 1 || s.alliance == 2) && s.hp > 0.0)
+            .count();
+        if hostile_count == 0 || hostile_count >= 28 {
+            return;
+        }
+
+        // Anchor spawns at a living enemy structure or the northeast flank.
+        let anchor = self
+            .world
+            .query::<(&Unit, &CombatStats, &crate::economy::Building)>()
+            .iter()
+            .find(|(_, (_, s, _))| (s.alliance == 1 || s.alliance == 2) && s.hp > 0.0)
+            .map(|(_, (u, s, _))| (u.position, s.alliance))
+            .unwrap_or((Vec3::new(0.72, 0.72, 0.0), 1));
+
+        let wave_num = (self.tick_count / 1320) as usize;
+        let squad: &[&'static str] = match (anchor.1, wave_num) {
+            (2, 1) => &[
+                "obsidian_sentinel",
+                "obsidian_sentinel",
+                "obsidian_sentinel",
+            ],
+            (2, 2) => &["obsidian_sentinel", "obsidian_sentinel", "obsidian_warden"],
+            (2, _) => &["obsidian_sentinel", "obsidian_warden", "obsidian_colossus"],
+            (_, 1) => &[
+                "swarm_spawnling",
+                "swarm_spawnling",
+                "swarm_spawnling",
+                "swarm_mite",
+            ],
+            (_, 2) => &[
+                "swarm_spawnling",
+                "swarm_spawnling",
+                "swarm_broodling",
+                "swarm_broodling",
+            ],
+            (_, _) => &[
+                "swarm_spawnling",
+                "swarm_broodling",
+                "swarm_ravager",
+                "swarm_ravager",
+            ],
+        };
+
+        for (i, &def_id) in squad.iter().enumerate() {
+            let angle = (i as f32 / squad.len() as f32) * std::f32::consts::TAU;
+            let sx = (anchor.0.x + angle.cos() * 0.09).clamp(-0.95, 0.95);
+            let sy = (anchor.0.y + angle.sin() * 0.09).clamp(-0.95, 0.95);
+            let entity = self.spawn_definition(def_id, sx, sy, None);
+            let _ = self.world.insert_one(entity, WaveRaider);
+        }
+        self.record_alert(anchor.0);
+        self.push_audio("radio_message", 0, false);
     }
 
     /// Queue a transient ground confirmation ping (capped to keep VFX bounded).
