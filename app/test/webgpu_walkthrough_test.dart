@@ -53,8 +53,11 @@ void main() {
     // known, and treating that as "no GPU" would accuse a capable browser of
     // being incapable the moment the app loaded.
     expect(WebgpuSupport.unknown.probed, isFalse);
-    expect(WebgpuSupport.unknown.blocked, isFalse,
-        reason: 'an unanswered probe must not read as a refusal');
+    expect(
+      WebgpuSupport.unknown.blocked,
+      isFalse,
+      reason: 'an unanswered probe must not read as a refusal',
+    );
 
     expect(blocked.blocked, isTrue);
     expect(notExposed.blocked, isTrue);
@@ -81,8 +84,7 @@ void main() {
     expect(find.textContaining('Experimental WebGPU support'), findsOneWidget);
   });
 
-  testWidgets('it does not tell the player to enable Vulkan flags',
-      (tester) async {
+  testWidgets('it does not tell the player to enable Vulkan flags', (tester) async {
     // `--use-vulkan` has no chrome://flags equivalent, and `--enable-unsafe-webgpu`
     // alone was measured to be sufficient. Telling a player to enable Vulkan
     // would send them after a setting that is not required, and one they cannot
@@ -92,8 +94,7 @@ void main() {
     expect(find.textContaining('That is the only setting required'), findsOneWidget);
   });
 
-  testWidgets('the two browser situations get different explanations',
-      (tester) async {
+  testWidgets('the two browser situations get different explanations', (tester) async {
     await tester.pumpWidget(host(support: notExposed));
     await tester.pumpAndSettle();
     expect(find.textContaining('does not expose WebGPU at all'), findsOneWidget);
@@ -103,37 +104,34 @@ void main() {
     expect(find.textContaining('cannot find a usable GPU'), findsOneWidget);
   });
 
-  testWidgets('the engine message is shown so a failed fix can be reported',
-      (tester) async {
-    await tester.pumpWidget(host(
-      support: blocked,
-      failure: 'browser renderer could not be created: no adapter',
-    ));
+  testWidgets('the engine message is shown so a failed fix can be reported', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(
+        support: blocked,
+        failure: 'browser renderer could not be created: no adapter',
+      ),
+    );
     await tester.pumpAndSettle();
-    expect(find.textContaining('browser renderer could not be created'),
-        findsOneWidget);
+    expect(find.textContaining('browser renderer could not be created'), findsOneWidget);
   });
 
-  testWidgets('the hardware path and the software path are both offered',
-      (tester) async {
+  testWidgets('the hardware path and the software path are both offered', (tester) async {
     // Least resistance is the one checkbox; the complete experience is the
     // explicit launch, because a browser may otherwise pick software.
     await tester.pumpWidget(host(support: blocked));
     await tester.pumpAndSettle();
     expect(find.text('For the full experience'), findsOneWidget);
     expect(find.textContaining('--use-vulkan'), findsOneWidget);
-    expect(find.textContaining('--use-webgpu-adapter=swiftshader'),
-        findsOneWidget);
+    expect(find.textContaining('--use-webgpu-adapter=swiftshader'), findsOneWidget);
   });
 
-  testWidgets('check again is disabled while a recheck is in flight',
-      (tester) async {
+  testWidgets('check again is disabled while a recheck is in flight', (tester) async {
     var calls = 0;
-    await tester.pumpWidget(host(
-      support: blocked,
-      rechecking: true,
-      onRecheck: () async => calls++,
-    ));
+    await tester.pumpWidget(
+      host(support: blocked, rechecking: true, onRecheck: () async => calls++),
+    );
     // Not pumpAndSettle: the in-flight state renders a spinner, which animates
     // for ever, so settling would time out rather than fail on the real assertion.
     await tester.pump();
@@ -145,10 +143,7 @@ void main() {
 
   testWidgets('check again calls through when idle', (tester) async {
     var calls = 0;
-    await tester.pumpWidget(host(
-      support: blocked,
-      onRecheck: () async => calls++,
-    ));
+    await tester.pumpWidget(host(support: blocked, onRecheck: () async => calls++));
     await tester.ensureVisible(find.text('Check again'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Check again'));
@@ -156,20 +151,19 @@ void main() {
     expect(calls, 1);
   });
 
-  test('the card is amber, so it reads as a stop rather than as content',
-      () {
+  test('the card is amber, so it reads as a stop rather than as content', () {
     // A visual check on the constant rather than the widget: the border colour is
     // the thing that distinguishes "you are blocked" from "here is some content".
     expect(StudioColors.amber, isNot(StudioColors.border));
   });
 
-// The gate: both halves required.
-//
-// The widget tests prove the card *renders*. These prove it is not rendered in
-// the three cases where showing it would be wrong -- the renderer failed but the
-// browser is fine, the browser has no GPU but the renderer is working, and the
-// probe has not answered yet. That last one is the failure mode that would have
-// shipped a card accusing every player on load.
+  // The gate: both halves required.
+  //
+  // The widget tests prove the card *renders*. These prove it is not rendered in
+  // the three cases where showing it would be wrong -- the renderer failed but the
+  // browser is fine, the browser has no GPU but the renderer is working, and the
+  // probe has not answered yet. That last one is the failure mode that would have
+  // shipped a card accusing every player on load.
   group('the walkthrough gate', () {
     late GameEngine engine;
     late StudioController controller;
@@ -203,20 +197,29 @@ void main() {
     test('a renderer failure alone does not show it', () async {
       await arrange(WebgpuSupport.notApplicable, rendererFailed: true);
       expect(controller.rendererFailure, isNotNull);
-      expect(controller.needsWebgpuHelp, isFalse,
-          reason: 'a healthy adapter means this is some other fault');
+      expect(
+        controller.needsWebgpuHelp,
+        isFalse,
+        reason: 'a healthy adapter means this is some other fault',
+      );
     });
 
     test('a missing adapter alone does not show it', () async {
       await arrange(blocked, rendererFailed: false);
-      expect(controller.needsWebgpuHelp, isFalse,
-          reason: 'the renderer worked, so nothing is blocked');
+      expect(
+        controller.needsWebgpuHelp,
+        isFalse,
+        reason: 'the renderer worked, so nothing is blocked',
+      );
     });
 
     test('an unanswered probe does not show it', () async {
       await arrange(WebgpuSupport.unknown, rendererFailed: true);
-      expect(controller.needsWebgpuHelp, isFalse,
-          reason: 'the browser has not answered yet; accusing it would be wrong');
+      expect(
+        controller.needsWebgpuHelp,
+        isFalse,
+        reason: 'the browser has not answered yet; accusing it would be wrong',
+      );
     });
 
     test('both halves together show it', () async {

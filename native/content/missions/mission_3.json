@@ -2,108 +2,48 @@
   "format": "RTSMISSION1",
   "id": "mission_3_hold_the_line",
   "name": "Mission 3: Hold the Line",
-  "summary": "Outnumbered. Survive ninety seconds.",
-  "briefing": "Vanguard, they have your strength on their side of the ridge.\n\nYou cannot win this by attrition. Hold for ninety seconds, reinforce the line as\nfast as you can produce, and do not let the flank collapse.",
+  "summary": "Act I · Greycrest River Fords — Entrench atop the southern highland bastion and survive ninety seconds.",
+  "briefing": "CHAPTER 3 — GREYCREST RIVER FORDS\n\nWhile your convoy reached the eastern frontier, the Crimson Swarm flanked Iron Pass and surrounded our forward garrison at Greycrest Ridge.\n\nA fast-moving alpine river splits the valley from northwest to southeast, leaving two shallow stone fords below your elevated bastion. An orbital relief drop is ninety seconds out. Mobilize reinforcements fast and hold the river crossings—do not let the ridge fall.",
   "player": {
     "gold": 450,
     "aether": 100
   },
   "terrain": {
+    "theme": "temperate",
     "obstacles": [],
     "elevation_paint": [
-      {
-        "x": 0.0,
-        "y": 0.0,
-        "radius": 0.5,
-        "amount": 1.6
-      },
-      {
-        "x": -0.5,
-        "y": 0.4,
-        "radius": 0.3,
-        "amount": 0.9
-      },
-      {
-        "x": 0.74,
-        "y": 0.7,
-        "radius": 0.3,
-        "amount": 0.95
-      },
-      {
-        "x": -0.72,
-        "y": -0.7,
-        "radius": 0.24,
-        "amount": 0.7
-      }
+      { "x": -0.58, "y": -0.58, "radius": 0.48, "amount": 0.90 },
+      { "x": -0.82, "y": 0.40, "radius": 0.30, "amount": 1.45 },
+      { "x": 0.74, "y": 0.72, "radius": 0.36, "amount": 1.35 },
+      { "x": 0.78, "y": -0.20, "radius": 0.28, "amount": 1.25 }
     ],
     "water_paint": [
-      {
-        "x": -0.85,
-        "y": 0.8,
-        "radius": 0.17,
-        "amount": 1.0
-      },
-      {
-        "x": 0.62,
-        "y": -0.72,
-        "radius": 0.14,
-        "amount": 1.0
-      }
+      { "x": -0.55, "y": 0.65, "radius": 0.17, "amount": 1.0 },
+      { "x": -0.34, "y": 0.44, "radius": 0.15, "amount": 1.0 },
+      { "x": 0.08, "y": 0.02, "radius": 0.14, "amount": 1.0 },
+      { "x": 0.32, "y": -0.22, "radius": 0.15, "amount": 1.0 },
+      { "x": 0.70, "y": -0.66, "radius": 0.18, "amount": 1.0 }
     ]
   },
   "spawns": [
-    {
-      "def_id": "vanguard_headquarters",
-      "x": -0.65,
-      "y": -0.4
-    },
-    {
-      "def_id": "vanguard_refinery",
-      "x": -0.3,
-      "y": -0.85
-    },
-    {
-      "def_id": "vanguard_commander",
-      "x": -0.75,
-      "y": -0.6
-    },
-    {
-      "def_id": "vanguard_infantry",
-      "x": -0.6,
-      "y": -0.55,
-      "count": 4,
-      "spread": 0.12
-    },
-    {
-      "def_id": "vanguard_worker",
-      "x": -0.7,
-      "y": -0.75,
-      "count": 3,
-      "spread": 0.1
-    },
-    {
-      "def_id": "swarm_spawnling",
-      "x": 0.3,
-      "y": 0.4,
-      "count": 3,
-      "spread": 0.15
-    }
+    { "def_id": "vanguard_headquarters", "x": -0.72, "y": -0.52 },
+    { "def_id": "vanguard_refinery", "x": -0.36, "y": -0.80 },
+    { "def_id": "vanguard_tower", "x": -0.36, "y": -0.34 },
+    { "def_id": "vanguard_commander", "x": -0.56, "y": -0.44 },
+    { "def_id": "vanguard_infantry", "x": -0.44, "y": -0.36, "count": 4, "spread": 0.08 },
+    { "def_id": "vanguard_worker", "x": -0.54, "y": -0.70, "count": 3, "spread": 0.08 },
+    { "def_id": "swarm_spawnling", "x": 0.52, "y": 0.56, "count": 3, "spread": 0.11 }
   ],
   "resources": [
-    {
-      "def_id": "gold_mine",
-      "x": -0.15,
-      "y": -0.55,
-      "amount": 900
-    },
-    {
-      "def_id": "aether_rift",
-      "x": -0.55,
-      "y": -0.85,
-      "amount": 250
-    }
+    { "def_id": "gold_mine", "x": -0.15, "y": -0.55, "amount": 1100 },
+    { "def_id": "aether_rift", "x": -0.78, "y": -0.82, "amount": 300 }
   ],
   "objectives": [
+    {
+      "type": "spend",
+      "label": "Mobilize garrison reinforcements (150 gold)",
+      "gold": 150
+    },
     {
       "type": "survive",
       "label": "Survive ninety seconds",
@@ -114,74 +54,48 @@
     {
       "action": "message",
       "at_second": 2,
-      "text": "The Swarm is committing."
+      "text": "[Commander Vance] Relief dropships are ninety seconds out! Guard the river fords and keep training troops!"
     },
     {
       "action": "spawn_wave",
-      "at_second": 12,
+      "at_second": 20,
       "label": "First push",
       "wave": {
         "spawns": [
-          {
-            "def_id": "swarm_spawnling",
-            "x": 0.3,
-            "y": 0.4,
-            "count": 6,
-            "spread": 0.2
-          }
+          { "def_id": "swarm_spawnling", "x": 0.34, "y": 0.44, "count": 4, "spread": 0.16 }
         ]
       }
     },
     {
+      "action": "message",
+      "at_second": 42,
+      "text": "[Chief Rowan] Heavy Broodlings splashing across the northern ford — tighten the perimeter!"
+    },
+    {
       "action": "spawn_wave",
-      "at_second": 35,
+      "at_second": 45,
       "label": "Second push",
       "wave": {
         "spawns": [
-          {
-            "def_id": "swarm_spawnling",
-            "x": 0.4,
-            "y": 0.5,
-            "count": 8,
-            "spread": 0.22
-          },
-          {
-            "def_id": "swarm_broodling",
-            "x": 0.55,
-            "y": 0.6,
-            "count": 3,
-            "spread": 0.15
-          }
+          { "def_id": "swarm_spawnling", "x": 0.42, "y": 0.52, "count": 5, "spread": 0.18 },
+          { "def_id": "swarm_broodling", "x": 0.56, "y": 0.62, "count": 2, "spread": 0.14 }
         ]
       }
     },
     {
+      "action": "message",
+      "at_second": 67,
+      "text": "[Scout Lyric] Relief fleet on approach—hold for twenty more seconds! Final Swarm tide crossing the river!"
+    },
+    {
       "action": "spawn_wave",
-      "at_second": 62,
+      "at_second": 70,
       "label": "Final push",
       "wave": {
         "spawns": [
-          {
-            "def_id": "swarm_spawnling",
-            "x": 0.35,
-            "y": 0.55,
-            "count": 12,
-            "spread": 0.26
-          },
-          {
-            "def_id": "swarm_broodling",
-            "x": 0.6,
-            "y": 0.65,
-            "count": 6,
-            "spread": 0.18
-          },
-          {
-            "def_id": "swarm_mite",
-            "x": 0.25,
-            "y": 0.45,
-            "count": 8,
-            "spread": 0.24
-          }
+          { "def_id": "swarm_spawnling", "x": 0.38, "y": 0.56, "count": 7, "spread": 0.22 },
+          { "def_id": "swarm_broodling", "x": 0.60, "y": 0.66, "count": 3, "spread": 0.16 },
+          { "def_id": "swarm_mite", "x": 0.28, "y": 0.46, "count": 4, "spread": 0.20 }
         ]
       }
     }

@@ -75,6 +75,7 @@ class WebgpuSupport {
   }
 
   @override
-  String toString() => 'WebgpuSupport(probed: $probed, exposed: $exposed, '
+  String toString() =>
+      'WebgpuSupport(probed: $probed, exposed: $exposed, '
       'adapter: $adapter, fallback: $fallback)';
 }

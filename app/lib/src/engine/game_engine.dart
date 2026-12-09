@@ -26,6 +26,8 @@ class MissionBrief {
     required this.objectives,
     required this.seconds,
     required this.requires,
+    this.theme = 'temperate',
+    this.region = 'Alpine Valley',
   });
 
   final int index;
@@ -39,6 +41,12 @@ class MissionBrief {
   /// Mission ids that must be completed first. Empty means available from the
   /// start.
   final List<String> requires;
+
+  /// Regional biome slug (`temperate`, `badlands`, `swamp`, `obsidian`, `frost`, `ashlands`).
+  final String theme;
+
+  /// Human-readable biome label shown in the briefing header.
+  final String region;
 }
 
 /// One objective's live progress.
@@ -91,9 +99,16 @@ class GameEngine {
     'com.example.rts/texture_bridge',
   );
 
-  /// Canvas dimensions the engine renderer is created with.
+  /// Default canvas dimensions the engine renderer is created with.
   static const int canvasWidth = 768;
   static const int canvasHeight = 576;
+
+  int _viewportWidth = canvasWidth;
+  int _viewportHeight = canvasHeight;
+
+  /// Active GPU render buffer dimensions in pixels.
+  int get viewportWidth => _viewportWidth;
+  int get viewportHeight => _viewportHeight;
 
   int? _textureId;
   bool _rendererReady = false;
@@ -149,8 +164,26 @@ class GameEngine {
     if (failRenderer) {
       throw StateError('test: the renderer was told to fail');
     }
-    await bridge.createRenderer(width: canvasWidth, height: canvasHeight);
+    await bridge.createRenderer(width: _viewportWidth, height: _viewportHeight);
     _rendererReady = true;
+  }
+
+  /// Resizes the offscreen WGPU render target to match the live workspace pane.
+  bool resizeRenderer(int width, int height) {
+    final w = width.clamp(64, 1920);
+    final h = height.clamp(64, 1200);
+    if (w == _viewportWidth && h == _viewportHeight) return true;
+    if (!_rendererReady) {
+      _viewportWidth = w;
+      _viewportHeight = h;
+      return false;
+    }
+    final ok = bridge.resizeRenderer(width: w, height: h);
+    if (ok) {
+      _viewportWidth = w;
+      _viewportHeight = h;
+    }
+    return ok;
   }
 
   /// Forces [createRenderer] to fail. Null in the app; the seam the walkthrough
@@ -411,6 +444,8 @@ class GameEngine {
         requires: (m['requires'] as List<dynamic>? ?? const [])
             .map((o) => o.toString())
             .toList(),
+        theme: m['theme'] as String? ?? 'temperate',
+        region: m['region'] as String? ?? 'Alpine Valley',
       );
     }).toList();
   }
@@ -442,6 +477,52 @@ class GameEngine {
 
   /// A trigger's message, consumed once so it is shown a single time.
   Future<String> takeMissionMessage() async => await _maybe(bridge.takeMissionMessage());
+
+  // --- authoring & publishing platform -----------------------------------
+
+  Future<String> spawnUnitByDefId(String defId, double x, double y) async =>
+      await _maybe(bridge.spawnUnitByDefId(defId: defId, x: x, y: y));
+
+  Future<void> selectAnyAt(double x, double y) async => bridge.selectAnyAt(x: x, y: y);
+
+  Future<void> selectAnyArea(double x1, double y1, double x2, double y2) async =>
+      bridge.selectAnyArea(x1: x1, y1: y1, x2: x2, y2: y2);
+
+  Future<String> contentJson() async => await _maybe(bridge.getContentJson());
+
+  Future<String> upsertUnitDefinitionJson(String unitJson) async =>
+      await _maybe(bridge.upsertUnitDefinitionJson(unitJson: unitJson));
+
+  Future<String> deleteUnitDefinition(String defId) async =>
+      await _maybe(bridge.deleteUnitDefinition(defId: defId));
+
+  Future<String> setProductionRulesJson(String rulesJson) async =>
+      await _maybe(bridge.setProductionRulesJson(rulesJson: rulesJson));
+
+  Future<void> resetContentDefaults() async => bridge.resetContentDefaults();
+
+  Future<String> exportCurrentMissionJson(String metaJson) async =>
+      await _maybe(bridge.exportCurrentMissionJson(metaJson: metaJson));
+
+  Future<String> playtestMissionJson(String missionJson) async =>
+      await _maybe(bridge.playtestMissionJson(missionJson: missionJson));
+
+  Future<String> installCampaignJson(String campaignJson) async =>
+      await _maybe(bridge.installCampaignJson(campaignJson: campaignJson));
+
+  Future<void> resetCampaignToDefault() async => bridge.resetCampaignToDefault();
+
+  Future<String> activeCampaignMetaJson() async =>
+      await _maybe(bridge.getActiveCampaignMetaJson());
+
+  Future<String> missionMarkersJson() async =>
+      await _maybe(bridge.getMissionMarkersJson());
+
+  Future<String> missionDocumentJson(int index) async =>
+      await _maybe(bridge.getMissionDocumentJson(index: index));
+
+  Future<String> drainAudioEventsJson() async =>
+      await _maybe(bridge.drainAudioEventsJson());
 
   // --- rendering ---------------------------------------------------------
 

@@ -18,8 +18,8 @@ destination, not the current state.
 
 | Target | Status | Notes |
 |---|---|---|
-| **Linux x86-64 desktop** | **Supported.** Primary target. WGPU renderer active. Requires **Ubuntu 24.04 or newer** (glibc 2.39+, GCC 13+ libstdc++). |
-| **Web (WASM)** | **Supported.** Rust simulation via a wasm-bindgen facade; Flutter 2D renderer. ~330 KB engine module. |
+| **Linux x86-64 desktop** | **Supported.** Primary target. Unified Rust WGPU 3D renderer active. Requires **Ubuntu 24.04 or newer** (glibc 2.39+, GCC 13+ libstdc++). |
+| **Web (WASM + WebGPU)** | **Supported.** Same Rust simulation & WGPU 3D renderer via a `wasm-bindgen` facade (zero-copy WebGPU canvas + readback). |
 | Windows / macOS / Android / iOS | Not built or tested. The native runner exists for Linux only. |
 
 ### Why Ubuntu 24.04 is the Linux floor
@@ -60,7 +60,7 @@ implementation, not two. It reaches it through a different binding:
 |---|---|---|
 | Binding | `flutter_rust_bridge` (FFI) | wasm-bindgen facade |
 | Rust entry point | `native/src/api.rs` | `native/src/web_api.rs` |
-| Renderer | WGPU, pixel readback | Flutter 2D canvas painter |
+| Renderer | Rust WGPU 3D (`128×128` multi-biome terrain, 22 meshes, `1024×1024` atlas) | Same Rust WGPU 3D renderer (WebGPU) |
 | Build | `cargo build --release` | `wasm-pack build --target web --release --no-default-features` |
 
 `flutter_rust_bridge` 2.x cannot be used in the browser: it unconditionally
@@ -81,11 +81,10 @@ like a game. This previously masked a broken web build, which appeared to work
 only because it silently ran a separate Dart simulation.
 
 ## Architecture Overview
-- **Simulation Core (Rust):** Deterministic ECS-based logic (`hecs`), flow-field and A* pathfinding, fixed-timestep updates, state checksumming.
-- **Rendering Pipeline (Rust + WGPU):** Multi-backend 3D rendering (Vulkan, OpenGL, Metal, WebGPU) using instanced draws.
-- **Frontend & UI (Flutter/Dart):** Cross-platform application shell, HUD, and editor tooling.
-- **Bridge (flutter_rust_bridge):** High-speed FFI glue for communication between Dart and Rust.
-- **Performance:** CPU-mapped pixel readback for display; the zero-copy GPU texture path exists but is disabled.
+- **Simulation Core (Rust):** Deterministic 60 Hz ECS (`hecs`), flow-field and A* pathfinding, flat armor mitigation, per-unit attack intervals, true 3-faction combat, marching `WaveRaider` mission waves, economy/supply/production queues, and cross-target state checksumming.
+- **Rendering Pipeline (Rust + WGPU):** Unified 3D renderer across Desktop and WebGPU with `128×128` smooth multi-biome terrain, recessed animated water & volcanic lava lakes, 6 regional biome themes, 22 custom 3D meshes (including flora & boulders), a `1024×1024` procedural material atlas, contact shadows, selection rings, and combat tracers.
+- **Authoring Studio & Game Runtime (Flutter/Dart):** Dual `editor` / `game` profiles featuring terrain/biome sculpting, Unit Palette, Unit Forge (live custom unit authoring), Story/Mission Designer, Campaign Sequencer, portable `.rtscampaign` (`RTSCAMP1`) export/install, Undo/Redo, instant Playtest, and a 10-mission showcase campaign across 3 factions.
+- **Bridge (`flutter_rust_bridge` / `wasm-bindgen`):** Parity-tested native FFI and browser WASM bindings with automated cross-target checksum verification.
 
 ## The RTS CLI Tool
 The project includes a built-in automation tool `./rts` in the root directory. This is the **primary way** to build, run, and package the project.

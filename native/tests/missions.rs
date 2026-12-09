@@ -24,7 +24,7 @@ fn every_mission_declares_the_supported_format() {
 }
 
 #[test]
-fn the_campaign_has_five_missions_in_a_stable_order() {
+fn the_campaign_has_ten_missions_in_a_stable_order() {
     // Built-in only: another test in this binary installs a mission at runtime.
     let ids: Vec<String> = catalogue().built_in().into_iter().map(|m| m.id).collect();
     assert_eq!(
@@ -35,8 +35,54 @@ fn the_campaign_has_five_missions_in_a_stable_order() {
             "mission_3_hold_the_line".to_string(),
             "mission_4_obsidian_spire".to_string(),
             "mission_5_last_stand".to_string(),
+            "mission_6_brood_basin".to_string(),
+            "mission_7_shattered_causeway".to_string(),
+            "mission_8_valley_of_three_banners".to_string(),
+            "mission_9_citadel_of_glass".to_string(),
+            "mission_10_crown_of_ashvale".to_string(),
         ],
         "catalogue order is the campaign order and is part of the contract"
+    );
+}
+
+#[test]
+fn every_mission_has_multiple_objectives_and_campaign_spans_all_three_factions() {
+    use native::content::FactionId;
+    use std::collections::BTreeSet;
+
+    let table = native::content::content();
+    let mut factions_seen = BTreeSet::new();
+
+    for m in catalogue().built_in() {
+        assert!(
+            m.objectives.len() >= 2,
+            "{} must have at least two objectives, found {}",
+            m.id,
+            m.objectives.len()
+        );
+        for s in &m.spawns {
+            if let Some(def) = table.get(&s.def_id) {
+                match def.faction {
+                    FactionId::Vanguard => {
+                        factions_seen.insert("vanguard");
+                    }
+                    FactionId::CrimsonSwarm => {
+                        factions_seen.insert("crimson_swarm");
+                    }
+                    FactionId::ObsidianOrder => {
+                        factions_seen.insert("obsidian_order");
+                    }
+                    FactionId::Neutral => {}
+                }
+            }
+        }
+    }
+
+    assert_eq!(
+        factions_seen.len(),
+        3,
+        "campaign must feature all 3 playable/opposing factions, saw {:?}",
+        factions_seen
     );
 }
 
@@ -1017,6 +1063,53 @@ fn the_hold_waits_for_the_delivery_and_then_starts_from_zero() {
         "35s of holding should satisfy a 30s hold, got {:?}",
         hold.detail
     );
+}
+
+#[test]
+fn every_campaign_mission_has_a_distinct_map_and_campaign_spans_all_biomes() {
+    // Take the 10 built-in campaign chapters (parallel tests may register
+    // temporary runtime missions into the process-wide catalogue).
+    let all: Vec<_> = missions::catalogue().all().into_iter().take(10).collect();
+    assert_eq!(all.len(), 10);
+
+    let mut themes = std::collections::BTreeSet::new();
+    let mut signatures = std::collections::BTreeSet::new();
+
+    for m in &all {
+        let mut g = GameState::new();
+        g.load_mission(&m.id).expect("mission must load");
+        themes.insert(g.map.theme.as_str());
+
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ g.map.theme.hash_tag();
+        for x in 0..native::game::MAP_SIZE {
+            for y in 0..native::game::MAP_SIZE {
+                let bits = g.map.elevation[x][y].to_bits() as u64
+                    ^ ((g.map.water[x][y] as u64) << 33)
+                    ^ ((g.map.grid[x][y] as u64) << 34);
+                h ^= bits;
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        assert!(
+            signatures.insert(h),
+            "mission {} shares an identical terrain map with another mission",
+            m.id
+        );
+    }
+
+    for expected in [
+        "temperate",
+        "badlands",
+        "swamp",
+        "obsidian",
+        "frost",
+        "ashlands",
+    ] {
+        assert!(
+            themes.contains(expected),
+            "campaign should feature the {expected} biome theme (found {themes:?})"
+        );
+    }
 }
 
 fn objective_named(g: &GameState, needle: &str) -> missions::ObjectiveProgress {

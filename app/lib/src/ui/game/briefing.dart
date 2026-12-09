@@ -32,6 +32,8 @@ class _BriefingScreenState extends State<BriefingScreen> {
 
   Future<void> _load() async {
     try {
+      await widget.controller.refreshInstalledCampaigns(notify: false);
+      await widget.controller.refreshCampaignMeta(notify: false);
       await widget.controller.refreshCampaign();
       final missions = widget.controller.campaignMissions;
       if (!mounted) return;
@@ -110,23 +112,138 @@ class _BriefingScreenState extends State<BriefingScreen> {
       children: [
         Row(
           children: [
-            const Text(
-              'MISSION BRIEFING',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 1.1,
-                color: StudioColors.teal,
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.controller.activeCampaignMeta.title.toUpperCase(),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1.1,
+                    color: StudioColors.teal,
+                  ),
+                ),
+                if (widget.controller.activeCampaignMeta.author.isNotEmpty)
+                  Text(
+                    'by ${widget.controller.activeCampaignMeta.author} · v${widget.controller.activeCampaignMeta.version}',
+                    style: const TextStyle(fontSize: 10, color: StudioColors.textMuted),
+                  ),
+              ],
             ),
             const Spacer(),
+            if (widget.controller.installedCampaigns.isNotEmpty ||
+                widget.controller.activeCampaignMeta.custom)
+              PopupMenuButton<String>(
+                tooltip: 'Switch campaign package',
+                color: StudioColors.surface,
+                onSelected: (choice) async {
+                  setState(() => _loading = true);
+                  if (choice == '__builtin__') {
+                    await widget.controller.resetToBuiltInCampaign();
+                  } else {
+                    await widget.controller.loadInstalledCampaign(choice);
+                  }
+                  await _load();
+                },
+                itemBuilder: (_) => [
+                  const PopupMenuItem(
+                    value: '__builtin__',
+                    child: Text('Vanguard Chronicles (Built-in)'),
+                  ),
+                  for (final c in widget.controller.installedCampaigns)
+                    PopupMenuItem(
+                      value: c.path,
+                      child: Text('${c.title} (${c.missionCount}m)'),
+                    ),
+                ],
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: StudioColors.surface,
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: StudioColors.borderStrong),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.folder_special,
+                        size: 13,
+                        color: StudioColors.violetSoft,
+                      ),
+                      SizedBox(width: 5),
+                      Text('Switch Campaign', style: TextStyle(fontSize: 11)),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(width: 8),
+            InkWell(
+              onTap: () {
+                widget.controller.toggleDemoUnlockAll();
+                setState(() {});
+              },
+              borderRadius: BorderRadius.circular(4),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: widget.controller.demoUnlockAll
+                      ? StudioColors.emerald.withValues(alpha: 0.18)
+                      : StudioColors.surface,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: widget.controller.demoUnlockAll
+                        ? StudioColors.emerald
+                        : StudioColors.borderStrong,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      widget.controller.demoUnlockAll
+                          ? Icons.lock_open
+                          : Icons.lock_outline,
+                      size: 12,
+                      color: widget.controller.demoUnlockAll
+                          ? StudioColors.emerald
+                          : StudioColors.textMuted,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      widget.controller.demoUnlockAll ? 'All Unlocked' : 'Unlock All',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: widget.controller.demoUnlockAll
+                            ? StudioColors.emerald
+                            : StudioColors.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
             Text(
               '${_selected + 1} of ${_missions.length}',
               style: const TextStyle(fontSize: 11, color: StudioColors.textMuted),
             ),
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
+        // Three-faction legend banner for the campaign showcase.
+        const Wrap(
+          spacing: 10,
+          runSpacing: 4,
+          children: [
+            _FactionPill(label: 'Iron Vanguard', color: StudioColors.emerald),
+            _FactionPill(label: 'Crimson Swarm', color: StudioColors.crimson),
+            _FactionPill(label: 'Obsidian Order', color: StudioColors.violetSoft),
+          ],
+        ),
+        const SizedBox(height: 12),
         SizedBox(
           height: 34,
           child: ListView.separated(
@@ -136,19 +253,16 @@ class _BriefingScreenState extends State<BriefingScreen> {
             itemBuilder: (context, i) {
               final m = _missions[i];
               final active = i == _selected;
-              // A locked mission is shown rather than hidden: the player can
-              // see what is coming and what it requires. It just cannot be
-              // started.
               final unlocked = widget.controller.isUnlocked(m);
               return Semantics(
                 button: true,
                 selected: active,
-                enabled: unlocked,
+                enabled: true,
                 label: unlocked
                     ? m.name
                     : '${m.name}, locked until ${m.requires.join(', ')}',
                 child: InkWell(
-                  onTap: unlocked ? () => setState(() => _selected = i) : null,
+                  onTap: () => setState(() => _selected = i),
                   borderRadius: BorderRadius.circular(4),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -171,15 +285,15 @@ class _BriefingScreenState extends State<BriefingScreen> {
                           const SizedBox(width: 4),
                         ],
                         Text(
-                          'Mission ${i + 1}',
+                          'M${i + 1}',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
-                            color: !unlocked
-                                ? StudioColors.textMuted
-                                : active
+                            color: active
                                 ? StudioColors.textPrimary
-                                : StudioColors.textMuted,
+                                : !unlocked
+                                ? StudioColors.textMuted
+                                : StudioColors.textPrimary.withValues(alpha: 0.8),
                           ),
                         ),
                       ],
@@ -191,9 +305,18 @@ class _BriefingScreenState extends State<BriefingScreen> {
           ),
         ),
         const SizedBox(height: 16),
-        Text(
-          mission.name,
-          style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Text(
+                mission.name,
+                style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+              ),
+            ),
+            const SizedBox(width: 10),
+            _RegionBadge(theme: mission.theme, label: mission.region),
+          ],
         ),
         if (mission.summary.isNotEmpty) ...[
           const SizedBox(height: 3),
@@ -202,38 +325,37 @@ class _BriefingScreenState extends State<BriefingScreen> {
             style: const TextStyle(fontSize: 13, color: StudioColors.teal),
           ),
         ],
-        const SizedBox(height: 14),
-        Row(
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text(
-              'OBJECTIVES',
-              style: TextStyle(
+            Text(
+              'OBJECTIVES (${mission.objectives.length})',
+              style: const TextStyle(
                 fontSize: 10,
                 fontWeight: FontWeight.bold,
                 letterSpacing: 0.9,
                 color: StudioColors.teal,
               ),
             ),
-            const SizedBox(width: 10),
-            for (final o in mission.objectives)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: StudioColors.surface,
-                    borderRadius: BorderRadius.circular(3),
-                    border: Border.all(color: StudioColors.border),
-                  ),
-                  child: Text(
-                    o,
-                    style: const TextStyle(fontSize: 11, color: StudioColors.textPrimary),
-                  ),
+            for (var idx = 0; idx < mission.objectives.length; idx++)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: StudioColors.surface,
+                  borderRadius: BorderRadius.circular(3),
+                  border: Border.all(color: StudioColors.border),
+                ),
+                child: Text(
+                  '${idx + 1}. ${mission.objectives[idx]}',
+                  style: const TextStyle(fontSize: 11, color: StudioColors.textPrimary),
                 ),
               ),
             if (mission.seconds > 0)
               Text(
-                '· about ${mission.seconds.round()}s',
+                '· ~${mission.seconds.round()}s',
                 style: const TextStyle(fontSize: 11, color: StudioColors.textMuted),
               ),
           ],
@@ -263,10 +385,11 @@ class _BriefingScreenState extends State<BriefingScreen> {
         const SizedBox(height: 16),
         Row(
           children: [
-            TextButton(
-              onPressed: () => widget.controller.showBriefing(false),
-              child: const Text('Back to editor'),
-            ),
+            if (!widget.controller.isStandaloneGameBuild)
+              TextButton(
+                onPressed: () => widget.controller.showBriefing(false),
+                child: const Text('Back to editor'),
+              ),
             const Spacer(),
             FilledButton.icon(
               onPressed: widget.controller.isUnlocked(mission)
@@ -328,68 +451,116 @@ class ObjectivePanel extends StatelessWidget {
               ),
             ),
           ),
-        for (final o in objectives)
-          Container(
-            margin: const EdgeInsets.only(bottom: 5),
-            width: 260,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: StudioColors.panel.withValues(alpha: 0.88),
-              borderRadius: BorderRadius.circular(4),
-              border: Border.all(
-                color: o.complete ? StudioColors.emerald : StudioColors.border,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 5,
+          children: [
+            for (final o in objectives)
+              Container(
+                constraints: const BoxConstraints(minWidth: 210, maxWidth: 290),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: StudioColors.panel.withValues(alpha: 0.92),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: o.complete ? StudioColors.emerald : StudioColors.border,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      o.complete ? Icons.check_circle : Icons.radio_button_unchecked,
-                      size: 13,
-                      color: o.complete ? StudioColors.emerald : StudioColors.textMuted,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        o.label,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          o.complete ? Icons.check_circle : Icons.radio_button_unchecked,
+                          size: 13,
                           color: o.complete
                               ? StudioColors.emerald
-                              : StudioColors.textPrimary,
+                              : StudioColors.textMuted,
                         ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            o.label,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: o.complete
+                                  ? StudioColors.emerald
+                                  : StudioColors.textPrimary,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (o.detail.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Text(
+                            o.detail,
+                            style: const TextStyle(
+                              fontSize: 10,
+                              color: StudioColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    if (o.detail.isNotEmpty)
-                      Text(
-                        o.detail,
-                        style: const TextStyle(
-                          fontSize: 10,
-                          color: StudioColors.textMuted,
+                    if (o.fraction > 0 && !o.complete) ...[
+                      const SizedBox(height: 4),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(2),
+                        child: LinearProgressIndicator(
+                          value: o.fraction.clamp(0.0, 1.0),
+                          minHeight: 3,
+                          backgroundColor: StudioColors.border,
+                          valueColor: const AlwaysStoppedAnimation(
+                            StudioColors.violetSoft,
+                          ),
                         ),
                       ),
+                    ],
                   ],
                 ),
-                if (o.fraction > 0 && !o.complete) ...[
-                  const SizedBox(height: 4),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(2),
-                    child: LinearProgressIndicator(
-                      value: o.fraction.clamp(0.0, 1.0),
-                      minHeight: 3,
-                      backgroundColor: StudioColors.border,
-                      valueColor: const AlwaysStoppedAnimation(StudioColors.violetSoft),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
       ],
+    );
+  }
+}
+
+class _FactionPill extends StatelessWidget {
+  const _FactionPill({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(color: color.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: color),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -503,7 +674,7 @@ class _Stats extends StatelessWidget {
       ('Gold committed', '${controller.playerGold} g remaining'),
       (
         'Workers alive',
-        '${controller.units.where((u) => u.speed > 0 && u.colorG > u.colorR).length}',
+        '${controller.units.where((u) => u.alliance == 0 && (u.defId.contains('worker') || (u.defId.isEmpty && u.speed > 0 && u.colorG > u.colorR))).length}',
       ),
       (
         'Hostiles left',
@@ -552,6 +723,50 @@ class _Stats extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// Colour-coded regional biome pill displayed beside each chapter title.
+class _RegionBadge extends StatelessWidget {
+  const _RegionBadge({required this.theme, required this.label});
+
+  final String theme;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final (Color accent, IconData icon) = switch (theme) {
+      'badlands' => (const Color(0xFFE09F5A), Icons.landscape),
+      'swamp' => (const Color(0xFF4ADE80), Icons.water),
+      'obsidian' => (StudioColors.violetSoft, Icons.auto_awesome),
+      'frost' => (const Color(0xFF7DD3FC), Icons.ac_unit),
+      'ashlands' => (const Color(0xFFFB7185), Icons.local_fire_department),
+      _ => (StudioColors.emerald, Icons.terrain),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: accent),
+          const SizedBox(width: 5),
+          Text(
+            label.toUpperCase(),
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 0.8,
+              color: accent,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

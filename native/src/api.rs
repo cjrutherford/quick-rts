@@ -33,6 +33,15 @@ pub async fn create_renderer(width: u32, height: u32) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[frb(sync)]
+pub fn resize_renderer(width: u32, height: u32) -> bool {
+    let lock = RENDERER.read().unwrap();
+    match lock.as_ref() {
+        Some(renderer) => renderer.resize(width, height),
+        None => false,
+    }
+}
+
 pub fn update_game() {
     let mut game = GAME_STATE.write().unwrap();
     game.tick();
@@ -44,7 +53,11 @@ pub fn handle_input(input_type: String, x: f32, y: f32) {
     match input_type.as_str() {
         "spawn" => game.spawn_unit(x, y, 0),
         "select" => game.select_at(x, y),
-        "move" => game.move_selected(x, y),
+        // Right-click: hostile under cursor triggers attack, resource triggers
+        // collect, open ground triggers move (matches web_api.rs).
+        "move" | "attack" => {
+            game.order_attack_target(x, y);
+        }
         "camera_move" => game.move_camera(x, y),
         _ => {}
     }
@@ -175,6 +188,7 @@ pub struct UnitBridge {
     pub gold_remaining: u32,
     pub resource_type: u8,
     pub resource_remaining: u32,
+    pub def_id: String,
 }
 
 pub fn get_unit_list() -> Vec<UnitBridge> {
@@ -205,6 +219,12 @@ pub fn get_unit_list() -> Vec<UnitBridge> {
             alliance = if resource_type == 2 { 4 } else { 3 };
         }
 
+        let def_id = game
+            .world
+            .get::<&crate::game::DefinitionRef>(id)
+            .map(|d| d.0.to_string())
+            .unwrap_or_default();
+
         list.push(UnitBridge {
             id: id.to_bits().get(),
             x: unit.position.x,
@@ -220,6 +240,7 @@ pub fn get_unit_list() -> Vec<UnitBridge> {
             gold_remaining,
             resource_type,
             resource_remaining,
+            def_id,
         });
     }
     list
@@ -533,11 +554,15 @@ pub fn get_buildings() -> Vec<BuildingState> {
         let Some(unit) = game.world.get::<&crate::game::Unit>(entity).ok() else {
             continue;
         };
-        let (hp, max_hp) = game
+        let Some((hp, max_hp)) = game
             .world
             .get::<&crate::game::CombatStats>(entity)
+            .ok()
+            .filter(|s| s.alliance == crate::game::PLAYER_ALLIANCE)
             .map(|s| (s.hp, s.max_hp))
-            .unwrap_or((0.0, 0.0));
+        else {
+            continue;
+        };
         let table = crate::content::content();
         out.push(BuildingState {
             entity_bits: entity.to_bits().get(),
@@ -820,6 +845,8 @@ pub fn get_mission_list_json() -> String {
                     .collect::<Vec<String>>(),
                 "seconds": objective_seconds(m),
                 "requires": m.requires.clone(),
+                "theme": m.terrain.theme.as_str(),
+                "region": m.terrain.theme.display_name(),
             })
         })
         .collect();
@@ -890,5 +917,163 @@ pub fn take_mission_message() -> String {
 }
 
 fn json_err(msg: &str) -> String {
-    format!("{{\"error\":\"{msg}\"}}")
+    serde_json::json!({ "error": msg }).to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Authoring & Publishing Platform API — custom units, missions, campaigns.
+// ---------------------------------------------------------------------------
+
+/// Spawn any built-in or user-authored unit/structure/resource by definition ID.
+/// Returns empty string on success, or an error message.
+#[frb(sync)]
+pub fn spawn_unit_by_def_id(def_id: String, x: f32, y: f32) -> String {
+    let mut game = GAME_STATE.write().unwrap();
+    match game.spawn_by_def_id(&def_id, x, y) {
+        Ok(_) => String::new(),
+        Err(e) => e,
+    }
+}
+
+/// Editor-mode click selection: selects any entity regardless of faction.
+#[frb(sync)]
+pub fn select_any_at(x: f32, y: f32) {
+    GAME_STATE.write().unwrap().select_any_at(x, y);
+}
+
+/// Editor-mode box selection: selects all entities in the rectangle.
+#[frb(sync)]
+pub fn select_any_area(x1: f32, y1: f32, x2: f32, y2: f32) {
+    GAME_STATE.write().unwrap().select_any_area(x1, y1, x2, y2);
+}
+
+/// Returns the full active unit definitions and production rules as JSON.
+#[frb(sync)]
+pub fn get_content_json() -> String {
+    crate::content::content_json()
+}
+
+/// Create or update a unit definition in the live registry. Returns `""` on ok.
+#[frb(sync)]
+pub fn upsert_unit_definition_json(unit_json: String) -> String {
+    match crate::content::upsert_unit_json(&unit_json) {
+        Ok(()) => String::new(),
+        Err(e) => e,
+    }
+}
+
+/// Delete a custom unit definition. Returns `""` on ok.
+#[frb(sync)]
+pub fn delete_unit_definition(def_id: String) -> String {
+    match crate::content::delete_unit_by_id(&def_id) {
+        Ok(()) => String::new(),
+        Err(e) => e,
+    }
+}
+
+/// Replace the production rule table. Returns `""` on ok.
+#[frb(sync)]
+pub fn set_production_rules_json(rules_json: String) -> String {
+    match crate::content::set_production_rules_json(&rules_json) {
+        Ok(()) => String::new(),
+        Err(e) => e,
+    }
+}
+
+/// Restore built-in unit definitions and production rules.
+#[frb(sync)]
+pub fn reset_content_defaults() {
+    crate::content::reset_content_defaults();
+}
+
+/// Capture the current battlefield and merge it with authored mission metadata
+/// into a validated `RTSMISSION1` JSON document.
+#[frb(sync)]
+pub fn export_current_mission_json(meta_json: String) -> String {
+    let meta: crate::missions::MissionExportMeta = match serde_json::from_str(&meta_json) {
+        Ok(m) => m,
+        Err(e) => {
+            return serde_json::json!({ "ok": false, "error": format!("invalid mission metadata: {e}") })
+                .to_string();
+        }
+    };
+    let mission = GAME_STATE.read().unwrap().export_current_mission(meta);
+    if let Err(e) = crate::missions::validate(&mission) {
+        return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string();
+    }
+    match serde_json::to_string_pretty(&mission) {
+        Ok(data) => serde_json::json!({ "ok": true, "data": data }).to_string(),
+        Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+    }
+}
+
+/// Validate and immediately load a `RTSMISSION1` document for live playtest.
+#[frb(sync)]
+pub fn playtest_mission_json(mission_json: String) -> String {
+    let mission = match crate::missions::validate_mission_str(&mission_json) {
+        Ok(m) => m,
+        Err(e) => {
+            return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string();
+        }
+    };
+    let mut game = GAME_STATE.write().unwrap();
+    if let Err(e) = game.load_mission_file(&mission) {
+        return serde_json::json!({ "ok": false, "error": e }).to_string();
+    }
+    serde_json::json!({
+        "ok": true,
+        "id": mission.id,
+        "name": mission.name,
+        "objectives": objectives_json(&game),
+    })
+    .to_string()
+}
+
+/// Validate and install a self-contained `.rtscampaign` (`RTSCAMP1`) bundle.
+/// Returns `""` on success, or an actionable validation error.
+#[frb(sync)]
+pub fn install_campaign_json(campaign_json: String) -> String {
+    let pkg: crate::missions::CampaignPackage = match serde_json::from_str(&campaign_json) {
+        Ok(p) => p,
+        Err(e) => return format!("invalid campaign bundle JSON: {e}"),
+    };
+    match crate::missions::catalogue().install_campaign_package(pkg) {
+        Ok(()) => String::new(),
+        Err(e) => e.to_string(),
+    }
+}
+
+/// Unload any custom campaign and return to the built-in showcase campaign.
+#[frb(sync)]
+pub fn reset_campaign_to_default() {
+    crate::missions::catalogue().clear_custom_campaign();
+}
+
+/// Metadata for the active campaign (built-in or custom).
+#[frb(sync)]
+pub fn get_active_campaign_meta_json() -> String {
+    crate::missions::catalogue().active_campaign_meta_json()
+}
+
+/// Battlefield objective markers (hold zones, reach/escort beacons) as JSON.
+#[frb(sync)]
+pub fn get_mission_markers_json() -> String {
+    GAME_STATE.read().unwrap().active_mission_markers_json()
+}
+
+/// Returns the full `RTSMISSION1` JSON for mission at `index`, or empty string.
+#[frb(sync)]
+pub fn get_mission_document_json(index: u32) -> String {
+    let all = crate::missions::catalogue().all();
+    match all.get(index as usize) {
+        Some(m) => serde_json::to_string_pretty(m).unwrap_or_default(),
+        None => String::new(),
+    }
+}
+
+/// Drains queued simulation audio cues (`weapon_fire`, `unit_death`, orders,
+/// construction, radio messages) as a JSON array for the Flutter audio layer.
+#[frb(sync)]
+pub fn drain_audio_events_json() -> String {
+    GAME_STATE.write().unwrap().drain_audio_events_json()
 }

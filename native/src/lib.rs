@@ -20,4 +20,5 @@ pub mod meshes;
 pub mod migrations;
 pub mod missions;
 pub mod renderer;
+pub mod skins;
 pub mod terrain;

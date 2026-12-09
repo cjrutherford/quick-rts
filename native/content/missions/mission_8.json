@@ -1,0 +1,116 @@
+{
+  "format": "RTSMISSION1",
+  "id": "mission_8_valley_of_three_banners",
+  "name": "Mission 8: Valley of Three Banners",
+  "summary": "Act II Finale · Three-River Delta — Three factions converge across river fords over the Central Aether Nexus.",
+  "briefing": "CHAPTER 8 — VALLEY OF THREE BANNERS\n\nBeyond the Causeway lies the fertile Three-River Delta—and at its heart, the awakened Central Aether Nexus. Three winding rivers divide the delta into separate foothill theaters linked by shallow stone fords.\n\nThe Crimson Swarm is pouring down from the northern highlands while Archon Kael's Obsidian phalanx marches from the eastern plateau. Seize the Central Aether Nexus island, then shatter both rival banners.",
+  "player": {
+    "gold": 800,
+    "aether": 300
+  },
+  "terrain": {
+    "theme": "temperate",
+    "obstacles": [],
+    "elevation_paint": [
+      { "x": 0.0, "y": 0.0, "radius": 0.28, "amount": 0.75 },
+      { "x": -0.60, "y": 0.72, "radius": 0.36, "amount": 1.40 },
+      { "x": 0.72, "y": 0.22, "radius": 0.38, "amount": 1.45 },
+      { "x": 0.62, "y": -0.68, "radius": 0.34, "amount": 1.15 }
+    ],
+    "water_paint": [
+      { "x": -0.82, "y": 0.16, "radius": 0.16, "amount": 1.0 },
+      { "x": -0.56, "y": 0.16, "radius": 0.13, "amount": 1.0 },
+      { "x": 0.14, "y": 0.80, "radius": 0.16, "amount": 1.0 },
+      { "x": 0.14, "y": 0.54, "radius": 0.13, "amount": 1.0 },
+      { "x": 0.16, "y": -0.80, "radius": 0.16, "amount": 1.0 },
+      { "x": 0.16, "y": -0.54, "radius": 0.13, "amount": 1.0 }
+    ]
+  },
+  "spawns": [
+    { "def_id": "vanguard_headquarters", "x": -0.74, "y": -0.62 },
+    { "def_id": "vanguard_barracks", "x": -0.42, "y": -0.78 },
+    { "def_id": "vanguard_refinery", "x": -0.80, "y": -0.30 },
+    { "def_id": "vanguard_tower", "x": -0.40, "y": -0.36 },
+    { "def_id": "vanguard_commander", "x": -0.54, "y": -0.50 },
+    { "def_id": "vanguard_paladin", "x": -0.44, "y": -0.54 },
+    { "def_id": "vanguard_tank", "x": -0.34, "y": -0.52, "count": 2, "spread": 0.09 },
+    { "def_id": "vanguard_infantry", "x": -0.44, "y": -0.24, "count": 4, "spread": 0.09 },
+    { "def_id": "vanguard_worker", "x": -0.68, "y": -0.42, "count": 3, "spread": 0.08 },
+    { "def_id": "swarm_hive", "x": -0.56, "y": 0.74 },
+    { "def_id": "swarm_ravager", "x": -0.44, "y": 0.56, "count": 2, "spread": 0.10 },
+    { "def_id": "swarm_broodling", "x": -0.30, "y": 0.50, "count": 3, "spread": 0.10 },
+    { "def_id": "swarm_spawnling", "x": -0.40, "y": 0.40, "count": 4, "spread": 0.12 },
+    { "def_id": "obsidian_obelisk", "x": 0.76, "y": 0.22 },
+    { "def_id": "obsidian_colossus", "x": 0.58, "y": 0.16 },
+    { "def_id": "obsidian_warden", "x": 0.56, "y": 0.00, "count": 2, "spread": 0.10 },
+    { "def_id": "obsidian_sentinel", "x": 0.46, "y": 0.28, "count": 3, "spread": 0.11 }
+  ],
+  "resources": [
+    { "def_id": "gold_mine", "x": -0.58, "y": -0.10, "amount": 1800 },
+    { "def_id": "gold_mine", "x": 0.0, "y": -0.34, "amount": 1600 },
+    { "def_id": "aether_rift", "x": 0.0, "y": 0.0, "amount": 600 },
+    { "def_id": "aether_rift", "x": -0.82, "y": -0.80, "amount": 400 }
+  ],
+  "objectives": [
+    {
+      "type": "reach",
+      "label": "Capture the Central Aether Nexus",
+      "x": 0.0,
+      "y": 0.0,
+      "required": 4,
+      "capture_seconds": 20.0
+    },
+    {
+      "type": "eliminate",
+      "label": "Break the Crimson Swarm northern brood",
+      "alliances": [1]
+    },
+    {
+      "type": "eliminate",
+      "label": "Shatter the Obsidian eastern vanguard",
+      "alliances": [2]
+    }
+  ],
+  "triggers": [
+    {
+      "action": "message",
+      "at_second": 2,
+      "text": "[Scout Lyric] Three banners across the river delta! Race for the Central Aether Nexus before they fortify it!"
+    },
+    {
+      "action": "message",
+      "at_second": 33,
+      "text": "[Brood-Seer] The northern ford opens—Swarm packs, claim the crystal island!"
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 35,
+      "label": "Northern Swarm Rush",
+      "wave": {
+        "spawns": [
+          { "def_id": "swarm_spawnling", "x": -0.38, "y": 0.62, "count": 5, "spread": 0.16 },
+          { "def_id": "swarm_ravager", "x": -0.42, "y": 0.65, "count": 1 }
+        ]
+      }
+    },
+    {
+      "action": "message",
+      "at_second": 63,
+      "text": "[Archon Kael] The Nexus belongs to the Order. Advance the eastern phalanx!"
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 65,
+      "label": "Obsidian Phalanx Advance",
+      "wave": {
+        "spawns": [
+          { "def_id": "obsidian_sentinel", "x": 0.66, "y": 0.10, "count": 3, "spread": 0.14 },
+          { "def_id": "obsidian_warden", "x": 0.68, "y": 0.25, "count": 2, "spread": 0.12 }
+        ]
+      }
+    }
+  ],
+  "requires": [
+    "mission_7_shattered_causeway"
+  ]
+}

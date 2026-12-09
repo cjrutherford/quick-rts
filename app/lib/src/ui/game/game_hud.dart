@@ -91,7 +91,30 @@ class GameHud extends StatelessWidget {
             background: const Color(0xFF0C1929),
             border: const Color(0xFF0284C7),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: StudioColors.surface,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(
+                color: controller.supply.remaining <= 0
+                    ? StudioColors.amber
+                    : StudioColors.border,
+              ),
+            ),
+            child: Text(
+              'SUP ${controller.supply.used}/${controller.supply.cap}',
+              style: TextStyle(
+                color: controller.supply.remaining <= 0
+                    ? StudioColors.amber
+                    : StudioColors.textPrimary,
+                fontWeight: FontWeight.bold,
+                fontSize: 10.5,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
           Text(
             'Vanguard: ${controller.vanguardCount}',
             style: const TextStyle(
@@ -109,7 +132,31 @@ class GameHud extends StatelessWidget {
               fontSize: 11,
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
+          Tooltip(
+            message: controller.soundEnabled ? 'Mute SFX' : 'Unmute SFX',
+            child: InkWell(
+              onTap: controller.toggleSound,
+              borderRadius: BorderRadius.circular(4),
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: StudioColors.surfaceAlt,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: StudioColors.border),
+                ),
+                child: Icon(
+                  controller.soundEnabled ? Icons.volume_up : Icons.volume_off,
+                  size: 14,
+                  color: controller.soundEnabled
+                      ? StudioColors.textPrimary
+                      : StudioColors.textMuted,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
           Semantics(
             button: true,
             label: controller.isPlaying ? 'Pause simulation' : 'Resume simulation',
@@ -142,26 +189,53 @@ class GameHud extends StatelessWidget {
           const SizedBox(width: 8),
           Semantics(
             button: true,
-            label: 'Return to the Studio editor',
-            child: ElevatedButton.icon(
-              onPressed: controller.exitGameMode,
-              icon: const Icon(Icons.edit, size: 14, color: Colors.white),
+            label: 'Open campaign briefing',
+            child: OutlinedButton.icon(
+              onPressed: () => controller.showBriefing(true),
+              icon: const Icon(
+                Icons.menu_book,
+                size: 13,
+                color: StudioColors.textPrimary,
+              ),
               label: const Text(
-                'EDITOR',
+                'CAMPAIGNS',
                 style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.bold,
-                  color: Colors.white,
+                  color: StudioColors.textPrimary,
                 ),
               ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: StudioColors.violet,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: StudioColors.borderStrong),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               ),
             ),
           ),
+          if (!controller.isStandaloneGameBuild) ...[
+            const SizedBox(width: 8),
+            Semantics(
+              button: true,
+              label: 'Return to the Studio editor',
+              child: ElevatedButton.icon(
+                onPressed: controller.exitGameMode,
+                icon: const Icon(Icons.edit, size: 14, color: Colors.white),
+                label: const Text(
+                  'EDITOR',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: StudioColors.violet,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

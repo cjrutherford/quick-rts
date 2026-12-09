@@ -88,8 +88,9 @@ void main() {
     expect(found, isTrue, reason: 'Shift+Z should be bound to zoom-out');
   });
 
-  testWidgets('the camera letter row stays on WASD, not the function keys',
-      (tester) async {
+  testWidgets('the camera letter row stays on WASD, not the function keys', (
+    tester,
+  ) async {
     // Guards the separation the command-card comment relies on: commands on the
     // function row, camera on the letter row, so nothing collides.
     await pumpApp(tester);

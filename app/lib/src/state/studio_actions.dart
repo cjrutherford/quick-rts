@@ -52,8 +52,43 @@ extension StudioCommands on StudioController {
   void exitGameMode() {
     isGameMode = false;
     isPlaying = false;
-    invalidateScene();
+    missionComplete = false;
+    if (isPlaytestingCustomMission && _prePlaytestSceneSnapshot != null) {
+      final snap = _prePlaytestSceneSnapshot!;
+      _prePlaytestSceneSnapshot = null;
+      isPlaytestingCustomMission = false;
+      objectives = const [];
+      missionMessage = null;
+      engine.loadScene(snap);
+      invalidateScene(map: true);
+      log('Returned to Studio editor (restored pre-playtest battlefield).');
+      notifyStateChanged();
+      return;
+    }
+    isPlaytestingCustomMission = false;
+    invalidateScene(map: true);
     log('Returned to the Studio editor.');
+  }
+
+  /// Zoom a loaded map opens on.
+  ///
+  /// Calibrated for a large-scale RTS battlefield: at 4.2x zoom roughly a
+  /// quarter of the map's width (~6% of its total area) fills the viewport so
+  /// bases have spacious courtyards and players naturally scroll across valleys,
+  /// lakes, and forests to scout expansions and enemy strongholds.
+  static const double missionFramingZoom = 4.2;
+
+  /// Point the camera at the player's own force at a zoom where it reads.
+  ///
+  /// One rule for every path that puts a loaded map on screen. `loadScenario`
+  /// and `startMission` are separate entry points into the same state -- the
+  /// fresh-load path, the mission picker and the restart button all go through
+  /// different ones -- and when only one of them framed the camera, the others
+  /// left the view at whatever the engine happened to default to. Which one you
+  /// clicked decided whether you could see your army.
+  Future<void> _frameLoadedBattlefield() async {
+    final home = await _homeBase();
+    await focusCamera(home.$1, home.$2, zoom: missionFramingZoom);
   }
 
   Future<bool> loadScenario(String scenario) async {
@@ -67,6 +102,7 @@ extension StudioCommands on StudioController {
     // Loading a scenario rewrites the camera in the engine, so the mirror has to
     // come back with the rest of the state.
     await syncCamera(notify: false);
+    await _frameLoadedBattlefield();
     await _refreshNow();
     log('Loaded scenario: $scenario.');
     notifyStateChanged();
@@ -91,6 +127,7 @@ extension StudioCommands on StudioController {
   }
 
   Future<void> clearUnits() async {
+    pushUndoSnapshot();
     await engine.clearUnits();
     invalidateScene();
     await _refreshNow();
@@ -98,6 +135,7 @@ extension StudioCommands on StudioController {
   }
 
   Future<void> despawnSelected() async {
+    pushUndoSnapshot();
     await engine.despawnSelected();
     invalidateScene();
     await _refreshNow();
@@ -105,14 +143,22 @@ extension StudioCommands on StudioController {
   }
 
   Future<void> selectAt(double x, double y) async {
-    await engine.handleInput('select', x, y);
+    if (!isGameMode && !isPlaying) {
+      await engine.selectAnyAt(x, y);
+    } else {
+      await engine.handleInput('select', x, y);
+    }
     invalidateScene();
     await _refreshNow();
     log('Selected at (${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)})');
   }
 
   Future<void> selectArea(Offset2D a, Offset2D b) async {
-    await engine.selectArea(a.dx, a.dy, b.dx, b.dy);
+    if (!isGameMode && !isPlaying) {
+      await engine.selectAnyArea(a.dx, a.dy, b.dx, b.dy);
+    } else {
+      await engine.selectArea(a.dx, a.dy, b.dx, b.dy);
+    }
     invalidateScene();
     await _refreshNow();
     log('Box selected ${selectedUnits.length} unit(s).');
@@ -127,10 +173,76 @@ extension StudioCommands on StudioController {
   }
 
   Future<void> spawnUnit(double x, double y, int alliance) async {
+    pushUndoSnapshot();
     await engine.spawnUnit(x, y, alliance);
     invalidateScene();
     await _refreshNow();
     log('Spawned unit at (${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)})');
+  }
+
+  /// Selects a unit definition from the palette and arms the Place Unit tool.
+  void selectUnitToPlace(String defId) {
+    selectedPlaceDefId = defId;
+    activeTool = EditorTool.placeUnit;
+    notifyStateChanged();
+  }
+
+  /// Places the active palette unit/structure/resource on the battlefield.
+  Future<void> placeSelectedUnitAt(double x, double y) async {
+    pushUndoSnapshot();
+    final err = await engine.spawnUnitByDefId(selectedPlaceDefId, x, y);
+    if (err.isNotEmpty) {
+      log('Could not place $selectedPlaceDefId: $err');
+      return;
+    }
+    invalidateScene(map: true);
+    await _refreshNow();
+    final label = unitDefById(selectedPlaceDefId)?.name ?? selectedPlaceDefId;
+    log('Placed $label at (${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)}).');
+  }
+
+  // --- undo / redo -------------------------------------------------------
+
+  /// Captures a scene snapshot before a destructive or authoring edit.
+  void pushUndoSnapshot() {
+    if (isGameMode || isPlaying) return;
+    try {
+      final snap = engine.saveScene();
+      if (snap.isEmpty) return;
+      _undoStack.add(snap);
+      if (_undoStack.length > StudioController._maxUndoEntries) {
+        _undoStack.removeAt(0);
+      }
+      _redoStack.clear();
+    } catch (_) {
+      // Ignore in mocked tests where saveScene may not be needed.
+    }
+  }
+
+  Future<bool> undo() async {
+    if (_undoStack.isEmpty) return false;
+    final current = engine.saveScene();
+    final previous = _undoStack.removeLast();
+    if (!engine.loadScene(previous)) return false;
+    if (current.isNotEmpty) _redoStack.add(current);
+    invalidateScene(map: true);
+    await _refreshNow();
+    log('Undo (${_undoStack.length} left).');
+    notifyStateChanged();
+    return true;
+  }
+
+  Future<bool> redo() async {
+    if (_redoStack.isEmpty) return false;
+    final current = engine.saveScene();
+    final next = _redoStack.removeLast();
+    if (!engine.loadScene(next)) return false;
+    if (current.isNotEmpty) _undoStack.add(current);
+    invalidateScene(map: true);
+    await _refreshNow();
+    log('Redo (${_redoStack.length} left).');
+    notifyStateChanged();
+    return true;
   }
 
   Future<void> paintObstacle(double x, double y, bool isObstacle) async {
@@ -333,10 +445,8 @@ extension StudioCommands on StudioController {
     // battlefield stayed frozen on the old frame. The loop only marks itself dirty
     // from `engine.tick()`, which runs while playing -- so on a paused view, which
     // is exactly where a player zooms in to inspect something, zoom did nothing.
-    final moved = camX != m.x ||
-        camY != m.y ||
-        camZoom != m.zoom ||
-        camHalfExtent != m.halfExtent;
+    final moved =
+        camX != m.x || camY != m.y || camZoom != m.zoom || camHalfExtent != m.halfExtent;
     camX = m.x;
     camY = m.y;
     camZoom = m.zoom;
@@ -358,9 +468,9 @@ extension StudioCommands on StudioController {
     _adoptCamera(await engine.camera(), notify: notify);
   }
 
-  /// World units per second for keyboard panning. Scaled with zoom so panning
-  /// feels the same at every magnification.
-  double get _panSpeed => 0.9 * camHalfExtent;
+  /// World units per second for keyboard and screen-edge panning. Scaled with
+  /// zoom so panning crosses the large battlefield at a brisk, natural RTS pace.
+  double get _panSpeed => 1.45 * camHalfExtent;
 
   void holdCameraKey(int keyCode) {
     if (StudioController.panKeys.containsKey(keyCode)) {
@@ -372,9 +482,8 @@ extension StudioCommands on StudioController {
 
   void releaseAllCameraKeys() => _heldCameraKeys.clear();
 
-  /// Applies held pan keys for one frame.
+  /// Applies held pan keys and Game Mode screen-edge scrolling for one frame.
   Future<void> applyHeldCameraPan() async {
-    if (_heldCameraKeys.isEmpty) return;
     var dx = 0.0;
     var dy = 0.0;
     for (final code in _heldCameraKeys) {
@@ -382,6 +491,10 @@ extension StudioCommands on StudioController {
       if (dir == null) continue;
       dx += dir.dx;
       dy += dir.dy;
+    }
+    if (isGameMode && edgePanDir != ui.Offset.zero) {
+      dx += edgePanDir.dx;
+      dy += edgePanDir.dy;
     }
     if (dx == 0 && dy == 0) return;
     final length = dx.abs() + dy.abs();
@@ -408,14 +521,14 @@ extension StudioCommands on StudioController {
     _adoptCamera(await engine.focusCamera(x, y, zoom ?? camZoom));
   }
 
-  /// Snap between whole-map and a working zoom level.
+  /// Snap between whole-map overview and default gameplay zoom.
   Future<void> toggleMaxZoom() async {
     if (camZoom > 1.05) {
       await focusCamera(0, 0, zoom: 1.0);
     } else {
-      await focusCamera(camX, camY, zoom: 4.0);
+      await focusCamera(camX, camY, zoom: missionFramingZoom);
     }
-    log(camZoom <= 1.05 ? 'Whole map.' : 'Working zoom.');
+    log(camZoom <= 1.05 ? 'Whole map.' : 'Gameplay zoom.');
   }
 
   // --- orders ------------------------------------------------------------
@@ -532,24 +645,25 @@ extension StudioCommands on StudioController {
     missionTitle = missions[index].name;
     missionId = missions[index].id;
     objectives = await engine.objectives();
+    missionMarkers = await _fetchMissionMarkers();
+    units = await engine.unitList();
+    playerGold = await engine.playerGold();
+    playerAether = await engine.playerAether();
+    supply = await engine.supplyState();
+    buildings = await engine.buildings();
+    mapAppearance = _fetchAppearance();
+    await _refreshProductionOptions();
+    orderPing = null;
     missionMessage = null;
     briefingVisible = false;
     isGameMode = true;
     isPlaying = true;
 
     // Open on the player's own force, not on the middle of the map.
-    //
-    // The camera defaulted to (0,0) at whole-map zoom, so a mission opened on
-    // empty terrain with the player's army off in a corner and the enemy visible.
-    // That is the worst possible first frame: it teaches a new player that the
-    // game is about someone else's army. Framed on the force the mission actually
-    // hands you, at a zoom where a unit is big enough to read.
-    final home = await _homeBase();
-    // 2.5 rather than 1.0: at whole-map zoom on a 64x64 grid a unit is a handful
-    // of pixels, which is why the battlefield read as terrain with no units on it.
-    await focusCamera(home.$1, home.$2, zoom: 2.5);
+    await _frameLoadedBattlefield();
 
     invalidateScene(map: true);
+    _lastStatusAt = DateTime.fromMillisecondsSinceEpoch(0);
     _sceneDirty = true;
     _statusStale = true;
     log('Mission ${index + 1} started.');
@@ -576,9 +690,14 @@ extension StudioCommands on StudioController {
   /// Decided by the mission's declared requirements rather than its position,
   /// so inserting a mission does not silently rewrite the progression rules.
   bool isUnlocked(MissionBrief mission) {
-    if (mission.requires.isEmpty) return true;
+    if (demoUnlockAll || mission.requires.isEmpty) return true;
     final done = project.campaignCompleted;
     return mission.requires.every(done.contains);
+  }
+
+  void toggleDemoUnlockAll() {
+    demoUnlockAll = !demoUnlockAll;
+    notifyStateChanged();
   }
 
   Future<void> refreshCampaign() async {
@@ -617,5 +736,341 @@ extension StudioCommands on StudioController {
   void dismissCompletion() {
     missionComplete = false;
     showBriefing(true);
+  }
+
+  /// Restart the currently active mission or scenario cleanly.
+  Future<void> retryCurrentMission() async {
+    missionComplete = false;
+    if (isPlaytestingCustomMission) {
+      await playtestCurrentMission(captureSnapshot: false);
+      return;
+    }
+    final idx = _missionCache.indexWhere((m) => m.id == missionId);
+    if (idx >= 0) {
+      await startMission(idx);
+      return;
+    }
+    isPlaying = true;
+    await loadScenario(selectedScenario);
+  }
+
+  // --- Unit Forge & Content Authoring ------------------------------------
+
+  Future<void> refreshContentCatalog({bool notify = true}) async {
+    try {
+      final raw = await engine.contentJson();
+      if (raw.isEmpty) return;
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      unitDefinitions = (decoded['units'] as List<dynamic>? ?? const [])
+          .map((e) => UnitDefModel.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(growable: false);
+      productionRules = (decoded['production'] as List<dynamic>? ?? const [])
+          .map((e) => ProductionRuleModel.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(growable: false);
+      _productionOptions.clear();
+      if (unitDefinitions.isNotEmpty &&
+          !unitDefinitions.any((u) => u.id == selectedPlaceDefId)) {
+        selectedPlaceDefId = unitDefinitions.first.id;
+      }
+      if (notify) notifyStateChanged();
+    } catch (e) {
+      debugPrint('Content catalog unavailable: $e');
+    }
+  }
+
+  /// Creates or updates a unit definition in the live Rust engine.
+  /// Returns null on success, or an error string.
+  Future<String?> saveUnitDefinition(UnitDefModel def) async {
+    final err = await engine.upsertUnitDefinitionJson(jsonEncode(def.toJson()));
+    if (err.isNotEmpty) {
+      log('Unit save rejected: $err');
+      return err;
+    }
+    await refreshContentCatalog(notify: false);
+    selectedPlaceDefId = def.id;
+    invalidateScene();
+    log('Saved unit definition "${def.name}" (${def.id}).');
+    notifyStateChanged();
+    return null;
+  }
+
+  Future<String?> deleteUnitDef(String defId) async {
+    final err = await engine.deleteUnitDefinition(defId);
+    if (err.isNotEmpty) {
+      log('Delete unit refused: $err');
+      return err;
+    }
+    await refreshContentCatalog(notify: false);
+    invalidateScene();
+    log('Deleted unit definition "$defId".');
+    notifyStateChanged();
+    return null;
+  }
+
+  Future<String?> saveProductionRules(List<ProductionRuleModel> rules) async {
+    final err = await engine.setProductionRulesJson(
+      jsonEncode(rules.map((r) => r.toJson()).toList()),
+    );
+    if (err.isNotEmpty) {
+      log('Production rules rejected: $err');
+      return err;
+    }
+    await refreshContentCatalog(notify: false);
+    invalidateScene();
+    log('Updated production rules (${rules.length} links).');
+    notifyStateChanged();
+    return null;
+  }
+
+  Future<void> resetContentToDefaults() async {
+    await engine.resetContentDefaults();
+    await refreshContentCatalog(notify: false);
+    invalidateScene();
+    log('Restored default unit & production definitions.');
+    notifyStateChanged();
+  }
+
+  Future<void> setStartingResources({int? gold, int? aether}) async {
+    if (gold != null) {
+      await engine.setPlayerGold(gold.clamp(0, 999999));
+      playerGold = gold.clamp(0, 999999);
+    }
+    if (aether != null) {
+      await engine.setPlayerAether(aether.clamp(0, 999999));
+      playerAether = aether.clamp(0, 999999);
+    }
+    _statusStale = true;
+    notifyStateChanged();
+  }
+
+  // --- Story, Mission Designer & Campaign Publisher ----------------------
+
+  void updateMissionDraft(VoidCallback mutate) {
+    mutate();
+    notifyStateChanged();
+  }
+
+  void updateCampaignDraft(VoidCallback mutate) {
+    mutate();
+    unawaited(project.saveCampaignDraft(campaignDraft));
+    notifyStateChanged();
+  }
+
+  /// Exports the live battlefield + [missionDraft] as a validated `RTSMISSION1`
+  /// map. Returns `(missionMap, null)` on success or `(null, error)` on failure.
+  Future<(Map<String, dynamic>?, String?)> exportCurrentMission() async {
+    final raw = await engine.exportCurrentMissionJson(missionDraft.toMetaJson());
+    final reply = jsonDecode(raw) as Map<String, dynamic>;
+    if (reply['ok'] != true) {
+      final err = reply['error']?.toString() ?? 'Unknown mission export error';
+      log('Mission validation failed: $err');
+      return (null, err);
+    }
+    final doc = jsonDecode(reply['data'] as String) as Map<String, dynamic>;
+    return (doc, null);
+  }
+
+  /// Instant 1-click playtest of the currently authored battlefield + story.
+  Future<String?> playtestCurrentMission({bool captureSnapshot = true}) async {
+    final (doc, err) = await exportCurrentMission();
+    if (err != null || doc == null) return err ?? 'Export failed';
+
+    if (captureSnapshot) {
+      _prePlaytestSceneSnapshot = engine.saveScene();
+    }
+    final raw = await engine.playtestMissionJson(jsonEncode(doc));
+    final reply = jsonDecode(raw) as Map<String, dynamic>;
+    if (reply['ok'] != true) {
+      final playErr = reply['error']?.toString() ?? 'Could not start playtest';
+      log('Playtest failed: $playErr');
+      return playErr;
+    }
+
+    missionId = doc['id'] as String? ?? missionDraft.id;
+    missionTitle = doc['name'] as String? ?? missionDraft.name;
+    objectives = await engine.objectives();
+    missionMarkers = await _fetchMissionMarkers();
+    missionMessage = null;
+    missionComplete = false;
+    briefingVisible = false;
+    isPlaytestingCustomMission = true;
+    isGameMode = true;
+    isPlaying = true;
+    await _frameLoadedBattlefield();
+    invalidateScene(map: true);
+    await _refreshNow();
+    log('Playtesting custom mission "$missionTitle".');
+    notifyStateChanged();
+    return null;
+  }
+
+  /// Loads any `RTSMISSION1` document into the Studio editor (paused) and fills
+  /// [missionDraft] so the author can visually modify its map, units, and story.
+  Future<String?> loadMissionIntoEditor(Map<String, dynamic> doc) async {
+    final raw = await engine.playtestMissionJson(jsonEncode(doc));
+    final reply = jsonDecode(raw) as Map<String, dynamic>;
+    if (reply['ok'] != true) {
+      final err = reply['error']?.toString() ?? 'Could not load mission';
+      log('Load mission into editor failed: $err');
+      return err;
+    }
+    missionDraft = MissionDraft.fromMissionDocument(doc);
+    isPlaytestingCustomMission = false;
+    isGameMode = false;
+    isPlaying = false;
+    briefingVisible = false;
+    missionComplete = false;
+    await _frameLoadedBattlefield();
+    invalidateScene(map: true);
+    await _refreshNow();
+    log('Loaded "${missionDraft.name}" into Mission Designer.');
+    notifyStateChanged();
+    return null;
+  }
+
+  /// Pulls a built-in or active-campaign mission into the editor for remixing.
+  Future<String?> remixCatalogueMission(int index) async {
+    final raw = await engine.missionDocumentJson(index);
+    if (raw.isEmpty) return 'Mission not found.';
+    final doc = jsonDecode(raw) as Map<String, dynamic>;
+    return loadMissionIntoEditor(doc);
+  }
+
+  /// Saves (or updates by ID) the current battlefield + story into the
+  /// project's [campaignDraft].
+  Future<String?> saveMissionToCampaign() async {
+    final (doc, err) = await exportCurrentMission();
+    if (err != null || doc == null) return err ?? 'Export failed';
+    final id = doc['id'] as String;
+    final idx = campaignDraft.missions.indexWhere((m) => m['id'] == id);
+    if (idx >= 0) {
+      campaignDraft.missions[idx] = doc;
+      log('Updated mission "${doc['name']}" in campaign "${campaignDraft.title}".');
+    } else {
+      campaignDraft.missions.add(doc);
+      log('Added mission "${doc['name']}" to campaign "${campaignDraft.title}".');
+    }
+    await project.saveCampaignDraft(campaignDraft);
+    notifyStateChanged();
+    return null;
+  }
+
+  void removeMissionFromCampaign(int index) {
+    if (index < 0 || index >= campaignDraft.missions.length) return;
+    final removed = campaignDraft.missions.removeAt(index);
+    unawaited(project.saveCampaignDraft(campaignDraft));
+    log('Removed "${removed['name']}" from campaign.');
+    notifyStateChanged();
+  }
+
+  void moveCampaignMission(int oldIndex, int newIndex) {
+    if (oldIndex < 0 ||
+        oldIndex >= campaignDraft.missions.length ||
+        newIndex < 0 ||
+        newIndex >= campaignDraft.missions.length) {
+      return;
+    }
+    final item = campaignDraft.missions.removeAt(oldIndex);
+    campaignDraft.missions.insert(newIndex, item);
+    unawaited(project.saveCampaignDraft(campaignDraft));
+    notifyStateChanged();
+  }
+
+  /// Builds a validated `RTSCAMP1` JSON string from the current [campaignDraft]
+  /// + active unit & production definitions.
+  String buildCampaignPackageJson() {
+    final pkg = campaignDraft.toPackageJson(
+      units: unitDefinitions,
+      production: productionRules,
+    );
+    return const JsonEncoder.withIndent('  ').convert(pkg);
+  }
+
+  /// Installs the project's [campaignDraft] into the engine and opens the
+  /// Campaign Briefing Screen to play it end-to-end.
+  Future<String?> playtestCustomCampaign() async {
+    if (campaignDraft.missions.isEmpty) {
+      final err = await saveMissionToCampaign();
+      if (err != null) return err;
+    }
+    final bundleJson = buildCampaignPackageJson();
+    final err = await engine.installCampaignJson(bundleJson);
+    if (err.isNotEmpty) {
+      log('Campaign validation failed: $err');
+      return err;
+    }
+    project.campaignCompleted = [];
+    await refreshCampaignMeta(notify: false);
+    await refreshCampaign();
+    showBriefing(true);
+    log('Loaded custom campaign "${campaignDraft.title}" for playtest.');
+    return null;
+  }
+
+  /// Validates and writes a self-contained `.rtscampaign` release bundle.
+  /// Returns `(writtenPath, null)` on success or `(null, error)` on failure.
+  Future<(String?, String?)> publishCampaignBundle() async {
+    if (campaignDraft.missions.isEmpty) {
+      final err = await saveMissionToCampaign();
+      if (err != null) return (null, err);
+    }
+    final bundleJson = buildCampaignPackageJson();
+    final err = await engine.installCampaignJson(bundleJson);
+    if (err.isNotEmpty) {
+      log('Campaign publish rejected: $err');
+      return (null, err);
+    }
+    await refreshCampaignMeta(notify: false);
+    await refreshCampaign();
+    final path = await project.writeCampaignBundle(
+      id: campaignDraft.id,
+      bundleJson: bundleJson,
+      stageForStandalone: true,
+    );
+    await refreshInstalledCampaigns(notify: false);
+    notifyStateChanged();
+    return (path ?? 'in-memory (${bundleJson.length} bytes)', null);
+  }
+
+  /// Loads a `.rtscampaign` file from disk into the active engine (used by both
+  /// Studio and Standalone Game Mode).
+  Future<String?> loadInstalledCampaign(String filePath) async {
+    final raw = await project.readCampaignBundleFile(filePath);
+    if (raw == null) return 'Could not read campaign file: $filePath';
+    final err = await engine.installCampaignJson(raw);
+    if (err.isNotEmpty) {
+      log('Campaign load failed: $err');
+      return err;
+    }
+    await refreshContentCatalog(notify: false);
+    await refreshCampaignMeta(notify: false);
+    await refreshCampaign();
+    project.campaignCompleted = [];
+    log('Activated campaign "${activeCampaignMeta.title}".');
+    notifyStateChanged();
+    return null;
+  }
+
+  Future<void> resetToBuiltInCampaign() async {
+    await engine.resetCampaignToDefault();
+    await refreshContentCatalog(notify: false);
+    await refreshCampaignMeta(notify: false);
+    await refreshCampaign();
+    log('Switched back to built-in Vanguard Chronicles campaign.');
+    notifyStateChanged();
+  }
+
+  Future<void> refreshCampaignMeta({bool notify = true}) async {
+    try {
+      final raw = await engine.activeCampaignMetaJson();
+      if (raw.isEmpty) return;
+      activeCampaignMeta = CampaignMeta.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      if (notify) notifyStateChanged();
+    } catch (_) {}
+  }
+
+  Future<void> refreshInstalledCampaigns({bool notify = true}) async {
+    installedCampaigns = await project.discoverCampaignBundles();
+    if (notify) notifyStateChanged();
   }
 }

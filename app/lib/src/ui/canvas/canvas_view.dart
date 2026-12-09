@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../coords.dart';
+import '../../data/authoring_models.dart';
 import '../../engine/game_engine.dart';
+import '../../rust/bridge.dart/api.dart' show UnitBridge;
 import '../../state/studio_controller.dart';
 import '../shared.dart';
 import 'webgpu_walkthrough.dart';
@@ -26,14 +30,51 @@ class CanvasView extends StatefulWidget {
 }
 
 class _CanvasViewState extends State<CanvasView> {
+  Timer? _resizeTimer;
+  int _lastRequestedW = GameEngine.canvasWidth;
+  int _lastRequestedH = GameEngine.canvasHeight;
+  Size _canvasSize = Size(
+    GameEngine.canvasWidth.toDouble(),
+    GameEngine.canvasHeight.toDouble(),
+  );
+
   @override
   void initState() {
     super.initState();
+    _lastRequestedW = c.engine.viewportWidth;
+    _lastRequestedH = c.engine.viewportHeight;
   }
 
   @override
   void dispose() {
+    _resizeTimer?.cancel();
     super.dispose();
+  }
+
+  /// Schedules a debounced GPU render target resize matching the pane aspect
+  /// ratio (capped to 1024x768 with 64px width alignment for fast readback).
+  void _scheduleRendererResize(Size paneSize) {
+    if (paneSize.width < 64 || paneSize.height < 64) return;
+    var w = paneSize.width;
+    var h = paneSize.height;
+    const maxW = 1024.0;
+    const maxH = 768.0;
+    if (w > maxW || h > maxH) {
+      final scale = (maxW / w) < (maxH / h) ? (maxW / w) : (maxH / h);
+      w *= scale;
+      h *= scale;
+    }
+    final targetW = ((w / 64.0).round() * 64).clamp(320, 1024);
+    final targetH = ((h / 8.0).round() * 8).clamp(240, 768);
+    if (targetW == _lastRequestedW && targetH == _lastRequestedH) return;
+    _lastRequestedW = targetW;
+    _lastRequestedH = targetH;
+    _resizeTimer?.cancel();
+    _resizeTimer = Timer(const Duration(milliseconds: 90), () {
+      if (mounted) {
+        c.resizeViewport(targetW, targetH);
+      }
+    });
   }
 
   /// Where the placement ghost sits, in canvas-local pixels.
@@ -70,9 +111,6 @@ class _CanvasViewState extends State<CanvasView> {
   Offset? _dragEnd;
 
   StudioController get c => widget.controller;
-
-  Size get _canvasSize =>
-      Size(GameEngine.canvasWidth.toDouble(), GameEngine.canvasHeight.toDouble());
 
   double _worldX(double localX) => WorldCoords.pixelToWorld(
     Offset(localX, 0),
@@ -128,6 +166,8 @@ class _CanvasViewState extends State<CanvasView> {
           _dragStart = e.localPosition;
           _dragEnd = e.localPosition;
         });
+      case EditorTool.placeUnit:
+        await c.placeSelectedUnitAt(x, y);
       case EditorTool.spawnPlayer:
         await c.spawnUnit(x, y, 0);
       case EditorTool.spawnEnemy:
@@ -137,18 +177,24 @@ class _CanvasViewState extends State<CanvasView> {
       case EditorTool.spawnAether:
         await c.spawnUnit(x, y, 4);
       case EditorTool.paintObstacle:
+        c.pushUndoSnapshot();
         await c.paintObstacle(x, y, true);
         c.log('Painted obstacle at (${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)})');
       case EditorTool.eraseObstacle:
+        c.pushUndoSnapshot();
         await c.paintObstacle(x, y, false);
         c.log('Cleared obstacle at (${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)})');
       case EditorTool.raiseElevation:
+        c.pushUndoSnapshot();
         await c.paintElevation(x, y, c.brushStrength);
       case EditorTool.lowerElevation:
+        c.pushUndoSnapshot();
         await c.paintElevation(x, y, -c.brushStrength);
       case EditorTool.paintWater:
+        c.pushUndoSnapshot();
         await c.paintWater(x, y, c.brushRadius, true);
       case EditorTool.eraseWater:
+        c.pushUndoSnapshot();
         await c.paintWater(x, y, c.brushRadius, false);
     }
   }
@@ -231,8 +277,8 @@ class _CanvasViewState extends State<CanvasView> {
   /// what happened first: the shortcut compiled, analysed and tested clean, and
   /// did nothing, because the widget was never given focus. The hardware
   /// keyboard is a global singleton and needs none.
-  bool get _spaceIsDown => HardwareKeyboard.instance.logicalKeysPressed
-      .contains(LogicalKeyboardKey.space);
+  bool get _spaceIsDown =>
+      HardwareKeyboard.instance.logicalKeysPressed.contains(LogicalKeyboardKey.space);
 
   /// Wheel zooms toward the cursor, so the point being inspected stays put.
   ///
@@ -335,6 +381,47 @@ class _CanvasViewState extends State<CanvasView> {
     // fresh merge on every build re-subscribes the entire subtree each time,
     // and a canvas that stops hearing the controller silently stops
     // repainting -- which is what produced a set of byte-identical screenshots.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final liveSize = Size(
+          constraints.maxWidth.isFinite && constraints.maxWidth > 0
+              ? constraints.maxWidth
+              : GameEngine.canvasWidth.toDouble(),
+          constraints.maxHeight.isFinite && constraints.maxHeight > 0
+              ? constraints.maxHeight
+              : GameEngine.canvasHeight.toDouble(),
+        );
+        _canvasSize = liveSize;
+        _scheduleRendererResize(liveSize);
+        return _buildViewport(context, liveSize);
+      },
+    );
+  }
+
+  /// Updates classic RTS screen-edge scroll vector when hovering near canvas borders.
+  void _updateEdgePan(Offset localPos, Size size) {
+    if (!c.isGameMode || c.panningCamera || _dragStart != null) {
+      if (c.edgePanDir != Offset.zero) c.edgePanDir = Offset.zero;
+      return;
+    }
+    const margin = 22.0;
+    double dx = 0;
+    double dy = 0;
+    if (localPos.dx <= margin) {
+      dx = -1;
+    } else if (localPos.dx >= size.width - margin) {
+      dx = 1;
+    }
+    if (localPos.dy <= margin) {
+      dy = 1; // world +Y is north / top of screen
+    } else if (localPos.dy >= size.height - margin) {
+      dy = -1;
+    }
+    c.edgePanDir = Offset(dx, dy);
+  }
+
+  /// Renders the responsive WGPU battlefield, tactical overlays, and selection box.
+  Widget _buildViewport(BuildContext context, Size liveSize) {
     return ListenableBuilder(
       listenable: c.frame,
       builder: (context, _) {
@@ -342,54 +429,77 @@ class _CanvasViewState extends State<CanvasView> {
           listenable: c,
           builder: (context, _) {
             return MouseRegion(
+              onHover: (e) => _updateEdgePan(e.localPosition, liveSize),
+              onExit: (_) => c.edgePanDir = Offset.zero,
               cursor: c.panningCamera
                   ? SystemMouseCursors.grabbing
                   : _spaceHeld
-                      ? SystemMouseCursors.grab
-                      : SystemMouseCursors.precise,
+                  ? SystemMouseCursors.grab
+                  : SystemMouseCursors.precise,
               child: Listener(
                 onPointerSignal: _onWheel,
                 onPointerDown: _onPointerDown,
                 onPointerMove: _onPointerMove,
                 onPointerUp: _onPointerUp,
                 behavior: HitTestBehavior.opaque,
-                child: Stack(
-                  children: [
-                    // Hard clip. At high zoom the painter places cells far
-                    // outside the canvas box, and CustomPaint does not clip, so
-                    // the battlefield bled across the panels and toolbar and
-                    // hid them. Zoom is what exposed it.
-                    ClipRect(
-                      child: Container(
-                        width: _canvasSize.width,
-                        height: _canvasSize.height,
-                        decoration: BoxDecoration(
-                          color: Colors.black,
-                          border: Border.all(color: StudioColors.border, width: 2),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x80000000),
-                              blurRadius: 10,
-                              offset: Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: _surface(),
-                      ),
-                    ),
-                    if (c.isPlacingStructure && _placementPointer != null)
-                      _PlacementGhost(controller: c, center: _placementPointer!),
-                    if (_dragStart != null && _dragEnd != null)
-                      Positioned.fromRect(
-                        rect: Rect.fromPoints(_dragStart!, _dragEnd!),
-                        child: Container(
+                child: SizedBox(
+                  width: liveSize.width,
+                  height: liveSize.height,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      // Hard clip. At high zoom overlays can project outside
+                      // the canvas box, so clipping keeps panels clean.
+                      ClipRect(
+                        child: DecoratedBox(
+                          position: DecorationPosition.foreground,
                           decoration: BoxDecoration(
-                            color: const Color(0x338B5CF6),
-                            border: Border.all(color: StudioColors.violet, width: 1.5),
+                            border: Border.all(color: StudioColors.border, width: 1),
+                          ),
+                          child: ColoredBox(color: Colors.black, child: _surface()),
+                        ),
+                      ),
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: ClipRect(
+                            child: CustomPaint(
+                              size: liveSize,
+                              painter: _TacticalOverlayPainter(
+                                units: c.units,
+                                markers: c.isGameMode ? c.missionMarkers : const [],
+                                draftObjectives: c.isGameMode
+                                    ? const []
+                                    : c.missionDraft.objectives,
+                                draftTriggers: c.isGameMode
+                                    ? const []
+                                    : c.missionDraft.triggers,
+                                orderPing: c.orderPing,
+                                camX: c.camX,
+                                camY: c.camY,
+                                camHalfExtent: c.camHalfExtent,
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                  ],
+                      if (c.isPlacingStructure && _placementPointer != null)
+                        _PlacementGhost(
+                          controller: c,
+                          center: _placementPointer!,
+                          canvasSize: liveSize,
+                        ),
+                      if (_dragStart != null && _dragEnd != null)
+                        Positioned.fromRect(
+                          rect: Rect.fromPoints(_dragStart!, _dragEnd!),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: const Color(0x338B5CF6),
+                              border: Border.all(color: StudioColors.violet, width: 1.5),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             );
@@ -401,22 +511,14 @@ class _CanvasViewState extends State<CanvasView> {
 
   /// The battlefield surface: a frame from the Rust renderer, and nothing else.
   ///
-  /// The `CustomPaint`/`RtsCanvasPainter` branch that used to live here is gone.
-  /// It was a second renderer -- its own terrain palette, its own elevation
-  /// projection, its own idea of what a unit looks like -- and it meant the web
-  /// build never showed the GPU art pass at all. One renderer now, on both targets.
-  ///
-  /// Shows nothing until the first frame arrives rather than falling back to a
-  /// second renderer: a brief blank is honest, a silently different picture is not.
+  /// Scales cleanly to fill the responsive workspace pane while preserving 1:1
+  /// alignment with [WorldCoords] and tactical overlays.
   Widget _surface() {
     final image = c.pixelImage;
     if (image == null) {
-      return SizedBox(
-        width: GameEngine.canvasWidth.toDouble(),
-        height: GameEngine.canvasHeight.toDouble(),
-      );
+      return const SizedBox.expand();
     }
-    return RawImage(image: image, filterQuality: FilterQuality.none);
+    return RawImage(image: image, fit: BoxFit.fill, filterQuality: FilterQuality.medium);
   }
 }
 
@@ -427,26 +529,35 @@ class _CanvasViewState extends State<CanvasView> {
 /// rather than recomputed here, so the preview can never claim a build is legal
 /// that the engine will then refuse.
 class _PlacementGhost extends StatelessWidget {
-  const _PlacementGhost({required this.controller, required this.center});
+  const _PlacementGhost({
+    required this.controller,
+    required this.center,
+    required this.canvasSize,
+  });
 
   final StudioController controller;
   final Offset center;
+  final Size canvasSize;
 
   @override
   Widget build(BuildContext context) {
     final allowed = controller.placementAllowed;
     final color = allowed ? StudioColors.emerald : StudioColors.crimson;
     final reason = controller.placementReason;
+    // Scale footprint dynamically to match real world radius (0.08 world units)
+    // at any camera zoom level.
+    final footprintPx = ((0.08 / controller.camHalfExtent) * (canvasSize.width * 0.5))
+        .clamp(12.0, 96.0);
 
     return Positioned.fill(
       child: IgnorePointer(
         child: Stack(
           children: [
             Positioned(
-              left: center.dx - _footprintPx,
-              top: center.dy - _footprintPx,
-              width: _footprintPx * 2,
-              height: _footprintPx * 2,
+              left: center.dx - footprintPx,
+              top: center.dy - footprintPx,
+              width: footprintPx * 2,
+              height: footprintPx * 2,
               child: Container(
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.18),
@@ -458,7 +569,7 @@ class _PlacementGhost extends StatelessWidget {
             if (reason.isNotEmpty)
               Positioned(
                 left: center.dx - 90,
-                top: center.dy + _footprintPx + 4,
+                top: center.dy + footprintPx + 4,
                 width: 180,
                 child: Text(
                   reason,
@@ -475,9 +586,183 @@ class _PlacementGhost extends StatelessWidget {
       ),
     );
   }
+}
 
-  /// Half the footprint in canvas pixels. Matches the largest structure radius
-  /// (0.18 world units) at the canvas scale, so the ghost is never smaller than
-  /// the thing it previews.
-  static const double _footprintPx = 22;
+/// Tactical HUD overlay painted cleanly above the WGPU battlefield:
+/// - Mission objective zones (Hold Zone rects, Reach & Escort target beacons)
+/// - Authored wave spawn beacons while editing in Studio
+/// - Transient order ping confirmation ring
+/// - Crisp HP bars for selected or damaged units
+class _TacticalOverlayPainter extends CustomPainter {
+  const _TacticalOverlayPainter({
+    required this.units,
+    required this.markers,
+    required this.draftObjectives,
+    required this.draftTriggers,
+    required this.orderPing,
+    required this.camX,
+    required this.camY,
+    required this.camHalfExtent,
+  });
+
+  final List<UnitBridge> units;
+  final List<MissionMarker> markers;
+  final List<MissionObjectiveDraft> draftObjectives;
+  final List<MissionTriggerDraft> draftTriggers;
+  final OrderPing? orderPing;
+  final double camX;
+  final double camY;
+  final double camHalfExtent;
+
+  Offset _toPx(double wx, double wy, Size size) =>
+      WorldCoords.worldToPixel(Offset(wx, wy), size, Offset(camX, camY), camHalfExtent);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 1. Live mission objective zones & beacons
+    for (final m in markers) {
+      if (m.kind == 'hold_zone') {
+        _drawZone(canvas, size, m.x0, m.y0, m.x1, m.y1, m.label, StudioColors.teal);
+      } else if (m.kind == 'reach' || m.kind == 'escort') {
+        _drawBeacon(canvas, size, m.x, m.y, m.label, StudioColors.emerald);
+      }
+    }
+
+    // 2. Editor preview of authored mission zones & wave spawn points
+    for (final obj in draftObjectives) {
+      if (obj.type == 'hold_zone') {
+        _drawZone(
+          canvas,
+          size,
+          obj.x0,
+          obj.y0,
+          obj.x1,
+          obj.y1,
+          obj.label,
+          StudioColors.violetSoft,
+        );
+      } else if (obj.type == 'reach' || obj.type == 'escort') {
+        _drawBeacon(canvas, size, obj.x, obj.y, obj.label, StudioColors.violetSoft);
+      }
+    }
+    for (final trig in draftTriggers) {
+      if (trig.action == 'spawn_wave') {
+        _drawBeacon(
+          canvas,
+          size,
+          trig.x,
+          trig.y,
+          '${trig.label.isEmpty ? "Wave" : trig.label} (${trig.atSecond.round()}s)',
+          StudioColors.crimson,
+        );
+      }
+    }
+
+    // 3. Unit HP bars (shown for selected or damaged combatants)
+    for (final u in units) {
+      if (u.alliance == 3 || u.alliance == 4 || u.maxHp <= 1) continue;
+      final damaged = u.hp < u.maxHp;
+      if (!u.isSelected && !damaged) continue;
+      final p = _toPx(u.x, u.y, size);
+      if (p.dx < -20 || p.dx > size.width + 20 || p.dy < -20 || p.dy > size.height + 20) {
+        continue;
+      }
+      const barW = 24.0;
+      const barH = 3.5;
+      final ratio = (u.hp / u.maxHp).clamp(0.0, 1.0);
+      final bg = Rect.fromLTWH(p.dx - barW / 2, p.dy - 16, barW, barH);
+      canvas.drawRect(bg, Paint()..color = const Color(0xCC09090B));
+      final fillColor = ratio > 0.5
+          ? StudioColors.emerald
+          : (ratio > 0.25 ? StudioColors.amber : StudioColors.crimson);
+      canvas.drawRect(
+        Rect.fromLTWH(bg.left, bg.top, barW * ratio, barH),
+        Paint()..color = fillColor,
+      );
+    }
+
+    // 4. Order ping confirmation ring
+    final ping = orderPing;
+    if (ping != null) {
+      final alpha = ping.opacityAt(DateTime.now());
+      if (alpha > 0.02) {
+        final p = _toPx(ping.x, ping.y, size);
+        final radius = 6.0 + (1.0 - alpha) * 18.0;
+        canvas.drawCircle(
+          p,
+          radius,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.0
+            ..color = StudioColors.emerald.withValues(alpha: alpha),
+        );
+      }
+    }
+  }
+
+  void _drawZone(
+    Canvas canvas,
+    Size size,
+    double x0,
+    double y0,
+    double x1,
+    double y1,
+    String label,
+    Color color,
+  ) {
+    final a = _toPx(x0, y0, size);
+    final b = _toPx(x1, y1, size);
+    final rect = Rect.fromPoints(a, b);
+    canvas.drawRect(rect, Paint()..color = color.withValues(alpha: 0.10));
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..color = color.withValues(alpha: 0.8),
+    );
+    _drawLabel(canvas, rect.topLeft + const Offset(4, 3), label, color);
+  }
+
+  void _drawBeacon(
+    Canvas canvas,
+    Size size,
+    double wx,
+    double wy,
+    String label,
+    Color color,
+  ) {
+    final p = _toPx(wx, wy, size);
+    canvas.drawCircle(p, 12, Paint()..color = color.withValues(alpha: 0.16));
+    canvas.drawCircle(
+      p,
+      12,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..color = color.withValues(alpha: 0.88),
+    );
+    canvas.drawCircle(p, 3, Paint()..color = color);
+    _drawLabel(canvas, p + const Offset(14, -6), label, color);
+  }
+
+  void _drawLabel(Canvas canvas, Offset pos, String text, Color color) {
+    if (text.isEmpty) return;
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+          shadows: const [Shadow(color: Colors.black, blurRadius: 3)],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: 200);
+    tp.paint(canvas, pos);
+  }
+
+  @override
+  bool shouldRepaint(_TacticalOverlayPainter old) => true;
 }

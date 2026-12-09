@@ -1,0 +1,111 @@
+{
+  "format": "RTSMISSION1",
+  "id": "mission_6_brood_basin",
+  "name": "Mission 6: The Brood Basin",
+  "summary": "Act II · Sunken Marshlands — Roll out Ironclad Siege Tanks across the flooded bog islands and purge the Swarm Hatcheries.",
+  "briefing": "CHAPTER 6 — THE BROOD BASIN (ACT II OPENS)\n\nAfter holding Cinderwall, Vanguard Intelligence tracked the Crimson Swarm's retreating packs into the sunken viridian marshlands of the Brood Basin.\n\nDeep emerald bog channels slice the basin into three flooded islands. Chief Engineer Rowan has cleared the new Ironclad Siege Tank division for field deployment. Secure the central marsh bridgehead, roll out armored siege columns, and burn both Brood Hatcheries to ash.",
+  "player": {
+    "gold": 650,
+    "aether": 240
+  },
+  "terrain": {
+    "theme": "swamp",
+    "obstacles": [],
+    "elevation_paint": [
+      { "x": -0.68, "y": -0.64, "radius": 0.36, "amount": 0.65 },
+      { "x": -0.15, "y": 0.02, "radius": 0.26, "amount": 0.60 },
+      { "x": 0.64, "y": 0.58, "radius": 0.38, "amount": 1.35 },
+      { "x": 0.74, "y": -0.18, "radius": 0.32, "amount": 1.15 },
+      { "x": -0.62, "y": 0.56, "radius": 0.30, "amount": 0.95 }
+    ],
+    "water_paint": [
+      { "x": -0.35, "y": 0.56, "radius": 0.19, "amount": 1.0 },
+      { "x": -0.14, "y": 0.44, "radius": 0.18, "amount": 1.0 },
+      { "x": 0.14, "y": 0.42, "radius": 0.17, "amount": 1.0 },
+      { "x": 0.24, "y": -0.22, "radius": 0.19, "amount": 1.0 },
+      { "x": 0.18, "y": -0.48, "radius": 0.17, "amount": 1.0 },
+      { "x": -0.78, "y": 0.78, "radius": 0.18, "amount": 1.0 }
+    ]
+  },
+  "spawns": [
+    { "def_id": "vanguard_headquarters", "x": -0.74, "y": -0.48 },
+    { "def_id": "vanguard_barracks", "x": -0.72, "y": -0.80 },
+    { "def_id": "vanguard_refinery", "x": -0.34, "y": -0.80 },
+    { "def_id": "vanguard_commander", "x": -0.54, "y": -0.44 },
+    { "def_id": "vanguard_tank", "x": -0.46, "y": -0.54, "count": 2, "spread": 0.09 },
+    { "def_id": "vanguard_infantry", "x": -0.40, "y": -0.34, "count": 4, "spread": 0.09 },
+    { "def_id": "vanguard_worker", "x": -0.52, "y": -0.68, "count": 3, "spread": 0.08 },
+    { "def_id": "swarm_hive", "x": 0.68, "y": 0.62 },
+    { "def_id": "swarm_hive", "x": 0.76, "y": -0.14 },
+    { "def_id": "swarm_ravager", "x": 0.50, "y": 0.46, "count": 3, "spread": 0.11 },
+    { "def_id": "swarm_broodling", "x": 0.56, "y": -0.06, "count": 3, "spread": 0.11 },
+    { "def_id": "swarm_spawnling", "x": 0.36, "y": 0.22, "count": 5, "spread": 0.13 }
+  ],
+  "resources": [
+    { "def_id": "gold_mine", "x": -0.12, "y": -0.72, "amount": 1800 },
+    { "def_id": "gold_mine", "x": -0.38, "y": 0.18, "amount": 1400 },
+    { "def_id": "aether_rift", "x": -0.54, "y": -0.86, "amount": 450 }
+  ],
+  "objectives": [
+    {
+      "type": "reach",
+      "label": "Secure the Western Bridgehead",
+      "x": -0.15,
+      "y": 0.0,
+      "required": 3,
+      "capture_seconds": 15.0
+    },
+    {
+      "type": "spend",
+      "label": "Deploy armored siege column (600 gold)",
+      "gold": 600
+    },
+    {
+      "type": "eliminate",
+      "label": "Purge all Crimson Brood Hatcheries & Swarm",
+      "alliances": [1]
+    }
+  ],
+  "triggers": [
+    {
+      "action": "message",
+      "at_second": 2,
+      "text": "[Chief Rowan] Ironclad Siege Tanks online! Roll across the marsh islands and burn out those Brood Hatcheries."
+    },
+    {
+      "action": "message",
+      "at_second": 28,
+      "text": "[Scout Lyric] Seismic spikes across the bog—Ravagers emerging from the northern hatchery!"
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 32,
+      "label": "Basin Skirmishers",
+      "wave": {
+        "spawns": [
+          { "def_id": "swarm_mite", "x": 0.48, "y": 0.35, "count": 5, "spread": 0.16 },
+          { "def_id": "swarm_ravager", "x": 0.56, "y": 0.44, "count": 1 }
+        ]
+      }
+    },
+    {
+      "action": "message",
+      "at_second": 73,
+      "text": "[Brood-Seer] The steel-shells trespass in the mire... drown them in teeth and chitin!"
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 75,
+      "label": "Hatchery Counter-Charge",
+      "wave": {
+        "spawns": [
+          { "def_id": "swarm_ravager", "x": 0.64, "y": 0.0, "count": 2, "spread": 0.14 },
+          { "def_id": "swarm_broodling", "x": 0.58, "y": 0.42, "count": 3, "spread": 0.16 }
+        ]
+      }
+    }
+  ],
+  "requires": [
+    "mission_5_last_stand"
+  ]
+}

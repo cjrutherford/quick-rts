@@ -17,6 +17,21 @@ Until both are done, `1.0.0` would be a claim the project cannot support, so
 the manifests are held at `0.1.0` and every release artifact is stamped
 `status = "alpha"` in its manifest.
 
+## [Unreleased]
+
+### Added
+
+- **Studio Authoring & Publishing Suite:** Unit Forge (live custom unit/structure authoring & production rules without recompiling), Unit Palette with editor-mode multi-faction selection, Story/Mission Designer, Campaign Sequencer, Undo/Redo, instant Playtest snapshot restore, and portable `.rtscampaign` (`RTSCAMP1`) export & runtime installation.
+- **10-Mission Multi-Biome Showcase Campaign:** Expanded from 5 to 10 story-linked missions across 3 factions (Iron Vanguard, Crimson Swarm, Obsidian Order) and 6 distinct sculpted regional biomes (`temperate`, `badlands`, `swamp`, `obsidian`, `frost`, `ashlands`) with character-voiced mid-mission radio transmissions and multi-objective progression.
+- **High-Craft 3D Visuals & Large-Map Scale:** Unified Rust WGPU 3D renderer across Desktop and WebGPU featuring a `1024×1024` mip-mapped procedural material atlas, 22 custom 3D meshes (including `PineTree` & `Boulder` environment props), `128×128` smooth terrain with recessed animated water/lava lakes and shoreline foam, 3-point unit studio lighting, realistic RTS map proportions (`MAX_ZOOM = 16.0`, `4.2×` mission framing), 60 Hz keyboard/edge scrolling, and a Game Mode tactical minimap & command rail.
+- **Combat Balance & Verification Suite:** Added `native/tests/balance.rs` (10 headless combat & campaign viability tests) alongside full unit/structure stat rebalancing and 10-mission wave pacing.
+
+### Fixed
+
+- **Combat Mechanics:** Wired `armor` mitigation (`max(1.0)` floor) and per-unit `attack_interval` fire rates in `CombatStats`, enabled true 3-faction mutual hostility (Swarm vs. Obsidian vs. Vanguard), tagged scripted `Trigger::SpawnWave` units as `WaveRaider`s so assault waves march across the map, and released `map.occupied` footprint cells when structures are destroyed in combat.
+- **Worker Delivery & Camera Polarity:** Fixed corner-delivery pathing around buildings and corrected `W`/`S` and `Up`/`Down` north/south camera pan polarity.
+- **CI & Verification Gates:** Resolved all Rust Clippy `-D warnings` and Rust/Dart formatting checks, hardened `no_defect_b_collapsed_instances` against ground contact shadow quads so `verify_render_gate.sh` catches collapsed instancing reliably, and updated `tools/verify_web.mjs` for full 57/57 browser + cross-target determinism (`AE351435DAE322EC`) passes.
+
 ## [0.1.0] - 2026-10-03
 
 First tagged build. Pre-release.

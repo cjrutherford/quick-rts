@@ -14,11 +14,14 @@
 //! definitions by ID, never by index, so a rebalance propagates and a schema
 //! migration cannot silently re-point content.
 
-use serde::Deserialize;
+use std::collections::BTreeSet;
+use std::sync::{Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+use serde::{Deserialize, Serialize};
 
 /// What a unit is for. Used for unit-pick filtering and role labelling, not yet
 /// wired to any ability.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Worker,
@@ -29,7 +32,7 @@ pub enum Role {
 }
 
 /// A trainable unit or structure.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnitDefinition {
     /// Stable identity. Scenes and campaigns reference units by this.
     pub id: String,
@@ -100,14 +103,14 @@ impl UnitDefinition {
 ///
 /// Kept as a separate table rather than a field on the unit so that adding a
 /// tech does not require restating every unit.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProductionRule {
     pub building: String,
     pub produces: String,
 }
 
 /// Kind of thing an entity is, used by the renderer and the inspector.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnitKindId {
     Commander,
@@ -126,7 +129,7 @@ pub enum UnitKindId {
 }
 
 /// Alliance / colour identity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FactionId {
     Vanguard,
@@ -147,14 +150,44 @@ pub struct Content {
     rules: Vec<ProductionRule>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContentFile {
+    pub units: Vec<UnitDefinition>,
+    pub production: Vec<ProductionRule>,
+}
+
+/// Interns a unit definition ID into a stable `&'static str`.
+///
+/// Built-in and user-authored unit IDs share one process-wide interner so
+/// `DefinitionRef(&'static str)` and `Building.def_id` remain `Copy` and
+/// zero-allocation per entity even when creators add custom units at runtime.
+pub fn intern_id(id: &str) -> &'static str {
+    static INTERNED: OnceLock<Mutex<BTreeSet<&'static str>>> = OnceLock::new();
+    let mut set = INTERNED
+        .get_or_init(|| Mutex::new(BTreeSet::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(&existing) = set.get(id) {
+        return existing;
+    }
+    let leaked: &'static str = Box::leak(id.to_string().into_boxed_str());
+    set.insert(leaked);
+    leaked
+}
+
 impl Content {
     pub fn load() -> anyhow::Result<Self> {
-        #[derive(Deserialize)]
-        struct File {
-            units: Vec<UnitDefinition>,
-            production: Vec<ProductionRule>,
+        let file: ContentFile = serde_json::from_str(UNITS_JSON)?;
+        Self::from_file(file)
+    }
+
+    pub fn from_file(file: ContentFile) -> anyhow::Result<Self> {
+        let mut seen = BTreeSet::new();
+        for u in &file.units {
+            validate_unit_def(u).map_err(|e| anyhow::anyhow!("{e}"))?;
+            anyhow::ensure!(seen.insert(u.id.as_str()), "duplicate unit id {:?}", u.id);
+            let _ = intern_id(&u.id);
         }
-        let file: File = serde_json::from_str(UNITS_JSON)?;
         for rule in &file.production {
             anyhow::ensure!(
                 file.units.iter().any(|u| u.id == rule.building),
@@ -167,17 +200,72 @@ impl Content {
                 rule.produces
             );
         }
-        for u in &file.units {
-            anyhow::ensure!(!u.id.is_empty(), "unit id must not be empty");
-            anyhow::ensure!(
-                !file.units.iter().filter(|o| o.id == u.id).count().eq(&0),
-                "duplicate unit id"
-            );
-        }
         Ok(Self {
             units: file.units,
             rules: file.production,
         })
+    }
+
+    pub fn all_rules(&self) -> &[ProductionRule] {
+        &self.rules
+    }
+
+    pub fn to_json(&self) -> String {
+        let file = ContentFile {
+            units: self.units.clone(),
+            production: self.rules.clone(),
+        };
+        serde_json::to_string_pretty(&file)
+            .unwrap_or_else(|_| "{\"units\":[],\"production\":[]}".to_string())
+    }
+
+    pub fn upsert_unit(&mut self, def: UnitDefinition) -> Result<(), String> {
+        validate_unit_def(&def)?;
+        let _ = intern_id(&def.id);
+        if let Some(existing) = self.units.iter_mut().find(|u| u.id == def.id) {
+            *existing = def;
+        } else {
+            self.units.push(def);
+        }
+        Ok(())
+    }
+
+    pub fn delete_unit(&mut self, id: &str) -> Result<(), String> {
+        if id == "gold_mine" || id == "aether_rift" {
+            return Err(format!("built-in resource {id:?} cannot be deleted"));
+        }
+        let before = self.units.len();
+        self.units.retain(|u| u.id != id);
+        if self.units.len() == before {
+            return Err(format!("unknown unit definition {id:?}"));
+        }
+        self.rules.retain(|r| r.building != id && r.produces != id);
+        Ok(())
+    }
+
+    pub fn set_production_rules(&mut self, rules: Vec<ProductionRule>) -> Result<(), String> {
+        for rule in &rules {
+            if !self.units.iter().any(|u| u.id == rule.building) {
+                return Err(format!(
+                    "production rule references unknown building {:?}",
+                    rule.building
+                ));
+            }
+            if !self.units.iter().any(|u| u.id == rule.produces) {
+                return Err(format!(
+                    "production rule references unknown unit {:?}",
+                    rule.produces
+                ));
+            }
+        }
+        self.rules = rules;
+        Ok(())
+    }
+
+    pub fn reset_to_defaults(&mut self) {
+        if let Ok(fresh) = Self::load() {
+            *self = fresh;
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<&UnitDefinition> {
@@ -241,12 +329,80 @@ impl Content {
     }
 }
 
-/// Process-wide content table.
-pub fn content() -> &'static Content {
-    static CELL: std::sync::OnceLock<Content> = std::sync::OnceLock::new();
+fn validate_unit_def(u: &UnitDefinition) -> Result<(), String> {
+    if u.id.trim().is_empty() {
+        return Err("unit id must not be empty".to_string());
+    }
+    if !u
+        .id
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
+        return Err(format!(
+            "unit id {:?} must use lowercase letters, digits, and underscores only",
+            u.id
+        ));
+    }
+    if u.name.trim().is_empty() {
+        return Err(format!("unit {:?}: name must not be empty", u.id));
+    }
+    if !u.hp.is_finite() || u.hp <= 0.0 {
+        return Err(format!("unit {:?}: hp must be positive", u.id));
+    }
+    if !u.speed.is_finite() || u.speed < 0.0 {
+        return Err(format!("unit {:?}: speed cannot be negative", u.id));
+    }
+    if !u.radius.is_finite() || u.radius <= 0.0 {
+        return Err(format!("unit {:?}: radius must be positive", u.id));
+    }
+    Ok(())
+}
+
+fn content_cell() -> &'static RwLock<Content> {
+    static CELL: OnceLock<RwLock<Content>> = OnceLock::new();
     CELL.get_or_init(|| {
-        Content::load().unwrap_or_else(|e| panic!("content/units.json is invalid: {e}"))
+        RwLock::new(
+            Content::load().unwrap_or_else(|e| panic!("content/units.json is invalid: {e}")),
+        )
     })
+}
+
+/// Process-wide content table (read guard).
+///
+/// Dereferences to [Content] so existing readers stay concise while custom
+/// units and campaign overrides can mutate the registry safely at runtime.
+pub fn content() -> RwLockReadGuard<'static, Content> {
+    content_cell().read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Write access to the process-wide content table for Studio authoring and
+/// campaign loading.
+pub fn content_write() -> RwLockWriteGuard<'static, Content> {
+    content_cell().write().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn content_json() -> String {
+    content().to_json()
+}
+
+pub fn upsert_unit_json(json: &str) -> Result<(), String> {
+    let def: UnitDefinition =
+        serde_json::from_str(json).map_err(|e| format!("invalid unit definition JSON: {e}"))?;
+    content_write().upsert_unit(def)
+}
+
+pub fn delete_unit_by_id(id: &str) -> Result<(), String> {
+    content_write().delete_unit(id)
+}
+
+pub fn set_production_rules_json(json: &str) -> Result<(), String> {
+    let rules: Vec<ProductionRule> =
+        serde_json::from_str(json).map_err(|e| format!("invalid production rules JSON: {e}"))?;
+    content_write().set_production_rules(rules)
+}
+
+pub fn reset_content_defaults() {
+    content_write().reset_to_defaults();
 }
 
 #[cfg(test)]

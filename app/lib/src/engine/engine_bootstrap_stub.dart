@@ -19,5 +19,4 @@ Future<void> initWebEngine() {
 /// offer.
 Future<WebgpuSupport> probeWebgpuSupport({
   Duration timeout = const Duration(seconds: 5),
-}) async =>
-    WebgpuSupport.notApplicable;
+}) async => WebgpuSupport.notApplicable;

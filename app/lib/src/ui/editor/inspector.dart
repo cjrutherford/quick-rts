@@ -176,6 +176,21 @@ class _UnitInspector extends StatelessWidget {
             const SizedBox(height: 20),
             const SectionHeader('Combat & Stats'),
             const SizedBox(height: 10),
+            if (units.first.defId.isNotEmpty) ...[
+              Text(
+                controller.unitDefById(units.first.defId)?.name ?? units.first.defId,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+              Text(
+                'ID: ${units.first.defId}',
+                style: const TextStyle(fontSize: 10, color: StudioColors.textMuted),
+              ),
+              const SizedBox(height: 6),
+            ],
             Text(
               'Faction: ${_factionName(units.first.alliance)}',
               style: TextStyle(
@@ -185,6 +200,19 @@ class _UnitInspector extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             _Vitals(unit: units.first),
+            if (controller.unitDefById(units.first.defId) != null) ...[
+              const SizedBox(height: 8),
+              Builder(
+                builder: (_) {
+                  final def = controller.unitDefById(units.first.defId)!;
+                  return Text(
+                    'Role: ${def.role} · Armor: ${def.armor.toStringAsFixed(0)} · '
+                    'DMG: ${def.damage.toStringAsFixed(0)} · Range: ${def.attackRange.toStringAsFixed(2)}',
+                    style: const TextStyle(fontSize: 10.5, color: StudioColors.textMuted),
+                  );
+                },
+              ),
+            ],
             const SizedBox(height: 20),
           ],
           const SectionHeader('Movement Properties'),

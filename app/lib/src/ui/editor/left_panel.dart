@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../state/studio_controller.dart';
 import '../shared.dart';
-import 'asset_library_tab.dart';
 import 'map_operations_tab.dart';
+import 'mission_campaign_tab.dart';
+import 'unit_forge_tab.dart';
 
-/// Editor side panel: project, map tools, assets, and the system log.
+/// Editor side panel: map & unit palette, story/campaign designer, unit forge,
+/// and the system log.
 class LeftPanel extends StatelessWidget {
   const LeftPanel({required this.controller, super.key});
 
@@ -14,7 +16,7 @@ class LeftPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 280,
+      width: 304,
       decoration: const BoxDecoration(
         color: StudioColors.panel,
         border: Border(right: BorderSide(color: StudioColors.border)),
@@ -25,9 +27,11 @@ class LeftPanel extends StatelessWidget {
           const _Header(),
           _Tabs(controller: controller),
           Expanded(
-            child: controller.leftPanelTabIndex == 0
-                ? MapOperationsTab(controller: controller)
-                : AssetLibraryTab(controller: controller),
+            child: switch (controller.leftPanelTabIndex) {
+              0 => MapOperationsTab(controller: controller),
+              1 => MissionCampaignTab(controller: controller),
+              _ => UnitForgeTab(controller: controller),
+            },
           ),
           _LogPanel(controller: controller),
         ],
@@ -84,7 +88,7 @@ class _Tabs extends StatelessWidget {
   const _Tabs({required this.controller});
   final StudioController controller;
 
-  static const _tabs = ['MAP & OPERATIONS', 'ASSET LIBRARY'];
+  static const _tabs = ['MAP & UNITS', 'STORY', 'UNITS & ASSETS'];
 
   @override
   Widget build(BuildContext context) {

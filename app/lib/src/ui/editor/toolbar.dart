@@ -18,8 +18,9 @@ class EditorToolbar extends StatelessWidget {
 
   static const _tools = <(EditorTool, IconData, String)>[
     (EditorTool.select, Icons.select_all, 'Select Box'),
-    (EditorTool.spawnPlayer, Icons.person_add, 'Spawn Player'),
-    (EditorTool.spawnEnemy, Icons.person_add_disabled, 'Spawn Enemy'),
+    (EditorTool.placeUnit, Icons.add_location_alt, 'Place Selected Unit'),
+    (EditorTool.spawnPlayer, Icons.person_add, 'Quick Spawn Vanguard'),
+    (EditorTool.spawnEnemy, Icons.person_add_disabled, 'Quick Spawn Swarm'),
     (EditorTool.spawnResource, Icons.monetization_on, 'Gold Mine'),
     (EditorTool.spawnAether, Icons.diamond, 'Aether Rift'),
     (EditorTool.paintObstacle, Icons.brush, 'Paint Wall'),
@@ -57,9 +58,22 @@ class EditorToolbar extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
           _Divider(),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
+          _IconButton(
+            icon: Icons.undo,
+            label: 'Undo (Ctrl+Z)',
+            onPressed: controller.canUndo ? () => controller.undo() : null,
+          ),
+          _IconButton(
+            icon: Icons.redo,
+            label: 'Redo (Ctrl+Y)',
+            onPressed: controller.canRedo ? () => controller.redo() : null,
+          ),
+          const SizedBox(width: 8),
+          _Divider(),
+          const SizedBox(width: 8),
           ElevatedButton.icon(
             onPressed: controller.togglePlay,
             icon: Icon(
@@ -92,6 +106,14 @@ class EditorToolbar extends StatelessWidget {
               label: label,
               onPressed: () => controller.moveCamera(dx, dy),
             ),
+          const SizedBox(width: 6),
+          _Divider(),
+          const SizedBox(width: 6),
+          _IconButton(
+            icon: controller.soundEnabled ? Icons.volume_up : Icons.volume_off,
+            label: controller.soundEnabled ? 'Mute audio' : 'Unmute audio',
+            onPressed: controller.toggleSound,
+          ),
         ],
       ),
     );
@@ -169,14 +191,16 @@ class _IconButton extends StatelessWidget {
 
   final IconData icon;
   final String label;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
+    final enabled = onPressed != null;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: Semantics(
         button: true,
+        enabled: enabled,
         label: label,
         child: Tooltip(
           message: label,
@@ -190,7 +214,11 @@ class _IconButton extends StatelessWidget {
                 borderRadius: BorderRadius.circular(4),
                 border: Border.all(color: StudioColors.border),
               ),
-              child: Icon(icon, size: 14, color: StudioColors.textMuted),
+              child: Icon(
+                icon,
+                size: 14,
+                color: enabled ? StudioColors.textMuted : StudioColors.borderStrong,
+              ),
             ),
           ),
         ),

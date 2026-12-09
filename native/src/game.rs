@@ -176,6 +176,8 @@ pub struct Map {
     /// two places to keep in agreement, and a biome that disagrees with the
     /// terrain it describes is worse than no biome at all.
     pub water: [[bool; MAP_SIZE]; MAP_SIZE],
+    /// Regional biome theme determining ground palette, flora, and water tint.
+    pub theme: crate::terrain::MapTheme,
 }
 
 impl Default for Map {
@@ -198,6 +200,7 @@ impl Map {
         Self {
             occupied: [[false; MAP_SIZE]; MAP_SIZE],
             water: [[false; MAP_SIZE]; MAP_SIZE],
+            theme: crate::terrain::MapTheme::Temperate,
             grid,
             elevation,
         }
@@ -330,6 +333,12 @@ pub struct UnitSceneEntry {
     pub kind: UnitKind,
     pub faction: Faction,
     pub hp: f32,
+    /// Stable content ID so custom definitions survive scene save/load and undo.
+    #[serde(default)]
+    pub def_id: Option<String>,
+    /// Resource amount remaining, if this entry is a resource node.
+    #[serde(default)]
+    pub resource_amount: Option<u32>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
@@ -339,11 +348,17 @@ pub struct SceneData {
     pub player_aether: u32,
     pub grid: Vec<bool>,
     pub elevation: Vec<f32>,
+    /// Row-major surface water mask. Defaults empty for legacy v1 scenes.
+    #[serde(default)]
+    pub water: Vec<bool>,
     pub units: Vec<UnitSceneEntry>,
     /// Camera centre. Optional so scenes written before the camera existed still
     /// load: the whole map at zoom 1 is exactly what they were authored against.
     #[serde(default)]
     pub camera: Option<Camera>,
+    /// Regional biome theme. Defaults to `Temperate` for legacy scenes.
+    #[serde(default)]
+    pub theme: crate::terrain::MapTheme,
 }
 
 /// What a selected unit is currently doing.
@@ -415,8 +430,12 @@ pub const MAP_HALF_EXTENT: f32 = 1.0;
 /// at.
 pub const MIN_ZOOM: f32 = 1.0;
 
-/// Enough that a single unit fills a useful share of the screen.
-pub const MAX_ZOOM: f32 = 12.0;
+/// Enough that a single unit fills a useful share of the screen on a large map.
+pub const MAX_ZOOM: f32 = 16.0;
+
+/// Scales content `speed` values into world units/sec across the `[-1, 1]` map
+/// so infantry traverse a full battlefield in ~6-7s rather than <1s.
+const WORLD_MOVE_SCALE: f32 = 0.16;
 
 impl Default for Camera {
     fn default() -> Self {
@@ -509,6 +528,53 @@ impl Camera {
     }
 }
 
+/// Visual-only combat projectile tracer / impact burst.
+///
+/// Decays deterministically with `dt` on every fixed tick and is excluded from
+/// `compute_state_checksum()` so gameplay determinism and cross-target
+/// checksums remain untouched.
+#[derive(Debug, Clone, Copy)]
+pub struct CombatTracer {
+    pub from: Vec3,
+    pub to: Vec3,
+    pub color: [f32; 3],
+    pub age: f32,
+    pub lifetime: f32,
+}
+
+/// Transient explosion / impact particle burst rendered in the VFX pass.
+#[derive(Debug, Clone, Copy)]
+pub struct CombatBurst {
+    pub position: Vec3,
+    pub color: [f32; 3],
+    pub max_radius: f32,
+    pub age: f32,
+    pub lifetime: f32,
+    pub sparks: u8,
+}
+
+/// Transient ground confirmation ring shown when the player issues an order.
+#[derive(Debug, Clone, Copy)]
+pub struct OrderPing {
+    pub position: Vec3,
+    pub color: [f32; 3],
+    pub age: f32,
+    pub lifetime: f32,
+}
+
+/// Brief damage flash timer on a unit so combat impacts read crisply on screen.
+#[derive(Debug, Clone, Copy)]
+pub struct HitFlash(pub f32);
+
+/// Structured audio cue emitted by the simulation for Flutter's procedural
+/// audio engine. Excluded from deterministic state checksums.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AudioEvent {
+    pub kind: &'static str,
+    pub alliance: u8,
+    pub heavy: bool,
+}
+
 pub struct GameState {
     pub world: World,
     pub map: Map,
@@ -529,12 +595,23 @@ pub struct GameState {
     /// not what is left. A refund has to give the money back here too, or
     /// cancelling a unit would count twice.
     pub player_gold_spent: u64,
+    /// Live projectile bolts & impact flashes for the renderer.
+    pub tracers: Vec<CombatTracer>,
+    /// Live explosion shockwaves & radial spark bursts for the renderer.
+    pub bursts: Vec<CombatBurst>,
+    /// Live ground order-confirmation rings for the renderer.
+    pub order_pings: Vec<OrderPing>,
+    /// Bounded audio event queue drained by Flutter once per frame.
+    pub audio_events: Vec<AudioEvent>,
 }
 
 pub struct Unit {
     pub position: Vec3,
     pub color: [f32; 3],
     pub speed: f32,
+    /// Visual yaw in radians (`0` = `+X` east, `PI` = `-X` west). Excluded from
+    /// deterministic state checksums so facing stays purely cosmetic.
+    pub facing: f32,
 }
 
 pub struct Selected;
@@ -550,12 +627,18 @@ pub struct Path(pub Vec<Vec3>);
 pub struct RouteGoal(pub Vec3);
 pub struct FlowTarget(pub FlowField);
 
+/// Marker attached to units spawned by a scripted mission wave so they march
+/// across the map to engage hostiles rather than idling outside local aggro range.
+pub struct WaveRaider;
+
 pub struct CombatStats {
     pub hp: f32,
     pub max_hp: f32,
+    pub armor: f32,
     pub damage: f32,
     pub attack_range: f32,
     pub attack_cooldown: f32,
+    pub attack_interval: f32,
     pub alliance: u8, // 0 = Player, 1 = Swarm, 2 = Obsidian, 3 = Neutral Mine
 }
 
@@ -638,6 +721,10 @@ impl GameState {
             player_gold: 300,
             player_aether: 100,
             player_gold_spent: 0,
+            tracers: Vec::new(),
+            bursts: Vec::new(),
+            order_pings: Vec::new(),
+            audio_events: Vec::new(),
         };
 
         // Paint elevation ridge with chokepoint pass at (0.0, 0.0)
@@ -714,7 +801,7 @@ impl GameState {
             let flow_field = &flow_target.0;
             let dist_to_target = (flow_field.target_world - unit.position).length();
 
-            if dist_to_target < 0.08 {
+            if dist_to_target < 0.035 {
                 completed_flow_targets.push(id);
             } else {
                 let grid_pos = (
@@ -732,7 +819,7 @@ impl GameState {
                 };
 
                 if dir.length_squared() > 0.0 {
-                    flow_moves.push((id, dir * unit.speed * dt));
+                    flow_moves.push((id, dir * unit.speed * WORLD_MOVE_SCALE * dt));
                 }
             }
         }
@@ -740,6 +827,9 @@ impl GameState {
         for (id, move_delta) in flow_moves {
             if let Ok(mut unit) = self.world.get::<&mut Unit>(id) {
                 unit.position += move_delta;
+                if move_delta.x * move_delta.x + move_delta.y * move_delta.y > 1e-8 {
+                    unit.facing = move_delta.y.atan2(move_delta.x);
+                }
             }
         }
 
@@ -752,11 +842,14 @@ impl GameState {
             if let Some(target) = path.0.first() {
                 let dir = *target - unit.position;
                 let dist = dir.length();
-                if dist < 0.05 {
+                if dist < 0.025 {
                     path.0.remove(0);
                 } else {
-                    let velocity = dir.normalize() * unit.speed;
+                    let velocity = dir.normalize() * unit.speed * WORLD_MOVE_SCALE;
                     unit.position += velocity * dt;
+                    if dir.x * dir.x + dir.y * dir.y > 1e-8 {
+                        unit.facing = dir.y.atan2(dir.x);
+                    }
                 }
             } else {
                 to_remove.push(id);
@@ -783,35 +876,54 @@ impl GameState {
             self.evaluate_objectives();
         }
 
-        // 2b. Autonomous Enemy Aggro & Chase AI
-        // Mobile enemy combatants (alliance 1 or 2) scan for player combatants within aggro radius and charge.
+        // 2b. Autonomous Enemy Aggro, 3-Faction Skirmish & Wave Assault AI
+        // Mobile enemy combatants (alliance 1 or 2) scan for any opposing
+        // combatant (true 3-faction hostility: Swarm vs Obsidian vs Vanguard).
+        // Garrison defenders engage within local aggro_radius; scripted
+        // WaveRaiders march across the entire map to engage the nearest hostile.
         let mut aggro_orders = Vec::new();
         {
-            let player_positions: Vec<Vec3> = self
+            let live_combatants: Vec<(Vec3, u8)> = self
                 .world
                 .query::<(&Unit, &CombatStats)>()
                 .iter()
-                .filter(|(_, (_, s))| s.alliance == 0 && s.hp > 0.0)
-                .map(|(_, (u, _))| u.position)
+                .filter(|(_, (_, s))| s.alliance != 3 && s.hp > 0.0)
+                .map(|(_, (u, s))| (u.position, s.alliance))
                 .collect();
 
-            if !player_positions.is_empty() {
+            if !live_combatants.is_empty() {
                 for (id, (unit, stats)) in self.world.query::<(&Unit, &CombatStats)>().iter() {
-                    if (stats.alliance == 1 || stats.alliance == 2) && unit.speed > 0.0 {
+                    if (stats.alliance == 1 || stats.alliance == 2)
+                        && stats.hp > 0.0
+                        && unit.speed > 0.0
+                    {
                         let has_flow = self.world.get::<&FlowTarget>(id).is_ok();
                         let has_path = self.world.get::<&Path>(id).is_ok();
                         if !has_flow && !has_path {
-                            let aggro_radius = if stats.alliance == 1 { 0.75 } else { 0.60 };
-                            let mut nearest_player = None;
+                            let is_raider = self.world.get::<&WaveRaider>(id).is_ok();
+                            let aggro_radius = if is_raider {
+                                f32::INFINITY
+                            } else if stats.alliance == 1 {
+                                0.45
+                            } else {
+                                0.38
+                            };
+                            let mut nearest_hostile = None;
                             let mut min_d = aggro_radius;
-                            for &pp in &player_positions {
-                                let d = (pp - unit.position).length();
+                            for &(hp, other_alliance) in &live_combatants {
+                                if other_alliance == stats.alliance {
+                                    continue;
+                                }
+                                let d = (hp - unit.position).length();
                                 if d < min_d {
                                     min_d = d;
-                                    nearest_player = Some(pp);
+                                    nearest_hostile = Some(hp);
                                 }
                             }
-                            if let Some(target_pos) = nearest_player {
+                            // Only chase if the nearest hostile is outside comfortable firing range.
+                            if let Some(target_pos) = nearest_hostile
+                                && min_d > stats.attack_range * 0.95
+                            {
                                 aggro_orders.push((id, target_pos));
                             }
                         }
@@ -820,14 +932,25 @@ impl GameState {
             }
         }
 
+        // Reuse one flow field per destination cell so a wave of raiders shares a single BFS.
+        let mut flow_cache: Vec<((usize, usize), FlowField)> = Vec::new();
         for (id, target_pos) in aggro_orders {
             let grid_pos = self.world_to_grid(target_pos);
             let target_grid = (
                 grid_pos.0.clamp(0, MAP_SIZE as i32 - 1) as usize,
                 grid_pos.1.clamp(0, MAP_SIZE as i32 - 1) as usize,
             );
-            let flow = FlowField::new(target_grid, target_pos, &self.map);
+            let flow = if let Some((_, cached)) =
+                flow_cache.iter().find(|(cell, _)| *cell == target_grid)
+            {
+                cached.clone()
+            } else {
+                let built = FlowField::new(target_grid, target_pos, &self.map);
+                flow_cache.push((target_grid, built.clone()));
+                built
+            };
             let _ = self.world.insert_one(id, FlowTarget(flow));
+            let _ = self.world.insert_one(id, UnitStance(Stance::Aggressive));
         }
 
         // 2c. Attack-move: a unit walking under an aggressive order stops to
@@ -885,6 +1008,33 @@ impl GameState {
             }
         }
 
+        // Advance and retire transient combat VFX tracers, bursts, order pings, and hit flashes.
+        for tracer in &mut self.tracers {
+            tracer.age += dt;
+        }
+        self.tracers.retain(|t| t.age < t.lifetime);
+
+        for burst in &mut self.bursts {
+            burst.age += dt;
+        }
+        self.bursts.retain(|b| b.age < b.lifetime);
+
+        for ping in &mut self.order_pings {
+            ping.age += dt;
+        }
+        self.order_pings.retain(|p| p.age < p.lifetime);
+
+        let mut expired_flashes = Vec::new();
+        for (id, flash) in self.world.query_mut::<&mut HitFlash>() {
+            flash.0 -= dt;
+            if flash.0 <= 0.0 {
+                expired_flashes.push(id);
+            }
+        }
+        for id in expired_flashes {
+            let _ = self.world.remove_one::<HitFlash>(id);
+        }
+
         // 3. Auto-Combat targeting and damage resolution
         let mut attacks = Vec::new();
         {
@@ -895,7 +1045,8 @@ impl GameState {
                 .map(|(id, (unit, stats))| (id, unit.position, stats.alliance))
                 .collect();
 
-            for (_, (unit, stats)) in self.world.query_mut::<(&Unit, &mut CombatStats)>() {
+            for (attacker_id, (unit, stats)) in self.world.query_mut::<(&Unit, &mut CombatStats)>()
+            {
                 if stats.attack_cooldown > 0.0 {
                     stats.attack_cooldown -= dt;
                 }
@@ -905,59 +1056,155 @@ impl GameState {
                     && stats.attack_cooldown <= 0.0
                     && stats.damage > 0.0
                 {
-                    let mut nearest_enemy = None;
+                    let mut nearest_enemy: Option<(hecs::Entity, Vec3)> = None;
                     let mut min_enemy_dist = stats.attack_range;
 
                     for &(other_id, other_pos, other_alliance) in &combatants {
-                        let is_hostile = if stats.alliance == 0 {
-                            other_alliance == 1 || other_alliance == 2
-                        } else {
-                            other_alliance == 0
-                        };
+                        // True 3-faction combat: Vanguard (0), Crimson Swarm (1),
+                        // and Obsidian Order (2) are all mutually hostile; neutral
+                        // resource nodes (3) are never targeted.
+                        let is_hostile = other_alliance != stats.alliance && other_alliance != 3;
 
                         if is_hostile {
                             let dist = (other_pos - unit.position).length();
                             if dist < min_enemy_dist {
                                 min_enemy_dist = dist;
-                                nearest_enemy = Some(other_id);
+                                nearest_enemy = Some((other_id, other_pos));
                             }
                         }
                     }
 
-                    if let Some(target_id) = nearest_enemy {
-                        attacks.push((target_id, stats.damage));
-                        stats.attack_cooldown = 1.0;
+                    if let Some((target_id, target_pos)) = nearest_enemy {
+                        attacks.push((
+                            attacker_id,
+                            target_id,
+                            stats.damage,
+                            unit.position,
+                            target_pos,
+                            stats.alliance,
+                        ));
+                        stats.attack_cooldown = stats.attack_interval;
                     }
                 }
             }
         }
 
-        for (target_id, damage) in attacks {
-            if let Ok(mut target_stats) = self.world.get::<&mut CombatStats>(target_id) {
-                target_stats.hp -= damage;
+        for (attacker_id, target_id, damage, from_pos, to_pos, alliance) in attacks {
+            let aim = to_pos - from_pos;
+            if aim.x * aim.x + aim.y * aim.y > 1e-8
+                && let Ok(mut u) = self.world.get::<&mut Unit>(attacker_id)
+                && u.speed > 0.0
+            {
+                u.facing = aim.y.atan2(aim.x);
             }
+            let is_hero = self
+                .world
+                .get::<&Archetype>(attacker_id)
+                .map(|a| a.kind == UnitKind::Commander)
+                .unwrap_or(false);
+            let bolt_color = match alliance {
+                0 if is_hero => [1.0, 0.88, 0.30], // Radiant solar gold for heroes/commanders
+                0 => [0.35, 0.96, 1.0],            // Vanguard plasma cyan
+                1 => [1.0, 0.30, 0.18],            // Crimson Swarm bio-bolt
+                _ => [0.85, 0.38, 1.0],            // Obsidian Order amethyst beam
+            };
+            if self.tracers.len() < 256 {
+                self.tracers.push(CombatTracer {
+                    from: from_pos,
+                    to: to_pos,
+                    color: bolt_color,
+                    age: 0.0,
+                    lifetime: 0.34,
+                });
+            }
+            if let Ok(mut target_stats) = self.world.get::<&mut CombatStats>(target_id) {
+                // Flat armor mitigation with a minimum 1.0 damage floor so light
+                // swarm units tickle heavy armor while anti-armor weapons punch through.
+                let effective_damage = (damage - target_stats.armor).max(1.0);
+                target_stats.hp -= effective_damage;
+            }
+            let _ = self.world.insert_one(target_id, HitFlash(0.14));
+            self.push_audio("weapon_fire", alliance, damage >= 20.0);
         }
 
         let mut dead_entities = Vec::new();
+        let mut destroyed_footprints: Vec<(Vec3, f32)> = Vec::new();
+        let mut death_bursts: Vec<(Vec3, u8, bool)> = Vec::new();
+        let content_table = crate::content::content();
         for (id, stats) in self.world.query::<&CombatStats>().iter() {
             if stats.hp <= 0.0 {
                 dead_entities.push(id);
+                let is_building = self.world.get::<&crate::economy::Building>(id).is_ok();
+                let is_heavy = is_building || stats.max_hp >= 200.0;
+                if let Ok(unit) = self.world.get::<&Unit>(id) {
+                    death_bursts.push((unit.position, stats.alliance, is_heavy));
+                    if is_building && let Ok(def_ref) = self.world.get::<&DefinitionRef>(id) {
+                        let radius = content_table
+                            .get(def_ref.0)
+                            .map(|d| d.radius)
+                            .unwrap_or(0.06);
+                        destroyed_footprints.push((unit.position, radius));
+                    }
+                }
             }
         }
         for entity in dead_entities {
             let _ = self.world.despawn(entity);
         }
+        for (pos, alliance, is_heavy) in death_bursts {
+            let color = match alliance {
+                0 => [0.40, 0.96, 1.0],
+                1 => [1.0, 0.42, 0.16],
+                2 => [0.82, 0.36, 1.0],
+                _ => [1.0, 0.85, 0.35],
+            };
+            if self.bursts.len() < 128 {
+                self.bursts.push(CombatBurst {
+                    position: pos,
+                    color,
+                    max_radius: if is_heavy { 0.095 } else { 0.052 },
+                    age: 0.0,
+                    lifetime: if is_heavy { 0.65 } else { 0.42 },
+                    sparks: if is_heavy { 6 } else { 4 },
+                });
+            }
+            self.push_audio("unit_death", alliance, is_heavy);
+        }
+        if !destroyed_footprints.is_empty() {
+            for (pos, radius) in destroyed_footprints {
+                let (cx, cy) = self.world_to_grid(pos);
+                let r = crate::economy::footprint_radius_cells(radius);
+                for dx in -r..=r {
+                    for dy in -r..=r {
+                        let (gx, gy) = (cx + dx, cy + dy);
+                        if gx < 0 || gx >= MAP_SIZE as i32 || gy < 0 || gy >= MAP_SIZE as i32 {
+                            continue;
+                        }
+                        self.map.occupied[gx as usize][gy as usize] = false;
+                    }
+                }
+            }
+            self.invalidate_flow_fields();
+        }
 
-        // 4. Local avoidance: Push overlapping units apart (relaxation, immobile stationary units don't move)
-        let mut entities: Vec<(hecs::Entity, Vec3, f32)> = self
+        // 4. Local avoidance: push overlapping units apart using each entity's real
+        // footprint radius so squads stay crisp while never clipping into buildings or mines.
+        let table = crate::content::content();
+        let mut entities: Vec<(hecs::Entity, Vec3, f32, f32)> = self
             .world
-            .query::<&Unit>()
+            .query::<(&Unit, &DefinitionRef)>()
             .iter()
-            .map(|(id, unit)| (id, unit.position, unit.speed))
+            .map(|(id, (unit, def))| {
+                let base_r = table.get(def.0).map(|d| d.radius).unwrap_or(0.026);
+                let eff_r = if unit.speed == 0.0 {
+                    base_r + 0.018
+                } else {
+                    base_r
+                };
+                (id, unit.position, unit.speed, eff_r)
+            })
             .collect();
 
-        let radius = 0.06;
-        let min_dist = radius * 2.0;
         for _ in 0..2 {
             for i in 0..entities.len() {
                 for j in (i + 1)..entities.len() {
@@ -965,6 +1212,7 @@ impl GameState {
                     let pos_j = entities[j].1;
                     let speed_i = entities[i].2;
                     let speed_j = entities[j].2;
+                    let min_dist = entities[i].3 + entities[j].3;
                     let dir = pos_j - pos_i;
                     let dist = dir.length();
                     if dist < min_dist && dist > 0.001 {
@@ -983,7 +1231,7 @@ impl GameState {
             }
         }
 
-        for (id, pos, _) in entities {
+        for (id, pos, _, _) in entities {
             if let Ok(mut unit) = self.world.get::<&mut Unit>(id) {
                 unit.position.x = pos.x.clamp(-1.0, 1.0);
                 unit.position.y = pos.y.clamp(-1.0, 1.0);
@@ -1025,7 +1273,7 @@ impl GameState {
         y: f32,
         extra: Option<crate::economy::Building>,
     ) -> hecs::Entity {
-        let def = crate::content::content().require(def_id);
+        let def = crate::content::content().require(def_id).clone();
 
         let alliance: u8 = match def.faction {
             crate::content::FactionId::Vanguard => 0,
@@ -1034,23 +1282,32 @@ impl GameState {
             crate::content::FactionId::Neutral => 3,
         };
 
+        let default_facing = if alliance == 1 || alliance == 2 {
+            std::f32::consts::PI
+        } else {
+            0.0
+        };
+
         let entity = self.world.spawn((
             Unit {
                 position: Vec3::new(x, y, 0.0),
                 color: def.color,
                 speed: def.speed,
+                facing: if def.immobile { 0.0 } else { default_facing },
             },
             DefinitionRef(def_id),
             Archetype {
-                kind: UnitKind::from_definition(def),
-                faction: Faction::from_definition(def),
+                kind: UnitKind::from_definition(&def),
+                faction: Faction::from_definition(&def),
             },
             CombatStats {
                 hp: def.hp,
                 max_hp: def.hp,
+                armor: def.armor,
                 damage: def.damage,
                 attack_range: def.attack_range,
-                attack_cooldown: def.attack_cooldown,
+                attack_cooldown: 0.0,
+                attack_interval: def.attack_cooldown.max(0.1),
                 alliance,
             },
         ));
@@ -1109,6 +1366,39 @@ impl GameState {
         entity
     }
 
+    /// Spawn any built-in or user-authored definition by its stable ID.
+    ///
+    /// Attaches a live `Building` component for structures so HQ, Barracks,
+    /// Supply Depots, Refineries, and Towers placed in the Studio work
+    /// immediately in playtest without extra wiring.
+    pub fn spawn_by_def_id(&mut self, def_id: &str, x: f32, y: f32) -> Result<u64, String> {
+        let (stable_id, is_structure, is_resource) = {
+            let table = crate::content::content();
+            let def = table
+                .get(def_id)
+                .ok_or_else(|| format!("unknown unit definition {def_id:?}"))?;
+            let is_res = matches!(
+                def.kind,
+                crate::content::UnitKindId::Mine | crate::content::UnitKindId::AetherRift
+            );
+            (
+                crate::content::intern_id(&def.id),
+                def.is_structure(),
+                is_res,
+            )
+        };
+
+        let extra = if is_structure && !is_resource {
+            Some(crate::economy::Building::new(stable_id))
+        } else {
+            None
+        };
+        let entity =
+            self.spawn_definition(stable_id, x.clamp(-0.98, 0.98), y.clamp(-0.98, 0.98), extra);
+        let _ = self.world.insert_one(entity, FreeUnit);
+        Ok(entity.to_bits().get())
+    }
+
     /// Walkable cells ringing a structure, nearest ring first.
     ///
     /// Structures occupy their own footprint, so a route *to* one always fails:
@@ -1139,6 +1429,11 @@ impl GameState {
                 }
             }
         }
+        out.sort_by(|a, b| {
+            a.distance_squared(target)
+                .partial_cmp(&b.distance_squared(target))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         out
     }
 
@@ -1387,12 +1682,14 @@ impl GameState {
     pub fn save_scene(&self) -> String {
         let mut grid = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
         let mut elevation = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
+        let mut water = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
         // Row-major (y outer, x inner) to match every other serialization
         // boundary and the Flutter minimap. See `MapGrid` in coords.dart.
         for y in 0..MAP_SIZE {
             for x in 0..MAP_SIZE {
                 grid.push(self.map.grid[x][y]);
                 elevation.push(self.map.elevation[x][y]);
+                water.push(self.map.water[x][y]);
             }
         }
 
@@ -1403,12 +1700,24 @@ impl GameState {
                 .get::<&CombatStats>(id)
                 .map(|s| s.hp)
                 .unwrap_or(100.0);
+            let def_id = self
+                .world
+                .get::<&DefinitionRef>(id)
+                .ok()
+                .map(|d| d.0.to_string());
+            let resource_amount = self
+                .world
+                .get::<&ResourceNode>(id)
+                .ok()
+                .map(|r| r.amount_remaining);
             units.push(UnitSceneEntry {
                 x: unit.position.x,
                 y: unit.position.y,
                 kind: arch.kind,
                 faction: arch.faction,
                 hp,
+                def_id,
+                resource_amount,
             });
         }
 
@@ -1417,8 +1726,10 @@ impl GameState {
             player_gold: self.player_gold,
             player_aether: self.player_aether,
             camera: Some(self.camera),
+            theme: self.map.theme,
             grid,
             elevation,
+            water,
             units,
         };
 
@@ -1445,6 +1756,9 @@ impl GameState {
             self.player_gold = scene.player_gold;
             self.player_aether = scene.player_aether;
 
+            self.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
+            self.map.water = [[false; MAP_SIZE]; MAP_SIZE];
+            self.map.theme = scene.theme;
             let mut idx = 0;
             for y in 0..MAP_SIZE {
                 for x in 0..MAP_SIZE {
@@ -1453,6 +1767,9 @@ impl GameState {
                     }
                     if idx < scene.elevation.len() {
                         self.map.elevation[x][y] = scene.elevation[idx];
+                    }
+                    if idx < scene.water.len() {
+                        self.map.water[x][y] = scene.water[idx];
                     }
                     idx += 1;
                 }
@@ -1467,11 +1784,27 @@ impl GameState {
             }
 
             for entry in scene.units {
-                let entity = self.spawn_unit_archetype(entry.faction, entry.kind, entry.x, entry.y);
+                let entity = if let Some(ref did) = entry.def_id
+                    && crate::content::content().get(did).is_some()
+                {
+                    let bits = self.spawn_by_def_id(did, entry.x, entry.y).ok();
+                    bits.and_then(hecs::Entity::from_bits).unwrap_or_else(|| {
+                        self.spawn_unit_archetype(entry.faction, entry.kind, entry.x, entry.y)
+                    })
+                } else {
+                    self.spawn_unit_archetype(entry.faction, entry.kind, entry.x, entry.y)
+                };
                 if let Ok(mut stats) = self.world.get::<&mut CombatStats>(entity) {
                     stats.hp = entry.hp.min(stats.max_hp);
                 }
+                if let Some(amount) = entry.resource_amount
+                    && let Ok(mut res) = self.world.get::<&mut ResourceNode>(entity)
+                {
+                    res.amount_remaining = amount;
+                    res.gold_remaining = amount;
+                }
             }
+            self.invalidate_flow_fields();
             true
         } else {
             false
@@ -1545,9 +1878,54 @@ impl GameState {
         self.world
             .get::<&DefinitionRef>(id)
             .ok()
-            .and_then(|d| crate::content::content().get(d.0))
-            .map(|d| !d.is_structure())
+            .map(|d| d.0)
+            .and_then(|did| {
+                crate::content::content()
+                    .get(did)
+                    .map(|d| !d.is_structure())
+            })
             .unwrap_or(false)
+    }
+
+    /// Editor-mode click selection: picks any entity (ally, enemy, structure,
+    /// or resource node) so authors can inspect, tweak, or delete everything
+    /// they placed on the map.
+    pub fn select_any_at(&mut self, x: f32, y: f32) {
+        self.clear_selection();
+        let mut nearest = None;
+        let mut min_dist = 0.16;
+        let click_pos = Vec3::new(x, y, 0.0);
+        for (id, unit) in self.world.query::<&Unit>().iter() {
+            let dist = (unit.position - click_pos).length();
+            if dist < min_dist {
+                min_dist = dist;
+                nearest = Some(id);
+            }
+        }
+        if let Some(id) = nearest {
+            let _ = self.world.insert_one(id, Selected);
+        }
+    }
+
+    /// Editor-mode box selection: selects all entities inside the rectangle
+    /// regardless of faction so authors can batch-delete or restyle squads.
+    pub fn select_any_area(&mut self, x1: f32, y1: f32, x2: f32, y2: f32) {
+        self.clear_selection();
+        let min_x = x1.min(x2);
+        let max_x = x1.max(x2);
+        let min_y = y1.min(y2);
+        let max_y = y1.max(y2);
+
+        let mut to_select = Vec::new();
+        for (id, unit) in self.world.query::<&Unit>().iter() {
+            let up = unit.position;
+            if up.x >= min_x && up.x <= max_x && up.y >= min_y && up.y <= max_y {
+                to_select.push(id);
+            }
+        }
+        for id in to_select {
+            let _ = self.world.insert_one(id, Selected);
+        }
     }
 
     pub fn select_at(&mut self, x: f32, y: f32) {
@@ -1560,7 +1938,7 @@ impl GameState {
         }
 
         let mut nearest = None;
-        let mut min_dist = 0.15; // smaller selection radius for precise clicks
+        let mut min_dist = 0.085; // crisp selection radius scaled to realistic unit footprints
         let click_pos = Vec3::new(x, y, 0.0);
         for (id, unit) in self.world.query::<&Unit>().iter() {
             if !self.is_player_owned(id) {
@@ -1651,6 +2029,7 @@ impl GameState {
 
         let shared_flow_field = FlowField::new(target_grid, target_world, &self.map);
 
+        let had_movers = !to_update.is_empty();
         for (id, start_pos) in to_update {
             let _ = self.world.remove_one::<Path>(id);
 
@@ -1674,6 +2053,16 @@ impl GameState {
                     .insert_one(id, FlowTarget(shared_flow_field.clone()));
             }
         }
+        if had_movers {
+            let ping_pos = mine_pos.unwrap_or(target_world);
+            let ping_color = if clicked_mine.is_some() {
+                [1.0, 0.85, 0.25]
+            } else {
+                [0.25, 0.96, 0.72]
+            };
+            self.push_order_ping(ping_pos, ping_color);
+            self.push_audio("order_move", 0, false);
+        }
     }
 
     /// Cancel every order on the selected units.
@@ -1691,6 +2080,9 @@ impl GameState {
             let _ = self.world.remove_one::<Gatherer>(id);
             let _ = self.world.remove_one::<crate::economy::Cargo>(id);
             let _ = self.world.insert_one(id, UnitStance(Stance::Idle));
+        }
+        if n > 0 {
+            self.push_audio("order_hold", 0, false);
         }
         n
     }
@@ -1718,6 +2110,9 @@ impl GameState {
             let _ = self.world.remove_one::<FlowTarget>(id);
             let _ = self.world.remove_one::<Gatherer>(id);
             let _ = self.world.insert_one(id, UnitStance(Stance::Holding));
+        }
+        if n > 0 {
+            self.push_audio("order_hold", 0, false);
         }
         n
     }
@@ -1862,6 +2257,8 @@ impl GameState {
             let _ = self.world.insert_one(id, FlowTarget(shared.clone()));
             let _ = self.world.insert_one(id, UnitStance(Stance::Aggressive));
         }
+        self.push_order_ping(target_world, [1.0, 0.34, 0.22]);
+        self.push_audio("order_attack", 0, false);
         n
     }
 
@@ -1925,20 +2322,26 @@ impl GameState {
         }
         let Some((seed, _)) = best else { return };
 
-        let seed_def = self
+        let seed_info = self
             .world
             .get::<&DefinitionRef>(seed)
             .ok()
-            .and_then(|d| crate::content::content().get(d.0));
-        let Some(seed_def) = seed_def else {
+            .map(|d| d.0)
+            .and_then(|did| {
+                crate::content::content().get(did).map(|def| {
+                    (
+                        def.faction == crate::content::FactionId::Vanguard,
+                        crate::content::intern_id(&def.id),
+                    )
+                })
+            });
+        let Some((is_player, id)) = seed_info else {
             return;
         };
 
         // Only now that there is something to select: a double-click on empty
         // terrain should leave the current selection alone.
         self.clear_selection();
-        let is_player = seed_def.faction == crate::content::FactionId::Vanguard;
-        let id: &'static str = seed_def.id.as_str();
 
         // Collected first: inserting while iterating the same query borrows the
         // world both ways.
@@ -2084,6 +2487,55 @@ impl GameState {
         for entity in entities {
             let _ = self.world.despawn(entity);
         }
+        self.tracers.clear();
+        self.bursts.clear();
+        self.order_pings.clear();
+        self.audio_events.clear();
+    }
+
+    /// Queue a transient ground confirmation ping (capped to keep VFX bounded).
+    pub fn push_order_ping(&mut self, position: Vec3, color: [f32; 3]) {
+        if self.order_pings.len() < 32 {
+            self.order_pings.push(OrderPing {
+                position,
+                color,
+                age: 0.0,
+                lifetime: 0.48,
+            });
+        }
+    }
+
+    /// Queue a transient audio event for Flutter's procedural audio layer.
+    /// Throttles repeated identical weapon fire events in the same frame so
+    /// large battles sound punchy rather than clipping.
+    pub fn push_audio(&mut self, kind: &'static str, alliance: u8, heavy: bool) {
+        if self.audio_events.len() >= 32 {
+            return;
+        }
+        if kind == "weapon_fire" {
+            let same_fire = self
+                .audio_events
+                .iter()
+                .filter(|e| e.kind == "weapon_fire" && e.alliance == alliance)
+                .count();
+            if same_fire >= 2 {
+                return;
+            }
+        }
+        self.audio_events.push(AudioEvent {
+            kind,
+            alliance,
+            heavy,
+        });
+    }
+
+    /// Drain queued audio events as a JSON array for the Flutter audio synthesizer.
+    pub fn drain_audio_events_json(&mut self) -> String {
+        if self.audio_events.is_empty() {
+            return "[]".to_string();
+        }
+        let drained = std::mem::take(&mut self.audio_events);
+        serde_json::to_string(&drained).unwrap_or_else(|_| "[]".to_string())
     }
 
     pub fn despawn_selected(&mut self) {
@@ -2378,9 +2830,11 @@ impl GameState {
         struct CombatStatsSnapshot {
             hp: f32,
             max_hp: f32,
+            armor: f32,
             damage: f32,
             attack_range: f32,
             attack_cooldown: f32,
+            attack_interval: f32,
             alliance: u8,
         }
 
@@ -2422,9 +2876,11 @@ impl GameState {
                     .map(|cs| CombatStatsSnapshot {
                         hp: cs.hp,
                         max_hp: cs.max_hp,
+                        armor: cs.armor,
                         damage: cs.damage,
                         attack_range: cs.attack_range,
                         attack_cooldown: cs.attack_cooldown,
+                        attack_interval: cs.attack_interval,
                         alliance: cs.alliance,
                     });
             let resource_node =
@@ -2493,9 +2949,13 @@ impl GameState {
         struct CombatStatsSnapshot {
             hp: f32,
             max_hp: f32,
+            #[serde(default)]
+            armor: f32,
             damage: f32,
             attack_range: f32,
             attack_cooldown: f32,
+            #[serde(default)]
+            attack_interval: f32,
             alliance: u8,
         }
 
@@ -2572,10 +3032,15 @@ impl GameState {
         self.player_aether = snapshot.player_aether;
 
         for u in snapshot.units {
+            let default_facing = match u.combat_stats.as_ref().map(|c| c.alliance) {
+                Some(1 | 2) if u.speed > 0.0 => std::f32::consts::PI,
+                _ => 0.0,
+            };
             let entity = self.world.spawn((Unit {
                 position: Vec3::new(u.position[0], u.position[1], u.position[2]),
                 color: u.color,
                 speed: u.speed,
+                facing: default_facing,
             },));
 
             if u.is_selected {
@@ -2588,9 +3053,15 @@ impl GameState {
                     CombatStats {
                         hp: cs.hp,
                         max_hp: cs.max_hp,
+                        armor: cs.armor,
                         damage: cs.damage,
                         attack_range: cs.attack_range,
                         attack_cooldown: cs.attack_cooldown,
+                        attack_interval: if cs.attack_interval > 0.0 {
+                            cs.attack_interval
+                        } else {
+                            1.0
+                        },
                         alliance: cs.alliance,
                     },
                 );
@@ -2888,19 +3359,27 @@ mod tests {
         let tower =
             game.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianTower, 0.3, 0.3);
 
+        let content = crate::content::content();
+        let cmd_def = content.require("vanguard_commander");
         let cmd_stats = game.world.get::<&CombatStats>(cmd).unwrap();
-        assert_eq!(cmd_stats.hp, 160.0);
-        assert_eq!(cmd_stats.damage, 14.0);
+        assert_eq!(cmd_stats.hp, cmd_def.hp);
+        assert_eq!(cmd_stats.damage, cmd_def.damage);
+        assert_eq!(cmd_stats.armor, cmd_def.armor);
+        assert_eq!(cmd_stats.attack_interval, cmd_def.attack_cooldown);
 
+        let worker_def = content.require("vanguard_worker");
         let worker_stats = game.world.get::<&CombatStats>(worker).unwrap();
-        assert_eq!(worker_stats.hp, 60.0);
+        assert_eq!(worker_stats.hp, worker_def.hp);
 
+        let swarm_def = content.require("swarm_spawnling");
         let swarm_stats = game.world.get::<&CombatStats>(swarm).unwrap();
-        assert_eq!(swarm_stats.hp, 70.0);
+        assert_eq!(swarm_stats.hp, swarm_def.hp);
         assert_eq!(swarm_stats.alliance, 1);
 
+        let tower_def = content.require("obsidian_tower");
         let tower_stats = game.world.get::<&CombatStats>(tower).unwrap();
-        assert_eq!(tower_stats.hp, 220.0);
+        assert_eq!(tower_stats.hp, tower_def.hp);
+        assert_eq!(tower_stats.armor, tower_def.armor);
         assert_eq!(tower_stats.alliance, 2);
         let tower_unit = game.world.get::<&Unit>(tower).unwrap();
         assert_eq!(tower_unit.speed, 0.0, "Towers must be immobile");
@@ -3087,7 +3566,7 @@ mod tests {
         let defs: Vec<&'static str> = crate::content::content()
             .all()
             .iter()
-            .map(|d| d.id.as_str())
+            .map(|d| crate::content::intern_id(&d.id))
             .collect();
         assert!(defs.len() >= 10, "content table looks unexpectedly small");
 

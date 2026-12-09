@@ -9,11 +9,8 @@ class MapPayload {
   /// Not `const`: an omitted [water] has to become a correctly sized all-dry mask,
   /// and that is a runtime fill. A `const <bool>[]` default would silently
   /// serialise an empty water line and then fail to parse it back.
-  MapPayload({
-    required this.grid,
-    required this.elevation,
-    List<bool>? water,
-  }) : water = water ?? List<bool>.filled(grid.length, false);
+  MapPayload({required this.grid, required this.elevation, List<bool>? water})
+    : water = water ?? List<bool>.filled(grid.length, false);
 
   final List<bool> grid;
   final List<double> elevation;

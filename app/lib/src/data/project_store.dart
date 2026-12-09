@@ -7,6 +7,7 @@ import '../engine/game_engine.dart';
 import '../coords.dart';
 import '../errors.dart';
 import '../map_payload.dart';
+import 'authoring_models.dart';
 
 /// Project-scoped state and file IO.
 ///
@@ -328,6 +329,141 @@ class ProjectStore extends ChangeNotifier {
     final dir = Directory(targetPath);
     if (!await dir.exists()) await dir.create(recursive: true);
     await File('$targetPath/published_map.rtsmap').writeAsString(data);
+  }
+
+  // --- campaigns (.rtscampaign) ------------------------------------------
+
+  /// Saves the working campaign draft inside the active project folder.
+  Future<bool> saveCampaignDraft(CampaignDraft draft) async {
+    if (!isSupported) return false;
+    try {
+      final dir = Directory(folder);
+      if (!await dir.exists()) await dir.create(recursive: true);
+      final file = File('$folder/campaign_draft.json');
+      final encoder = const JsonEncoder.withIndent('  ');
+      await file.writeAsString(
+        encoder.convert({
+          'id': draft.id,
+          'title': draft.title,
+          'author': draft.author,
+          'version': draft.version,
+          'description': draft.description,
+          'missions': draft.missions,
+        }),
+      );
+      return true;
+    } catch (e) {
+      log('Could not save campaign draft: $e');
+      return false;
+    }
+  }
+
+  /// Loads the saved campaign draft for the active project, if present.
+  Future<CampaignDraft?> loadCampaignDraft() async {
+    if (!isSupported) return null;
+    try {
+      final file = File('$folder/campaign_draft.json');
+      if (!await file.exists()) return null;
+      final decoded = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      return CampaignDraft.fromJson(decoded);
+    } catch (e) {
+      log('Could not read campaign draft: $e');
+      return null;
+    }
+  }
+
+  /// Exports a self-contained, validated `.rtscampaign` release bundle.
+  ///
+  /// Writes to `<project>/campaigns/<id>.rtscampaign` and stages a copy into
+  /// `campaigns/<id>.rtscampaign` so standalone Game Mode discovers it right
+  /// away. Returns the written bundle path on desktop, or null on web.
+  Future<String?> writeCampaignBundle({
+    required String id,
+    required String bundleJson,
+    bool stageForStandalone = true,
+  }) async {
+    if (!isSupported) {
+      log('Campaign bundle export to disk is desktop-only.');
+      return null;
+    }
+    final safeId = MissionDraft.sanitizeId(id);
+    final projectCampaignsDir = Directory('$folder/campaigns');
+    if (!await projectCampaignsDir.exists()) {
+      await projectCampaignsDir.create(recursive: true);
+    }
+    final outFile = File('${projectCampaignsDir.path}/$safeId.rtscampaign');
+    await outFile.writeAsString(bundleJson);
+
+    if (stageForStandalone) {
+      final sharedDir = Directory('campaigns');
+      if (!await sharedDir.exists()) {
+        await sharedDir.create(recursive: true);
+      }
+      await File('${sharedDir.path}/$safeId.rtscampaign').writeAsString(bundleJson);
+    }
+    log('Released campaign bundle -> ${outFile.path} (${bundleJson.length} bytes).');
+    return outFile.path;
+  }
+
+  /// Reads raw JSON for a `.rtscampaign` file on disk.
+  Future<String?> readCampaignBundleFile(String path) async {
+    if (!isSupported) return null;
+    try {
+      final file = File(path.trim());
+      if (!await file.exists()) {
+        log('Campaign bundle not found: $path');
+        return null;
+      }
+      return await file.readAsString();
+    } catch (e) {
+      log('Could not read campaign bundle $path: $e');
+      return null;
+    }
+  }
+
+  /// Discovers `.rtscampaign` packages in `campaigns/`, `<project>/campaigns/`,
+  /// and beside the executable (for standalone packaged games).
+  Future<List<InstalledCampaignEntry>> discoverCampaignBundles() async {
+    if (!isSupported) return const [];
+    final dirs = <String>{'campaigns', '$folder/campaigns'};
+    try {
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      dirs.add('$exeDir/campaigns');
+      dirs.add('$exeDir/data/campaigns');
+    } catch (_) {}
+
+    final found = <InstalledCampaignEntry>[];
+    final seenPaths = <String>{};
+
+    for (final dirPath in dirs) {
+      final dir = Directory(dirPath);
+      if (!await dir.exists()) continue;
+      await for (final entity in dir.list()) {
+        if (entity is! File || !entity.path.endsWith('.rtscampaign')) continue;
+        final canonical = entity.absolute.path;
+        if (!seenPaths.add(canonical)) continue;
+        try {
+          final m = jsonDecode(await entity.readAsString()) as Map<String, dynamic>;
+          if (m['format'] != 'RTSCAMP1') continue;
+          final missions = m['missions'] as List<dynamic>? ?? const [];
+          found.add(
+            InstalledCampaignEntry(
+              path: entity.path,
+              id: m['id'] as String? ?? 'custom',
+              title: m['title'] as String? ?? 'Custom Campaign',
+              author: m['author'] as String? ?? '',
+              version: m['version'] as String? ?? '1.0.0',
+              missionCount: missions.length,
+              description: m['description'] as String? ?? '',
+            ),
+          );
+        } catch (_) {
+          // Skip malformed files silently during discovery.
+        }
+      }
+    }
+    found.sort((a, b) => a.title.compareTo(b.title));
+    return found;
   }
 
   void log(String message) => _sink?.call(message);

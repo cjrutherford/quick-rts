@@ -97,14 +97,20 @@ class UnitRow extends StatelessWidget {
                 decoration: BoxDecoration(color: color, shape: BoxShape.circle),
               ),
               const SizedBox(width: 8),
-              Text(
-                'Unit #$shortId',
-                style: TextStyle(
-                  fontWeight: unit.isSelected ? FontWeight.bold : FontWeight.normal,
-                  color: unit.isSelected ? Colors.white : StudioColors.textPrimary,
+              Expanded(
+                child: Text(
+                  unit.defId.isNotEmpty
+                      ? '${unit.defId.replaceAll('_', ' ')} #$shortId'
+                      : 'Unit #$shortId',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: unit.isSelected ? FontWeight.bold : FontWeight.normal,
+                    color: unit.isSelected ? Colors.white : StudioColors.textPrimary,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 6),
               Text(
                 '(${unit.x.toStringAsFixed(1)}, ${unit.y.toStringAsFixed(1)})',
                 style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),

@@ -1,0 +1,117 @@
+{
+  "format": "RTSMISSION1",
+  "id": "mission_7_shattered_causeway",
+  "name": "Mission 7: Shattered Causeway",
+  "summary": "Act II · Sapphire Sound — Escort the Aether Reactor Convoy across the narrow sea-bridge under Obsidian fire.",
+  "briefing": "CHAPTER 7 — THE SHATTERED CAUSEWAY\n\nWith the Swarm hatcheries broken, the road east leads across the Sapphire Sound—a vast inland sea bridged only by the ancient Shattered Causeway.\n\nObsidian Resonance Obelisks command the eastern landing while Swarm stragglers prowl the northern reef. Fund armored reinforcements, escort the Aether Reactor Convoy across the central sea-bridge with at least two infantry, and hold the eastern beachhead for forty-five seconds.",
+  "player": {
+    "gold": 650,
+    "aether": 220
+  },
+  "terrain": {
+    "theme": "temperate",
+    "obstacles": [],
+    "elevation_paint": [
+      { "x": 0.0, "y": 0.02, "radius": 0.24, "amount": 0.65 },
+      { "x": -0.78, "y": 0.58, "radius": 0.28, "amount": 1.25 },
+      { "x": 0.78, "y": 0.56, "radius": 0.30, "amount": 1.35 },
+      { "x": 0.74, "y": -0.62, "radius": 0.30, "amount": 1.15 }
+    ],
+    "water_paint": [
+      { "x": -0.26, "y": 0.56, "radius": 0.24, "amount": 1.0 },
+      { "x": 0.04, "y": 0.58, "radius": 0.26, "amount": 1.0 },
+      { "x": 0.34, "y": 0.56, "radius": 0.23, "amount": 1.0 },
+      { "x": -0.22, "y": -0.56, "radius": 0.24, "amount": 1.0 },
+      { "x": 0.08, "y": -0.58, "radius": 0.26, "amount": 1.0 },
+      { "x": 0.36, "y": -0.56, "radius": 0.23, "amount": 1.0 }
+    ]
+  },
+  "spawns": [
+    { "def_id": "vanguard_headquarters", "x": -0.78, "y": -0.28 },
+    { "def_id": "vanguard_barracks", "x": -0.78, "y": -0.66 },
+    { "def_id": "vanguard_refinery", "x": -0.44, "y": -0.80 },
+    { "def_id": "vanguard_paladin", "x": -0.56, "y": -0.14 },
+    { "def_id": "vanguard_tank", "x": -0.56, "y": -0.30 },
+    { "def_id": "vanguard_infantry", "x": -0.48, "y": 0.04, "count": 4, "spread": 0.08 },
+    { "def_id": "vanguard_worker", "x": -0.60, "y": -0.50, "count": 3, "spread": 0.08 },
+    { "def_id": "obsidian_sentinel", "x": 0.54, "y": 0.10, "count": 3, "spread": 0.10 },
+    { "def_id": "obsidian_warden", "x": 0.68, "y": -0.06, "count": 2, "spread": 0.10 },
+    { "def_id": "obsidian_obelisk", "x": 0.78, "y": 0.34 },
+    { "def_id": "swarm_spawnling", "x": -0.56, "y": 0.78, "count": 4, "spread": 0.11 }
+  ],
+  "resources": [
+    { "def_id": "gold_mine", "x": -0.48, "y": -0.34, "amount": 1600 },
+    { "def_id": "aether_rift", "x": -0.76, "y": 0.22, "amount": 400 }
+  ],
+  "objectives": [
+    {
+      "type": "escort",
+      "label": "Escort the Aether Reactor Convoy across the Causeway",
+      "x": 0.80,
+      "y": 0.04,
+      "escort_def": "vanguard_infantry",
+      "required": 2,
+      "capture_seconds": 15.0
+    },
+    {
+      "type": "spend",
+      "label": "Fund causeway armor support (500 gold)",
+      "gold": 500
+    },
+    {
+      "type": "survive",
+      "label": "Defend the Eastern Bridgehead (45s)",
+      "seconds": 45.0,
+      "after": "Escort the Aether Reactor Convoy across the Causeway"
+    }
+  ],
+  "triggers": [
+    {
+      "action": "message",
+      "at_second": 2,
+      "text": "[Chief Rowan] Reactor Convoy fueled! Clear the sea-bridge ahead—there's no cover out over Sapphire Sound!"
+    },
+    {
+      "action": "message",
+      "at_second": 33,
+      "text": "[Scout Lyric] Swarm raiders slipping along the northern cliffs—protect the western approach!"
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 35,
+      "label": "Northern Swarm Flank",
+      "wave": {
+        "spawns": [
+          { "def_id": "swarm_spawnling", "x": -0.62, "y": 0.76, "count": 4, "spread": 0.14 },
+          { "def_id": "swarm_ravager", "x": -0.56, "y": 0.80, "count": 1 }
+        ]
+      }
+    },
+    {
+      "action": "message",
+      "at_second": 68,
+      "text": "[Archon Kael] Seal the eastern bridgehead! Deploy an Obsidian Colossus!"
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 70,
+      "label": "Obsidian Bridgehead Counter",
+      "wave": {
+        "spawns": [
+          { "def_id": "obsidian_sentinel", "x": 0.68, "y": -0.24, "count": 3, "spread": 0.14 },
+          { "def_id": "obsidian_colossus", "x": 0.76, "y": -0.32, "count": 1 }
+        ]
+      }
+    }
+  ],
+  "requires": [
+    "mission_6_brood_basin"
+  ],
+  "escort": {
+    "def_id": "vanguard_commander",
+    "x": -0.58,
+    "y": 0.08,
+    "label": "Aether Reactor Convoy",
+    "speed_scale": 0.72
+  }
+}

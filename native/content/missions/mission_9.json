@@ -1,0 +1,111 @@
+{
+  "format": "RTSMISSION1",
+  "id": "mission_9_citadel_of_glass",
+  "name": "Mission 9: Citadel of Glass",
+  "summary": "Act III · Frostspire Glacier — Ascend the frozen alpine terraces and dismantle the Obsidian Citadel.",
+  "briefing": "CHAPTER 9 — FROSTSPIRE GLACIER\n\nDriven from the delta, High Archon Kael retreated up the frozen slopes of Mount Frostspire into the crystalline Citadel of Glass.\n\nDeep sapphire glacier lakes carve freezing chasms along the flanks, leaving a single stepped snow-ramp climbing toward the Outer Gate Sanctuary and the summit obelisk. Assemble a combined-arms siege armada of Tanks, Tech Weapons, and Solar Paladins and break Kael's stronghold.",
+  "player": {
+    "gold": 900,
+    "aether": 350
+  },
+  "terrain": {
+    "theme": "frost",
+    "obstacles": [],
+    "elevation_paint": [
+      { "x": 0.62, "y": 0.62, "radius": 0.50, "amount": 1.70 },
+      { "x": 0.20, "y": 0.20, "radius": 0.34, "amount": 0.90 },
+      { "x": -0.68, "y": 0.58, "radius": 0.34, "amount": 1.35 },
+      { "x": 0.62, "y": -0.62, "radius": 0.34, "amount": 1.30 }
+    ],
+    "water_paint": [
+      { "x": -0.22, "y": 0.62, "radius": 0.20, "amount": 1.0 },
+      { "x": -0.04, "y": 0.46, "radius": 0.15, "amount": 1.0 },
+      { "x": 0.62, "y": -0.22, "radius": 0.20, "amount": 1.0 },
+      { "x": 0.46, "y": -0.04, "radius": 0.15, "amount": 1.0 }
+    ]
+  },
+  "spawns": [
+    { "def_id": "vanguard_headquarters", "x": -0.74, "y": -0.60 },
+    { "def_id": "vanguard_barracks", "x": -0.42, "y": -0.78 },
+    { "def_id": "vanguard_refinery", "x": -0.78, "y": -0.26 },
+    { "def_id": "vanguard_supply_depot", "x": -0.82, "y": -0.84 },
+    { "def_id": "vanguard_paladin", "x": -0.52, "y": -0.42 },
+    { "def_id": "vanguard_tank", "x": -0.44, "y": -0.52, "count": 2, "spread": 0.09 },
+    { "def_id": "vanguard_tech_weapon", "x": -0.56, "y": -0.54, "count": 2, "spread": 0.08 },
+    { "def_id": "vanguard_infantry", "x": -0.36, "y": -0.34, "count": 4, "spread": 0.09 },
+    { "def_id": "vanguard_worker", "x": -0.64, "y": -0.40, "count": 4, "spread": 0.08 },
+    { "def_id": "obsidian_obelisk", "x": 0.72, "y": 0.72 },
+    { "def_id": "obsidian_tower", "x": 0.46, "y": 0.72 },
+    { "def_id": "obsidian_tower", "x": 0.72, "y": 0.46 },
+    { "def_id": "obsidian_colossus", "x": 0.56, "y": 0.56, "count": 2, "spread": 0.12 },
+    { "def_id": "obsidian_warden", "x": 0.38, "y": 0.40, "count": 3, "spread": 0.10 },
+    { "def_id": "obsidian_sentinel", "x": 0.26, "y": 0.26, "count": 4, "spread": 0.11 }
+  ],
+  "resources": [
+    { "def_id": "gold_mine", "x": -0.50, "y": -0.10, "amount": 2200 },
+    { "def_id": "gold_mine", "x": -0.12, "y": -0.62, "amount": 1800 },
+    { "def_id": "aether_rift", "x": -0.82, "y": -0.04, "amount": 600 }
+  ],
+  "objectives": [
+    {
+      "type": "spend",
+      "label": "Assemble the siege armada (1000 gold)",
+      "gold": 1000
+    },
+    {
+      "type": "reach",
+      "label": "Breach the Outer Gate Sanctuary",
+      "x": 0.22,
+      "y": 0.22,
+      "required": 4,
+      "capture_seconds": 15.0
+    },
+    {
+      "type": "eliminate",
+      "label": "Dismantle the Obsidian Citadel & Colossi",
+      "alliances": [2]
+    }
+  ],
+  "triggers": [
+    {
+      "action": "message",
+      "at_second": 2,
+      "text": "[Commander Vance] Thermal plating engaged. The Citadel of Glass sits atop Frostspire—bring heavy siege armor!"
+    },
+    {
+      "action": "message",
+      "at_second": 38,
+      "text": "[Archon Kael] Let the glacier bury your machines! Release the Citadel Sortie!"
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 42,
+      "label": "Citadel Sortie",
+      "wave": {
+        "spawns": [
+          { "def_id": "obsidian_sentinel", "x": 0.45, "y": 0.45, "count": 3, "spread": 0.14 },
+          { "def_id": "obsidian_warden", "x": 0.50, "y": 0.48, "count": 2, "spread": 0.11 }
+        ]
+      }
+    },
+    {
+      "action": "message",
+      "at_second": 83,
+      "text": "[Scout Lyric] Twin Obsidian Colossi descending from the summit—focus fire!"
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 88,
+      "label": "Inner Sanctum Guard",
+      "wave": {
+        "spawns": [
+          { "def_id": "obsidian_colossus", "x": 0.60, "y": 0.60, "count": 1 },
+          { "def_id": "obsidian_sentinel", "x": 0.55, "y": 0.55, "count": 3, "spread": 0.16 }
+        ]
+      }
+    }
+  ],
+  "requires": [
+    "mission_8_valley_of_three_banners"
+  ]
+}

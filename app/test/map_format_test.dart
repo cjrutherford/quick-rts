@@ -128,7 +128,10 @@ void main() {
       // The default has to be correctly sized. An empty list would serialise an
       // empty water line that then failed to parse -- which is exactly what a
       // const default could not have avoided.
-      final dry = MapPayload(grid: walkableWithBlocked(1, 1), elevation: flatElevations());
+      final dry = MapPayload(
+        grid: walkableWithBlocked(1, 1),
+        elevation: flatElevations(),
+      );
       expect(dry.water.length, MapGrid.cellCount);
       expect(dry.water.every((w) => !w), isTrue);
       expect(MapPayload.parse(dry.serialize()), isNotNull);
@@ -154,7 +157,8 @@ void main() {
 
     test('rejects a water line with characters other than 0 or 1', () {
       String? error;
-      final raw = '${MapPayload.header}\n${'1' * MapGrid.cellCount}\n'
+      final raw =
+          '${MapPayload.header}\n${'1' * MapGrid.cellCount}\n'
           '${elevationLine()}\n${'3' * MapGrid.cellCount}';
       expect(MapPayload.parse(raw, onError: (m) => error = m), isNull);
       expect(error, contains('Water contains'));
@@ -162,7 +166,8 @@ void main() {
 
     test('rejects a short water line', () {
       String? error;
-      final raw = '${MapPayload.header}\n${'1' * MapGrid.cellCount}\n'
+      final raw =
+          '${MapPayload.header}\n${'1' * MapGrid.cellCount}\n'
           '${elevationLine()}\n${'0' * (MapGrid.cellCount - 1)}';
       expect(MapPayload.parse(raw, onError: (m) => error = m), isNull);
       expect(error, contains('Water must be exactly'));
@@ -170,7 +175,8 @@ void main() {
 
     test('rejects a short grid', () {
       String? error;
-      final raw = '${MapPayload.header}\n${'1' * (MapGrid.cellCount - 1)}\n'
+      final raw =
+          '${MapPayload.header}\n${'1' * (MapGrid.cellCount - 1)}\n'
           '${elevationLine()}\n${'0' * MapGrid.cellCount}';
       expect(MapPayload.parse(raw, onError: (m) => error = m), isNull);
       expect(error, contains('Grid must be exactly'));
@@ -178,7 +184,8 @@ void main() {
 
     test('rejects non-numeric elevation', () {
       String? error;
-      final raw = '${MapPayload.header}\n${'1' * MapGrid.cellCount}\n'
+      final raw =
+          '${MapPayload.header}\n${'1' * MapGrid.cellCount}\n'
           '${List.filled(MapGrid.cellCount, 'nope').join(',')}\n'
           '${'0' * MapGrid.cellCount}';
       expect(MapPayload.parse(raw, onError: (m) => error = m), isNull);
@@ -187,7 +194,8 @@ void main() {
 
     test('rejects a grid containing characters other than 0 or 1', () {
       String? error;
-      final raw = '${MapPayload.header}\n${('2' * MapGrid.cellCount)}\n'
+      final raw =
+          '${MapPayload.header}\n${('2' * MapGrid.cellCount)}\n'
           '${elevationLine()}\n${'0' * MapGrid.cellCount}';
       expect(MapPayload.parse(raw, onError: (m) => error = m), isNull);
       expect(error, contains('only 0 and 1'));

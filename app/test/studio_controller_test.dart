@@ -110,6 +110,16 @@ class CountingEngine extends GameEngine {
     return m;
   }
 
+  @override
+  Future<String> contentJson() async => '{"units":[],"production":[]}';
+
+  @override
+  Future<String> activeCampaignMetaJson() async =>
+      '{"custom":false,"id":"vanguard_chronicles","title":"Vanguard Chronicles","author":"Quick-RTS","version":"0.1.0","description":"","missionCount":5}';
+
+  @override
+  Future<String> missionMarkersJson() async => '[]';
+
   // --- Slice 5 camera --------------------------------------------------
   //
   // The controller pulls the camera on every status tick and after a scenario

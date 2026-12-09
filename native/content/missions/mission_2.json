@@ -2,118 +2,43 @@
   "format": "RTSMISSION1",
   "id": "mission_2_the_long_road",
   "name": "Mission 2: The Long Road",
-  "summary": "Escort the convoy east. The Obsidian Order is awake.",
-  "briefing": "Vanguard, the Obsidian Order has woken along the eastern approach.\n\nA supply convoy has to reach the forward position. It will not defend itself and it moves slower than your infantry, so if you run ahead it will fall behind. Keep it with you.\n\nBring two infantry to the eastern marker with the convoy. The convoy arriving alone is not a delivery -- it has to be escorted.\n\nYou start with a Headquarters and a Refinery. Build a Barracks if you intend to fight the whole way; supply will stop you otherwise.",
+  "summary": "Act I · Redrock Badlands — Escort the Aether supply convoy east through the mesa canyon.",
+  "briefing": "CHAPTER 2 — REDROCK CANYON HIGHWAY\n\nWith Iron Pass holding, High Command dispatched an armored Aether supply convoy east across the sun-baked mesas of Redrock Canyon. Halfway across the desert, seismic tremors cracked the eastern cliffs—awakening violet crystalline constructs of the long-dormant Obsidian Order.\n\nThe convoy moves slower than your infantry and cannot defend itself. Escort it along the desert highway between the twin mesa walls to the eastern relay, then hold the canyon exit against their counter-picket.",
   "player": {
     "gold": 500,
     "aether": 150
   },
   "terrain": {
+    "theme": "badlands",
     "obstacles": [],
     "elevation_paint": [
-      {
-        "x": 0.0,
-        "y": 0.1,
-        "radius": 0.4,
-        "amount": 1.4
-      },
-      {
-        "x": -0.4,
-        "y": -0.5,
-        "radius": 0.25,
-        "amount": 0.6
-      },
-      {
-        "x": 0.7,
-        "y": -0.68,
-        "radius": 0.26,
-        "amount": 0.8
-      },
-      {
-        "x": -0.74,
-        "y": 0.68,
-        "radius": 0.2,
-        "amount": 0.55
-      }
+      { "x": -0.58, "y": 0.66, "radius": 0.34, "amount": 1.55 },
+      { "x": -0.05, "y": 0.68, "radius": 0.36, "amount": 1.65 },
+      { "x": 0.45, "y": 0.66, "radius": 0.34, "amount": 1.50 },
+      { "x": 0.25, "y": -0.68, "radius": 0.36, "amount": 1.55 },
+      { "x": 0.72, "y": -0.66, "radius": 0.32, "amount": 1.45 },
+      { "x": 0.05, "y": 0.28, "radius": 0.18, "amount": 0.65 }
     ],
     "water_paint": [
-      {
-        "x": 0.78,
-        "y": 0.7,
-        "radius": 0.15,
-        "amount": 1.0
-      },
-      {
-        "x": -0.85,
-        "y": 0.55,
-        "radius": 0.11,
-        "amount": 1.0
-      }
+      { "x": -0.18, "y": 0.42, "radius": 0.13, "amount": 1.0 },
+      { "x": 0.42, "y": -0.36, "radius": 0.15, "amount": 1.0 }
     ]
   },
   "spawns": [
-    {
-      "def_id": "vanguard_headquarters",
-      "x": -0.7,
-      "y": -0.5
-    },
-    {
-      "def_id": "vanguard_refinery",
-      "x": -0.85,
-      "y": -0.75
-    },
-    {
-      "def_id": "vanguard_commander",
-      "x": -0.85,
-      "y": -0.6
-    },
-    {
-      "def_id": "vanguard_infantry",
-      "x": -0.7,
-      "y": -0.6,
-      "count": 4,
-      "spread": 0.1
-    },
-    {
-      "def_id": "vanguard_worker",
-      "x": -0.8,
-      "y": -0.7,
-      "count": 2,
-      "spread": 0.08
-    },
-    {
-      "def_id": "vanguard_worker",
-      "x": -0.5,
-      "y": 0.0,
-      "count": 2,
-      "spread": 0.12
-    },
-    {
-      "def_id": "obsidian_sentinel",
-      "x": 0.7,
-      "y": 0.5,
-      "count": 3,
-      "spread": 0.15
-    },
-    {
-      "def_id": "obsidian_tower",
-      "x": 0.8,
-      "y": 0.2
-    }
+    { "def_id": "vanguard_headquarters", "x": -0.74, "y": -0.52 },
+    { "def_id": "vanguard_refinery", "x": -0.44, "y": -0.78 },
+    { "def_id": "vanguard_commander", "x": -0.56, "y": -0.40 },
+    { "def_id": "vanguard_tech_weapon", "x": -0.52, "y": -0.32 },
+    { "def_id": "vanguard_infantry", "x": -0.48, "y": -0.24, "count": 4, "spread": 0.08 },
+    { "def_id": "vanguard_worker", "x": -0.60, "y": -0.68, "count": 2, "spread": 0.07 },
+    { "def_id": "vanguard_worker", "x": -0.48, "y": -0.58, "count": 2, "spread": 0.08 },
+    { "def_id": "obsidian_sentinel", "x": 0.68, "y": 0.36, "count": 3, "spread": 0.11 },
+    { "def_id": "obsidian_tower", "x": 0.80, "y": 0.18 }
   ],
   "resources": [
-    {
-      "def_id": "gold_mine",
-      "x": -0.15,
-      "y": -0.3,
-      "amount": 1000
-    },
-    {
-      "def_id": "aether_rift",
-      "x": -0.4,
-      "y": -0.8,
-      "amount": 300
-    }
+    { "def_id": "gold_mine", "x": -0.15, "y": -0.3, "amount": 1000 },
+    { "def_id": "gold_mine", "x": 0.18, "y": -0.12, "amount": 900 },
+    { "def_id": "aether_rift", "x": -0.76, "y": -0.80, "amount": 350 }
   ],
   "objectives": [
     {
@@ -135,21 +60,25 @@
     {
       "action": "message",
       "at_second": 2,
-      "text": "Convoy rolling east."
+      "text": "[Convoy Lead] Rolling east through Redrock Canyon. Watch the sandstone mesas—strange readings ahead!"
+    },
+    {
+      "action": "message",
+      "at_second": 24,
+      "text": "[Scout Lyric] Those aren't Swarm—violet crystalline constructs just emerged from the eastern cliffs!"
+    },
+    {
+      "action": "message",
+      "at_second": 43,
+      "text": "[Archon Kael] Mortals trespass upon the sealed canyon. Dispatch an Obsidian picket to intercept."
     },
     {
       "action": "spawn_wave",
-      "at_second": 45,
+      "at_second": 50,
       "label": "Obsidian picket",
       "wave": {
         "spawns": [
-          {
-            "def_id": "obsidian_sentinel",
-            "x": 0.5,
-            "y": 0.0,
-            "count": 4,
-            "spread": 0.16
-          }
+          { "def_id": "obsidian_sentinel", "x": 0.50, "y": -0.02, "count": 3, "spread": 0.14 }
         ]
       }
     }

@@ -87,6 +87,7 @@ class _MinimapPainter extends CustomPainter {
   });
 
   final List<bool> grid;
+
   /// Per-cell RGB from the engine. See [StudioController.mapAppearance].
   final List<({int r, int g, int b})> appearance;
   final List<UnitBridge> units;

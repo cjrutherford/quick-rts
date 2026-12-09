@@ -11,6 +11,8 @@ import 'src/ui/canvas/canvas_view.dart';
 import 'src/ui/editor/command_card.dart';
 import 'src/ui/editor/inspector.dart';
 import 'src/ui/editor/left_panel.dart';
+import 'src/ui/editor/minimap.dart';
+import 'src/ui/editor/production_panel.dart';
 import 'src/ui/editor/status_bar.dart';
 import 'src/ui/editor/toolbar.dart';
 import 'src/ui/game/briefing.dart';
@@ -274,9 +276,32 @@ class _StudioViewState extends State<StudioView> {
             const SingleActivator(LogicalKeyboardKey.f4): _CentreIntent(),
             const SingleActivator(LogicalKeyboardKey.f5): _WholeMapIntent(),
             const SingleActivator(LogicalKeyboardKey.keyZ, shift: true): _ZoomOutIntent(),
+            const SingleActivator(LogicalKeyboardKey.keyZ, control: true): _UndoIntent(),
+            const SingleActivator(LogicalKeyboardKey.keyY, control: true): _RedoIntent(),
+            const SingleActivator(LogicalKeyboardKey.delete): _DeleteSelectedIntent(),
           },
           child: Actions(
             actions: {
+              _UndoIntent: CallbackAction<_UndoIntent>(
+                onInvoke: (_) {
+                  if (!_controller.isGameMode) _controller.undo();
+                  return null;
+                },
+              ),
+              _RedoIntent: CallbackAction<_RedoIntent>(
+                onInvoke: (_) {
+                  if (!_controller.isGameMode) _controller.redo();
+                  return null;
+                },
+              ),
+              _DeleteSelectedIntent: CallbackAction<_DeleteSelectedIntent>(
+                onInvoke: (_) {
+                  if (!_controller.isGameMode && _controller.selectedUnits.isNotEmpty) {
+                    _controller.despawnSelected();
+                  }
+                  return null;
+                },
+              ),
               _CancelPlacementIntent: CallbackAction<_CancelPlacementIntent>(
                 onInvoke: (_) {
                   if (_controller.isPlacingStructure) {
@@ -363,24 +388,14 @@ class _StudioViewState extends State<StudioView> {
                                 Expanded(
                                   child: Container(
                                     color: StudioColors.sunken,
-                                    alignment: Alignment.center,
-                                    child: SingleChildScrollView(
-                                      // The viewport has a fixed size, so
-                                      // scrolling it cannot reveal anything --
-                                      // but it *can* swallow the wheel, which
-                                      // made a zoom gesture also scroll the
-                                      // chrome out of view.
-                                      physics: const NeverScrollableScrollPhysics(),
-                                      child: Stack(
-                                        children: [
-                                          CanvasView(controller: _controller),
-                                          OutcomeOverlay(controller: _controller),
-                                          if (_controller.missionComplete)
-                                            MissionCompleteScreen(
-                                              controller: _controller,
-                                            ),
-                                        ],
-                                      ),
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        CanvasView(controller: _controller),
+                                        OutcomeOverlay(controller: _controller),
+                                        if (_controller.missionComplete)
+                                          MissionCompleteScreen(controller: _controller),
+                                      ],
                                     ),
                                   ),
                                 ),
@@ -389,7 +404,10 @@ class _StudioViewState extends State<StudioView> {
                               ],
                             ),
                           ),
-                          if (!_controller.isGameMode) Inspector(controller: _controller),
+                          if (!_controller.isGameMode)
+                            Inspector(controller: _controller)
+                          else
+                            _GameTacticalRail(controller: _controller),
                         ],
                       ),
                     ),
@@ -402,6 +420,63 @@ class _StudioViewState extends State<StudioView> {
       },
     );
   }
+}
+
+/// Game Mode tactical side rail: navigable minimap + live supply, structure
+/// placement, and unit production queues. Without this, entering Game Mode or
+/// Campaign Mode hid both the minimap and every build/train control.
+class _GameTacticalRail extends StatelessWidget {
+  const _GameTacticalRail({required this.controller});
+
+  final StudioController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 268,
+      decoration: const BoxDecoration(
+        color: StudioColors.panel,
+        border: Border(left: BorderSide(color: StudioColors.border)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+            decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: StudioColors.border)),
+            ),
+            child: Column(
+              children: [
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: SectionHeader('Tactical Map'),
+                ),
+                Center(child: Minimap(controller: controller)),
+              ],
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(10, 8, 10, 0),
+            child: SectionHeader('Command & Production'),
+          ),
+          Expanded(child: ProductionPanel(controller: controller)),
+        ],
+      ),
+    );
+  }
+}
+
+class _UndoIntent extends Intent {
+  const _UndoIntent();
+}
+
+class _RedoIntent extends Intent {
+  const _RedoIntent();
+}
+
+class _DeleteSelectedIntent extends Intent {
+  const _DeleteSelectedIntent();
 }
 
 /// Escape intent for backing out of structure placement.

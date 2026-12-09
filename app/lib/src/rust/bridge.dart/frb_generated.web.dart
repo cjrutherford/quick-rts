@@ -123,9 +123,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<bool> sse_decode_list_bool(SseDeserializer deserializer);
 
   @protected
-  List<BuildingState> sse_decode_list_building_state(
-    SseDeserializer deserializer,
-  );
+  List<BuildingState> sse_decode_list_building_state(SseDeserializer deserializer);
 
   @protected
   Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer);
@@ -137,9 +135,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
-  List<ProductionOption> sse_decode_list_production_option(
-    SseDeserializer deserializer,
-  );
+  List<ProductionOption> sse_decode_list_production_option(SseDeserializer deserializer);
 
   @protected
   List<QueueEntry> sse_decode_list_queue_entry(SseDeserializer deserializer);
@@ -184,10 +180,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
-  void sse_encode_AnyhowException(
-    AnyhowException self,
-    SseSerializer serializer,
-  );
+  void sse_encode_AnyhowException(AnyhowException self, SseSerializer serializer);
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
@@ -211,25 +204,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_bool(List<bool> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_building_state(
-    List<BuildingState> self,
-    SseSerializer serializer,
-  );
+  void sse_encode_list_building_state(List<BuildingState> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_prim_f_32_strict(
-    Float32List self,
-    SseSerializer serializer,
-  );
+  void sse_encode_list_prim_f_32_strict(Float32List self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_prim_u_8_strict(
-    Uint8List self,
-    SseSerializer serializer,
-  );
+  void sse_encode_list_prim_u_8_strict(Uint8List self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_production_option(
@@ -238,16 +222,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_queue_entry(
-    List<QueueEntry> self,
-    SseSerializer serializer,
-  );
+  void sse_encode_list_queue_entry(List<QueueEntry> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_unit_bridge(
-    List<UnitBridge> self,
-    SseSerializer serializer,
-  );
+  void sse_encode_list_unit_bridge(List<UnitBridge> self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer);
@@ -256,10 +234,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_placeability(Placeability self, SseSerializer serializer);
 
   @protected
-  void sse_encode_production_option(
-    ProductionOption self,
-    SseSerializer serializer,
-  );
+  void sse_encode_production_option(ProductionOption self, SseSerializer serializer);
 
   @protected
   void sse_encode_queue_entry(QueueEntry self, SseSerializer serializer);

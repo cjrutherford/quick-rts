@@ -64,6 +64,20 @@ pub enum MeshKind {
     AetherRift,
     /// The player's own kind of structure, or a fallback.
     Structure,
+    /// Crimson Swarm heavy bio-charger: horned carapace & twin slashing fore-scythes.
+    SwarmRavager,
+    /// Crimson Swarm organic hatchery: terraced volcanic brood mound & spire ring.
+    SwarmHive,
+    /// Obsidian Order crystalline warrior: faceted diamond torso & floating pylons.
+    ObsidianConstruct,
+    /// Obsidian Order obelisk tower: stepped ziggurat & levitating crystal monolith.
+    ObsidianMonolith,
+    /// Obsidian Order siege walker: broad tripod crystal frame & twin prism lances.
+    ObsidianColossus,
+    /// Environmental map prop: layered evergreen pine tree.
+    PineTree,
+    /// Environmental map prop: jagged mossy outcrop boulder cluster.
+    Boulder,
 }
 
 impl MeshKind {
@@ -86,6 +100,13 @@ impl MeshKind {
             Swarm,
             AetherRift,
             Structure,
+            SwarmRavager,
+            SwarmHive,
+            ObsidianConstruct,
+            ObsidianMonolith,
+            ObsidianColossus,
+            PineTree,
+            Boulder,
         ]
     }
 
@@ -107,6 +128,13 @@ impl MeshKind {
             Swarm => "swarm",
             AetherRift => "aether rift",
             Structure => "structure",
+            SwarmRavager => "swarm ravager",
+            SwarmHive => "swarm hive",
+            ObsidianConstruct => "obsidian construct",
+            ObsidianMonolith => "obsidian monolith",
+            ObsidianColossus => "obsidian colossus",
+            PineTree => "pine tree",
+            Boulder => "boulder",
         }
     }
 }
@@ -116,6 +144,14 @@ impl MeshKind {
 pub struct MeshBuilder {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
+    /// Texture coordinates in unit square space, per vertex.
+    ///
+    /// These address a mesh's cell in the skin atlas; see [crate::skins]. They
+    /// are per-face rather than shared across a solid's corners because the
+    /// normals here are flat-shaded per triangle: sharing a UV across an edge
+    /// where the normal flips drags the texture across that edge and smears the
+    /// skin over the silhouette.
+    pub uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
 }
 
@@ -130,45 +166,114 @@ impl MeshBuilder {
     /// dropped. They contribute nothing visible and produce a zero-length normal,
     /// which normalises to NaN and turns the whole triangle black in the shader.
     pub fn triangle(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3]) {
+        // A unit square across the face. Sloped roof triangles use this, and a
+        // square is right for them: it keeps the skin's texel density even across
+        // the slope instead of stretching it along the fall line.
+        self.uv_triangle(a, b, c, [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]);
+    }
+
+    /// A triangle whose texture coordinates are given explicitly, in unit square
+    /// space.
+    ///
+    /// Used for skinning: every primitive here is generated in code rather than
+    /// imported, so nothing else can supply UVs. Box faces get a planar
+    /// projection via [Self::box_]; roof slopes get this with an explicit square.
+    pub fn uv_triangle(
+        &mut self,
+        a: [f32; 3],
+        b: [f32; 3],
+        c: [f32; 3],
+        ua: [f32; 2],
+        ub: [f32; 2],
+        uc: [f32; 2],
+    ) {
         let normal = face_normal(a, b, c);
-        if normal.is_none() {
+        let Some(normal) = normal else {
             return;
-        }
-        let normal = normal.expect("checked above");
+        };
         let base = self.positions.len() as u32;
-        for p in [a, b, c] {
+        for (p, uv) in [(a, ua), (b, ub), (c, uc)] {
             self.positions.push(p);
             // The face normal is identical for all three vertices, which is what
             // makes the shading faceted.
             self.normals.push(normal);
+            self.uvs.push(uv);
         }
         self.indices.extend([base, base + 1, base + 2]);
     }
 
     /// An axis-aligned box. The workhorse: most shapes are boxes plus a roof.
+    ///
+    /// Each face is planar-projected onto its own pair of axes and scaled to the
+    /// box's footprint, so a skin covers every face at a consistent texel density
+    /// instead of stretching on one axis and pinching on another. The box's own
+    /// proportions are used as the aspect ratio, which keeps a wide hull from
+    /// sampling a square patch of skin.
     pub fn box_(&mut self, min: [f32; 3], max: [f32; 3]) {
         let [x0, y0, z0] = min;
         let [x1, y1, z1] = max;
+        let sx = (x1 - x0).abs().max(1e-6);
+        let sy = (y1 - y0).abs().max(1e-6);
 
         // Top, then the four sides, then the bottom. Winding is counter-clockwise
         // when viewed from outside, so the face normal points away from the box.
-        self.triangle([x0, y0, z1], [x1, y0, z1], [x1, y1, z1]);
-        self.triangle([x0, y0, z1], [x1, y1, z1], [x0, y1, z1]);
+        // `uv_rect` is in unit space; the axes chosen per face name which two
+        // world axes the projection uses.
+        self.face(
+            [x0, y0, z1],
+            [x1, y0, z1],
+            [x1, y1, z1],
+            [x0, y1, z1],
+            |p| [(p[0] - x0) / sx, (p[1] - y0) / sy],
+        );
+        self.face(
+            [x0, y1, z0],
+            [x1, y1, z0],
+            [x1, y1, z1],
+            [x0, y1, z1],
+            |p| [(p[0] - x0) / sx, (p[1] - y0) / sy],
+        );
+        self.face(
+            [x0, y0, z0],
+            [x1, y0, z0],
+            [x1, y0, z1],
+            [x0, y0, z1],
+            |p| [(p[0] - x0) / sx, (p[1] - y0) / sy],
+        );
+        self.face(
+            [x1, y0, z0],
+            [x1, y1, z0],
+            [x1, y1, z1],
+            [x1, y0, z1],
+            |p| [(p[1] - y0) / sy, (p[2] - z0) / sy],
+        );
+        self.face(
+            [x0, y0, z0],
+            [x0, y1, z0],
+            [x0, y1, z1],
+            [x0, y0, z1],
+            |p| [(p[1] - y0) / sy, (p[2] - z0) / sy],
+        );
+        self.face(
+            [x0, y0, z0],
+            [x1, y0, z0],
+            [x1, y1, z0],
+            [x0, y1, z0],
+            |p| [(p[0] - x0) / sx, (p[1] - y0) / sy],
+        );
+    }
 
-        self.triangle([x0, y1, z0], [x1, y1, z0], [x1, y1, z1]);
-        self.triangle([x0, y1, z0], [x1, y1, z1], [x0, y1, z1]);
-
-        self.triangle([x0, y0, z0], [x1, y0, z0], [x1, y0, z1]);
-        self.triangle([x0, y0, z0], [x1, y0, z1], [x0, y0, z1]);
-
-        self.triangle([x1, y0, z0], [x1, y1, z0], [x1, y1, z1]);
-        self.triangle([x1, y0, z0], [x1, y1, z1], [x1, y0, z1]);
-
-        self.triangle([x0, y0, z0], [x0, y1, z0], [x0, y1, z1]);
-        self.triangle([x0, y0, z0], [x0, y1, z1], [x0, y0, z1]);
-
-        self.triangle([x0, y0, z0], [x1, y0, z0], [x1, y1, z0]);
-        self.triangle([x0, y0, z0], [x1, y1, z0], [x0, y1, z0]);
+    /// One quad as two triangles, with UVs projected by `uv_of`.
+    ///
+    /// A quad rather than two independent triangles so the diagonal is shared:
+    /// the skin runs continuously across it instead of showing a seam where two
+    /// separately-projected halves meet.
+    fn face<F>(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3], uv_of: F)
+    where
+        F: Fn([f32; 3]) -> [f32; 2],
+    {
+        self.uv_triangle(a, b, c, uv_of(a), uv_of(b), uv_of(c));
+        self.uv_triangle(a, c, d, uv_of(a), uv_of(c), uv_of(d));
     }
 
     /// A box with a pyramid roof. Used for almost every building, because it reads
@@ -238,20 +343,95 @@ impl MeshBuilder {
 
     /// A cone: a prism whose radius shrinks to nothing at the top.
     pub fn cone(&mut self, centre: [f32; 2], radius: f32, height: f32, sides: usize) {
+        self.cone_z(centre, radius, 0.0, height, sides);
+    }
+
+    /// A cone rising from `z0` to `z1`.
+    pub fn cone_z(&mut self, centre: [f32; 2], radius: f32, z0: f32, z1: f32, sides: usize) {
         let base: Vec<[f32; 3]> = (0..sides)
             .map(|i| {
                 let a = std::f32::consts::TAU * i as f32 / sides as f32;
                 [
                     centre[0] + a.cos() * radius,
                     centre[1] + a.sin() * radius,
-                    0.0,
+                    z0,
                 ]
             })
             .collect();
-        let apex = [centre[0], centre[1], height];
+        let apex = [centre[0], centre[1], z1];
         for i in 0..sides {
             self.triangle(base[i], base[(i + 1) % sides], apex);
         }
+    }
+
+    /// A tapered polygonal frustum from `z0` (`r_bot`) to `z1` (`r_top`), with
+    /// optional phase rotation `rot` in radians for faceted crystals & armored domes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn frustum(
+        &mut self,
+        centre: [f32; 2],
+        r_bot: f32,
+        r_top: f32,
+        z0: f32,
+        z1: f32,
+        sides: usize,
+        rot: f32,
+    ) {
+        let bot: Vec<[f32; 3]> = (0..sides)
+            .map(|i| {
+                let a = rot + std::f32::consts::TAU * i as f32 / sides as f32;
+                [centre[0] + a.cos() * r_bot, centre[1] + a.sin() * r_bot, z0]
+            })
+            .collect();
+        let top: Vec<[f32; 3]> = (0..sides)
+            .map(|i| {
+                let a = rot + std::f32::consts::TAU * i as f32 / sides as f32;
+                [centre[0] + a.cos() * r_top, centre[1] + a.sin() * r_top, z1]
+            })
+            .collect();
+        for i in 0..sides {
+            let j = (i + 1) % sides;
+            let u0 = i as f32 / sides as f32;
+            let u1 = (i + 1) as f32 / sides as f32;
+            self.uv_triangle(bot[i], bot[j], top[j], [u0, 1.0], [u1, 1.0], [u1, 0.0]);
+            self.uv_triangle(bot[i], top[j], top[i], [u0, 1.0], [u1, 0.0], [u0, 0.0]);
+            if i >= 1 && i + 1 < sides {
+                self.uv_triangle(top[0], top[i], top[i + 1], [0.5, 0.0], [u0, 0.5], [u1, 0.5]);
+            }
+        }
+    }
+
+    /// A sloped trapezoidal hull/armor block tapering from `bot_min..bot_max` at `z0`
+    /// to `top_min..top_max` at `z1`. Gives tanks, bunkers, and armor plates crisp
+    /// angled bevels instead of raw rectangular bricks.
+    pub fn tapered_box(
+        &mut self,
+        bot_min: [f32; 2],
+        bot_max: [f32; 2],
+        top_min: [f32; 2],
+        top_max: [f32; 2],
+        z0: f32,
+        z1: f32,
+    ) {
+        let b00 = [bot_min[0], bot_min[1], z0];
+        let b10 = [bot_max[0], bot_min[1], z0];
+        let b11 = [bot_max[0], bot_max[1], z0];
+        let b01 = [bot_min[0], bot_max[1], z0];
+        let t00 = [top_min[0], top_min[1], z1];
+        let t10 = [top_max[0], top_min[1], z1];
+        let t11 = [top_max[0], top_max[1], z1];
+        let t01 = [top_min[0], top_max[1], z1];
+
+        let q = |m: &mut Self, a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| {
+            m.uv_triangle(a, b, c, [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]);
+            m.uv_triangle(a, c, d, [0.0, 1.0], [1.0, 0.0], [0.0, 0.0]);
+        };
+        q(self, t00, t10, t11, t01); // top
+        q(self, b00, b10, t10, t00); // south
+        q(self, b10, b11, t11, t10); // east
+        q(self, b11, b01, t01, t11); // north
+        q(self, b01, b00, t00, t01); // west
+        q(self, b00, b01, b11, b10); // bottom
     }
 
     pub fn is_empty(&self) -> bool {
@@ -264,22 +444,43 @@ impl MeshBuilder {
     /// parallel `positions`/`normals` arrays have to be walked together.
     pub fn build(self) -> (Vec<Vertex>, Vec<u32>) {
         debug_assert_eq!(self.positions.len(), self.normals.len());
+        // A UV for every vertex, or the skin lands on the wrong ones and the mesh
+        // reads as randomly coloured triangles.
+        debug_assert_eq!(self.positions.len(), self.uvs.len());
+        // Unit-square UVs, clamped. The planar projection in `box_` divides by a
+        // face's own extent, and a face built from a degenerate axis -- a
+        // zero-thickness slab, which several shapes contain -- would otherwise
+        // divide by the epsilon and run to infinity. Clamping keeps every face
+        // inside the cell, which is all the projection needs to be useful.
+        let uv = |v: [f32; 2]| [v[0].clamp(0.0, 1.0), v[1].clamp(0.0, 1.0)];
         let vertices = self
             .positions
             .iter()
             .zip(&self.normals)
-            .enumerate()
-            .map(|(i, (p, n))| Vertex {
+            .zip(&self.uvs)
+            .map(|((p, n), u)| Vertex {
                 position: *p,
                 normal: *n,
-                // A planar projection is unused by the current shader but the
-                // vertex layout requires the field, and emitting something
-                // sensible keeps the door open for texturing later.
-                tex_coords: [(i % 2) as f32, ((i / 2) % 2) as f32],
+                tex_coords: uv(*u),
             })
             .collect();
         (vertices, self.indices)
     }
+}
+
+/// The vertex array for a mesh kind, with UVs scaled into that kind's atlas cell.
+///
+/// The primitive builder works in unit square space because that is all a
+/// procedural shape knows. The cell is applied here, once, so the per-face
+/// projection in [MeshBuilder::box_] stays readable and no shape definition needs
+/// to know the atlas grid exists.
+pub fn build_at(index: usize) -> (Vec<Vertex>, Vec<u32>) {
+    let (mut vertices, indices) = build(kind_of(index)).build();
+    let (u0, v0, du, dv) = crate::skins::cell_uv(index);
+    for v in &mut vertices {
+        v.tex_coords = [u0 + v.tex_coords[0] * du, v0 + v.tex_coords[1] * dv];
+    }
+    (vertices, indices)
 }
 
 /// Normal of a triangle, or `None` if it has no area.
@@ -347,18 +548,43 @@ pub fn definition_mesh(def_id: &str) -> MeshKind {
     };
 
     if def.is_structure() {
-        return structure_mesh(def_id);
+        if def_id.contains("hive") || def_id.contains("hatchery") {
+            return MeshKind::SwarmHive;
+        }
+        if def_id.contains("obelisk") || def_id.contains("monolith") {
+            return MeshKind::ObsidianMonolith;
+        }
+        return match def.kind {
+            crate::content::UnitKindId::HeadQuarters => MeshKind::Headquarters,
+            crate::content::UnitKindId::Refinery => MeshKind::Refinery,
+            crate::content::UnitKindId::Barracks => MeshKind::Barracks,
+            crate::content::UnitKindId::SupplyDepot => MeshKind::SupplyDepot,
+            crate::content::UnitKindId::Tower => MeshKind::Tower,
+            crate::content::UnitKindId::ObsidianTower => MeshKind::ObsidianMonolith,
+            crate::content::UnitKindId::Mine => MeshKind::ResourceNode,
+            crate::content::UnitKindId::AetherRift => MeshKind::AetherRift,
+            _ => structure_mesh(def_id),
+        };
+    }
+    if def_id.contains("tank") || def_id.contains("ironclad") {
+        return MeshKind::Tank;
+    }
+    if def_id.contains("ravager") || def_id.contains("broodling") {
+        return MeshKind::SwarmRavager;
+    }
+    if def_id.contains("colossus") {
+        return MeshKind::ObsidianColossus;
     }
     match def.kind {
         crate::content::UnitKindId::Commander => MeshKind::Commander,
         crate::content::UnitKindId::Worker => MeshKind::Worker,
         crate::content::UnitKindId::Infantry => MeshKind::Infantry,
-        crate::content::UnitKindId::SwarmInfantry
-        | crate::content::UnitKindId::ObsidianSentinel => MeshKind::Swarm,
+        crate::content::UnitKindId::SwarmInfantry => MeshKind::Swarm,
+        crate::content::UnitKindId::ObsidianSentinel => MeshKind::ObsidianConstruct,
         crate::content::UnitKindId::Mine => MeshKind::ResourceNode,
         crate::content::UnitKindId::AetherRift => MeshKind::AetherRift,
-        crate::content::UnitKindId::ObsidianTower
-        | crate::content::UnitKindId::HeadQuarters
+        crate::content::UnitKindId::ObsidianTower => MeshKind::ObsidianMonolith,
+        crate::content::UnitKindId::HeadQuarters
         | crate::content::UnitKindId::Barracks
         | crate::content::UnitKindId::Refinery
         | crate::content::UnitKindId::SupplyDepot
@@ -387,6 +613,18 @@ pub fn structure_mesh(def_id: &str) -> MeshKind {
     }
 }
 
+/// The mesh kind whose atlas cell is `index`.
+///
+/// The grid is keyed on [MeshKind::all] order, and the quad holds cell 0 so the
+/// skinned kinds start at 1 -- which keeps the atlas layout in step with the
+/// renderer, where `all()` order is also the GPU mesh order.
+pub fn kind_of(index: usize) -> MeshKind {
+    MeshKind::all()
+        .get(index)
+        .copied()
+        .unwrap_or(MeshKind::Structure)
+}
+
 /// Geometry for one mesh kind, centred on the origin and sitting on `z = 0`.
 pub fn build(kind: MeshKind) -> MeshBuilder {
     let mut m = MeshBuilder::new();
@@ -401,132 +639,620 @@ pub fn build(kind: MeshKind) -> MeshBuilder {
             m.triangle([-0.5, -0.5, 0.0], [0.5, 0.5, 0.0], [-0.5, 0.5, 0.0]);
         }
 
-        // Narrow and upright: a person. Narrow footprint so infantry in a line
-        // do not merge into one blob.
+        // Armored Vanguard Marine: legs, beveled chest cuirass, shoulder pauldrons,
+        // visor helmet, power backpack, and forward-held plasma rifle (+X).
         MeshKind::Infantry => {
-            m.box_([-0.10, -0.10, 0.0], [0.10, 0.10, 0.10]);
-            m.box_([-0.13, -0.09, 0.10], [0.13, 0.09, 0.30]);
-            m.box_([-0.08, -0.08, 0.30], [0.08, 0.08, 0.38]);
+            // Boots & legs
+            m.box_([-0.08, -0.10, 0.0], [0.06, -0.02, 0.13]);
+            m.box_([-0.08, 0.02, 0.0], [0.06, 0.10, 0.13]);
+            // Tapered armored torso cuirass
+            m.tapered_box(
+                [-0.09, -0.11],
+                [0.09, 0.11],
+                [-0.11, -0.13],
+                [0.11, 0.13],
+                0.12,
+                0.30,
+            );
+            // Shoulder pauldrons
+            m.tapered_box(
+                [-0.08, -0.17],
+                [0.08, -0.11],
+                [-0.06, -0.15],
+                [0.06, -0.10],
+                0.22,
+                0.32,
+            );
+            m.tapered_box(
+                [-0.08, 0.11],
+                [0.08, 0.17],
+                [-0.06, 0.10],
+                [0.06, 0.15],
+                0.22,
+                0.32,
+            );
+            // Power backpack
+            m.box_([-0.15, -0.08, 0.14], [-0.09, 0.08, 0.29]);
+            // Visor helmet
+            m.frustum([0.0, 0.0], 0.08, 0.06, 0.30, 0.40, 6, 0.0);
+            // Forward-pointing plasma rifle (+X)
+            m.box_([0.06, -0.12, 0.18], [0.24, -0.06, 0.24]);
+            m.box_([0.22, -0.10, 0.19], [0.28, -0.07, 0.23]);
         }
 
-        // Wide, low, with a turret that is clearly a separate volume. The
-        // silhouette is the point: nothing else on the map is wide and flat.
+        // Ironclad Siege Tank: dual armored treads, sloped glacis hull, engine deck,
+        // chamfered turret, cupola, and heavy long-barrel cannon with muzzle brake (+X).
         MeshKind::Tank => {
-            m.box_([-0.30, -0.22, 0.0], [0.30, 0.22, 0.13]);
-            m.box_([-0.16, -0.14, 0.13], [0.16, 0.14, 0.29]);
-            // Barrel, pointing along +x so facing is readable at a glance.
-            m.box_([0.14, -0.045, 0.18], [0.38, 0.045, 0.25]);
-            m.box_([0.24, -0.24, 0.0], [0.34, -0.16, 0.10]);
-            m.box_([0.24, 0.16, 0.0], [0.34, 0.24, 0.10]);
-            m.box_([-0.34, -0.24, 0.0], [-0.24, 0.24, 0.10]);
+            // Left and right armored caterpillar tread pods
+            m.tapered_box(
+                [-0.34, -0.25],
+                [0.32, -0.13],
+                [-0.30, -0.23],
+                [0.28, -0.13],
+                0.0,
+                0.13,
+            );
+            m.tapered_box(
+                [-0.34, 0.13],
+                [0.32, 0.25],
+                [-0.30, 0.13],
+                [0.28, 0.23],
+                0.0,
+                0.13,
+            );
+            // Sloped central armored hull
+            m.tapered_box(
+                [-0.30, -0.15],
+                [0.30, 0.15],
+                [-0.26, -0.14],
+                [0.22, 0.14],
+                0.05,
+                0.17,
+            );
+            // Rear twin exhaust vents
+            m.box_([-0.33, -0.11, 0.08], [-0.26, -0.03, 0.16]);
+            m.box_([-0.33, 0.03, 0.08], [-0.26, 0.11, 0.16]);
+            // Beveled heavy turret + commander cupola
+            m.tapered_box(
+                [-0.16, -0.14],
+                [0.16, 0.14],
+                [-0.12, -0.11],
+                [0.12, 0.11],
+                0.17,
+                0.30,
+            );
+            m.frustum([-0.04, 0.0], 0.065, 0.05, 0.30, 0.35, 6, 0.0);
+            // Main cannon barrel + heavy muzzle brake (+X)
+            m.box_([0.12, -0.038, 0.21], [0.38, 0.038, 0.27]);
+            m.box_([0.36, -0.055, 0.195], [0.42, 0.055, 0.285]);
         }
 
-        // The tallest thing on the field, with a mast. Height is how a player
-        // finds their commander in a crowd.
+        // Vanguard Commander / Solar Paladin: heroic broad-shouldered dreadnought,
+        // twin forearm cannons, crested mantle, and soaring command banner mast.
         MeshKind::Commander => {
-            m.box_([-0.22, -0.22, 0.0], [0.22, 0.22, 0.09]);
-            m.box_([-0.16, -0.16, 0.09], [0.16, 0.16, 0.34]);
-            m.box_([-0.20, -0.20, 0.34], [0.20, 0.20, 0.40]);
-            m.box_([-0.025, -0.025, 0.40], [0.025, 0.025, 0.62]);
-            m.box_([-0.07, -0.07, 0.50], [0.07, 0.07, 0.54]);
+            // Heavy armored legs & greaves
+            m.tapered_box(
+                [-0.13, -0.18],
+                [0.13, -0.04],
+                [-0.11, -0.15],
+                [0.11, -0.04],
+                0.0,
+                0.16,
+            );
+            m.tapered_box(
+                [-0.13, 0.04],
+                [0.13, 0.18],
+                [-0.11, 0.04],
+                [0.11, 0.15],
+                0.0,
+                0.16,
+            );
+            // Broad hero chestplate & reactor core
+            m.tapered_box(
+                [-0.15, -0.18],
+                [0.16, 0.18],
+                [-0.18, -0.22],
+                [0.18, 0.22],
+                0.15,
+                0.38,
+            );
+            // Winged pauldrons
+            m.tapered_box(
+                [-0.14, -0.27],
+                [0.14, -0.18],
+                [-0.10, -0.24],
+                [0.10, -0.16],
+                0.28,
+                0.44,
+            );
+            m.tapered_box(
+                [-0.14, 0.18],
+                [0.14, 0.27],
+                [-0.10, 0.16],
+                [0.10, 0.24],
+                0.28,
+                0.44,
+            );
+            // Twin forearm cannons (+X)
+            m.box_([0.12, -0.24, 0.20], [0.30, -0.16, 0.28]);
+            m.box_([0.12, 0.16, 0.20], [0.30, 0.24, 0.28]);
+            // Crested helm
+            m.frustum([0.0, 0.0], 0.11, 0.08, 0.38, 0.49, 6, 0.0);
+            // Towering command banner mast & halo crossbar (tallest unit on the field)
+            m.box_([-0.12, -0.025, 0.38], [-0.06, 0.025, 0.68]);
+            m.box_([-0.12, -0.11, 0.56], [-0.06, 0.11, 0.61]);
+            m.cone_z([-0.09, 0.0], 0.055, 0.61, 0.72, 4);
         }
 
-        // Hunched: a low body with a load carried in front. Reads as "busy" even
-        // when stationary, which is the point of a worker.
+        // Industrial Harvester: tracked utility chassis, roll-cage cab, rear ore hopper,
+        // and front articulated mining scoop (+X).
         MeshKind::Worker => {
-            m.box_([-0.13, -0.11, 0.0], [0.13, 0.11, 0.14]);
-            m.box_([-0.09, -0.08, 0.14], [0.09, 0.08, 0.27]);
-            m.box_([0.12, -0.09, 0.10], [0.22, 0.09, 0.20]);
+            // Track pods
+            m.box_([-0.16, -0.15, 0.0], [0.14, -0.09, 0.09]);
+            m.box_([-0.16, 0.09, 0.0], [0.14, 0.15, 0.09]);
+            // Utility body & armored cab
+            m.tapered_box(
+                [-0.16, -0.11],
+                [0.12, 0.11],
+                [-0.14, -0.09],
+                [0.10, 0.09],
+                0.06,
+                0.19,
+            );
+            m.tapered_box(
+                [-0.08, -0.08],
+                [0.08, 0.08],
+                [-0.06, -0.07],
+                [0.06, 0.07],
+                0.19,
+                0.29,
+            );
+            // Rear mineral canister
+            m.frustum([-0.14, 0.0], 0.07, 0.065, 0.14, 0.26, 6, 0.0);
+            // Forward mining arms & mineral scoop (+X)
+            m.box_([0.10, -0.12, 0.08], [0.22, -0.08, 0.14]);
+            m.box_([0.10, 0.08, 0.08], [0.22, 0.12, 0.14]);
+            m.tapered_box(
+                [0.18, -0.12],
+                [0.26, 0.12],
+                [0.20, -0.10],
+                [0.28, 0.10],
+                0.05,
+                0.16,
+            );
         }
 
-        // A lidded drum on a low chassis. Obviously haulage at any zoom.
+        // Armored Supply Convoy: 6-wheel logistics hauler with twin pressurized tanks.
         MeshKind::Convoy => {
-            m.box_([-0.24, -0.16, 0.0], [0.24, 0.16, 0.08]);
-            m.cylinder([0.0, 0.0], 0.13, 0.26, 8);
-            m.box_([-0.14, -0.14, 0.26], [0.14, 0.14, 0.30]);
+            m.tapered_box(
+                [-0.28, -0.18],
+                [0.26, 0.18],
+                [-0.26, -0.16],
+                [0.24, 0.16],
+                0.0,
+                0.10,
+            );
+            // Forward armored cab
+            m.tapered_box(
+                [0.08, -0.14],
+                [0.24, 0.14],
+                [0.06, -0.12],
+                [0.20, 0.12],
+                0.10,
+                0.24,
+            );
+            // Twin pressurized cargo cylinders
+            m.frustum([-0.10, -0.08], 0.095, 0.085, 0.10, 0.29, 8, 0.0);
+            m.frustum([-0.10, 0.08], 0.095, 0.085, 0.10, 0.29, 8, 0.0);
+            m.box_([-0.18, -0.12, 0.29], [-0.02, 0.12, 0.32]);
         }
 
-        // Irregular boulder. Three overlapping lumps of differing size, so it
-        // does not read as a cylinder standing in for a rock.
+        // Rich faceted mineral vein jutting out of a rugged rock base.
         MeshKind::ResourceNode => {
-            m.pyramid([0.0, 0.0], 0.26, 0.30);
-            m.pyramid([0.13, 0.09], 0.16, 0.18);
-            m.pyramid([-0.11, -0.08], 0.14, 0.15);
-            m.pyramid([0.02, -0.15], 0.11, 0.12);
+            m.frustum([0.0, 0.0], 0.29, 0.22, 0.0, 0.09, 7, 0.2);
+            m.cone_z([0.0, 0.0], 0.18, 0.05, 0.36, 5);
+            m.cone_z([0.15, 0.08], 0.13, 0.03, 0.25, 5);
+            m.cone_z([-0.13, -0.09], 0.14, 0.03, 0.23, 5);
+            m.cone_z([0.04, -0.16], 0.11, 0.02, 0.19, 4);
+            m.cone_z([-0.11, 0.13], 0.10, 0.02, 0.20, 4);
         }
 
+        // Fortified Vanguard Command Bastion: sloped armored deck, elevated command
+        // tower, 4 reinforced corner bunkers, and twin comms arrays.
         MeshKind::Headquarters => {
-            m.box_([-0.40, -0.34, 0.0], [0.40, 0.34, 0.16]);
-            m.box_([-0.22, -0.20, 0.16], [0.22, 0.20, 0.40]);
-            m.box_([-0.26, -0.24, 0.40], [0.26, 0.24, 0.46]);
-            // Corner posts, so the footprint is legible as a compound.
+            m.tapered_box(
+                [-0.47, -0.38],
+                [0.47, 0.38],
+                [-0.42, -0.33],
+                [0.42, 0.33],
+                0.0,
+                0.16,
+            );
+            m.tapered_box(
+                [-0.26, -0.22],
+                [0.26, 0.22],
+                [-0.20, -0.17],
+                [0.20, 0.17],
+                0.16,
+                0.39,
+            );
+            m.tapered_box(
+                [-0.23, -0.19],
+                [0.23, 0.19],
+                [-0.18, -0.15],
+                [0.18, 0.15],
+                0.39,
+                0.46,
+            );
+            // Comms tower & radar dish
+            m.box_([-0.04, -0.04, 0.46], [0.04, 0.04, 0.56]);
+            m.frustum([0.0, 0.0], 0.10, 0.04, 0.52, 0.58, 6, 0.0);
+            // Four corner bastion bunkers
             for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                m.box_(
-                    [sx * 0.40 - 0.05, sy * 0.34 - 0.05, 0.16],
-                    [sx * 0.40 + 0.05, sy * 0.34 + 0.05, 0.30],
+                m.tapered_box(
+                    [sx * 0.39 - 0.08, sy * 0.31 - 0.08],
+                    [sx * 0.39 + 0.08, sy * 0.31 + 0.08],
+                    [sx * 0.39 - 0.06, sy * 0.31 - 0.06],
+                    [sx * 0.39 + 0.06, sy * 0.31 + 0.06],
+                    0.14,
+                    0.30,
                 );
             }
         }
 
+        // Industrial Ore Refinery: armored pad, twin domed silos, overhead pipe gantry,
+        // smelting smokestack, and ore intake bay.
         MeshKind::Refinery => {
-            m.box_([-0.44, -0.34, 0.0], [0.44, 0.34, 0.11]);
-            m.cylinder([-0.20, 0.02], 0.17, 0.34, 8);
-            m.cylinder([0.12, -0.10], 0.12, 0.25, 8);
-            m.box_([-0.40, 0.12, 0.11], [-0.10, 0.30, 0.20]);
-            // A pipe running off the top, which is what says "industry" rather
-            // than "storage".
-            m.box_([-0.03, -0.05, 0.34], [0.26, 0.05, 0.41]);
-            m.box_([0.21, -0.05, 0.25], [0.28, 0.05, 0.36]);
+            m.tapered_box(
+                [-0.46, -0.35],
+                [0.46, 0.35],
+                [-0.43, -0.32],
+                [0.43, 0.32],
+                0.0,
+                0.11,
+            );
+            // Primary & secondary smelting silos with domed caps
+            m.frustum([-0.20, 0.03], 0.17, 0.16, 0.11, 0.34, 8, 0.0);
+            m.frustum([-0.20, 0.03], 0.16, 0.08, 0.34, 0.40, 8, 0.0);
+            m.frustum([0.14, -0.10], 0.13, 0.12, 0.11, 0.26, 8, 0.0);
+            m.frustum([0.14, -0.10], 0.12, 0.06, 0.26, 0.31, 8, 0.0);
+            // Ore hopper & overhead pipe gantry
+            m.tapered_box(
+                [-0.40, 0.13],
+                [-0.08, 0.30],
+                [-0.36, 0.15],
+                [-0.10, 0.28],
+                0.11,
+                0.22,
+            );
+            m.box_([-0.05, -0.05, 0.33], [0.28, 0.05, 0.40]);
+            m.box_([0.22, -0.05, 0.24], [0.29, 0.05, 0.35]);
+            // Exhaust stack
+            m.frustum([0.32, 0.16], 0.055, 0.04, 0.11, 0.48, 6, 0.0);
         }
 
+        // Supply Depot: armored pad with twin beveled cargo pods, tie-down straps, and beacon.
         MeshKind::SupplyDepot => {
-            // Two stacked crates and a strap. Crates, because that is what a
-            // supply depot is: the plainest silhouette in the roster, so a
-            // player scanning their base can tell at a glance which buildings
-            // are doing work and which are just holding headroom.
-            m.box_([-0.34, -0.28, 0.0], [0.34, 0.28, 0.13]);
-            m.box_([-0.26, -0.20, 0.13], [0.26, 0.20, 0.25]);
-            // Straps, so it reads as cargo rather than as a small building.
-            m.box_([-0.36, -0.06, 0.0], [0.36, 0.02, 0.15]);
-            m.box_([-0.36, -0.30, 0.0], [0.36, -0.22, 0.15]);
+            m.tapered_box(
+                [-0.38, -0.30],
+                [0.38, 0.30],
+                [-0.35, -0.27],
+                [0.35, 0.27],
+                0.0,
+                0.08,
+            );
+            m.tapered_box(
+                [-0.30, -0.22],
+                [-0.03, 0.22],
+                [-0.27, -0.19],
+                [-0.05, 0.19],
+                0.08,
+                0.24,
+            );
+            m.tapered_box(
+                [0.03, -0.22],
+                [0.30, 0.22],
+                [0.05, -0.19],
+                [0.27, 0.19],
+                0.08,
+                0.24,
+            );
+            // Heavy cross-straps & beacon post
+            m.box_([-0.34, -0.05, 0.08], [0.34, 0.05, 0.26]);
+            m.box_([0.28, 0.20, 0.08], [0.33, 0.25, 0.31]);
         }
 
+        // Military Garrison Barracks: wide armored hangar with sloped roof ribs,
+        // central bay doors, and flank floodlight towers.
         MeshKind::Barracks => {
-            // Long and low, with a roof ridge. The only building that is wider
-            // than it is deep.
-            m.house([-0.44, -0.20, 0.0], [0.44, 0.20, 0.20], 0.14);
-            m.box_([-0.10, -0.24, 0.0], [0.10, 0.24, 0.26]);
+            m.tapered_box(
+                [-0.46, -0.24],
+                [0.46, 0.24],
+                [-0.42, -0.20],
+                [0.42, 0.20],
+                0.0,
+                0.22,
+            );
+            m.tapered_box(
+                [-0.40, -0.18],
+                [0.40, 0.18],
+                [-0.34, -0.08],
+                [0.34, 0.08],
+                0.22,
+                0.33,
+            );
+            // Central armored deploy bay
+            m.tapered_box(
+                [-0.14, -0.27],
+                [0.14, 0.27],
+                [-0.11, -0.23],
+                [0.11, 0.23],
+                0.0,
+                0.28,
+            );
+            // Roof radar mast & flank pylons
+            m.box_([0.24, -0.03, 0.30], [0.29, 0.03, 0.42]);
+            m.box_([-0.44, -0.24, 0.0], [-0.38, -0.18, 0.31]);
+            m.box_([0.38, -0.24, 0.0], [0.44, -0.18, 0.31]);
         }
 
+        // Vanguard Defense Turret Tower: reinforced octagonal pedestal, armored gun
+        // deck, twin autocannon barrels, and sensor spire.
         MeshKind::Tower => {
-            // Slim column, wide platform at the top: the classic defensive read,
-            // and unmistakable from directly above. The column runs to 0.86 --
-            // taller than the commander's mast -- so height alone identifies it as
-            // built rather than as a very tall person.
-            m.box_([-0.11, -0.11, 0.0], [0.11, 0.11, 0.70]);
-            m.box_([-0.21, -0.21, 0.70], [0.21, 0.21, 0.80]);
-            m.box_([-0.13, -0.13, 0.80], [0.13, 0.13, 0.88]);
-            m.box_([-0.05, -0.05, 0.88], [0.05, 0.05, 0.98]);
+            m.frustum([0.0, 0.0], 0.24, 0.17, 0.0, 0.18, 8, 0.0);
+            m.frustum([0.0, 0.0], 0.14, 0.11, 0.18, 0.68, 8, 0.0);
+            m.frustum([0.0, 0.0], 0.24, 0.21, 0.68, 0.80, 8, 0.0);
+            m.tapered_box(
+                [-0.14, -0.14],
+                [0.14, 0.14],
+                [-0.11, -0.11],
+                [0.11, 0.11],
+                0.80,
+                0.90,
+            );
+            // Twin autocannon barrels (+X)
+            m.box_([0.12, -0.08, 0.81], [0.30, -0.03, 0.86]);
+            m.box_([0.12, 0.03, 0.81], [0.30, 0.08, 0.86]);
+            m.cone_z([0.0, 0.0], 0.06, 0.90, 1.00, 6);
         }
 
-        // Low, broad, and front-heavy: a wedge that reads as "coming at you".
+        // Crimson Swarm Spawnling / Mite: predatory insectoid carapace, curved
+        // dorsal spine ridge, 4 angled scythe legs, and forward pincer mandibles (+X).
         MeshKind::Swarm => {
-            m.box_([-0.18, -0.18, 0.0], [0.18, 0.18, 0.09]);
-            m.box_([0.10, -0.13, 0.09], [0.26, 0.13, 0.20]);
-            m.cone([0.28, 0.0], 0.08, 0.34, 4);
-            m.box_([-0.20, -0.06, 0.09], [-0.06, 0.06, 0.26]);
+            // Segmented low carapace thorax & abdomen
+            m.tapered_box(
+                [-0.22, -0.14],
+                [0.16, 0.14],
+                [-0.16, -0.10],
+                [0.14, 0.10],
+                0.05,
+                0.18,
+            );
+            m.tapered_box(
+                [-0.26, -0.10],
+                [-0.12, 0.10],
+                [-0.22, -0.06],
+                [-0.10, 0.06],
+                0.07,
+                0.22,
+            );
+            // Dorsal bio-crest spines
+            m.cone_z([-0.06, 0.0], 0.07, 0.16, 0.30, 4);
+            m.cone_z([0.08, 0.0], 0.06, 0.15, 0.27, 4);
+            // Forward pincer mandibles (+X)
+            m.tapered_box(
+                [0.14, -0.13],
+                [0.30, -0.05],
+                [0.16, -0.10],
+                [0.32, -0.04],
+                0.04,
+                0.14,
+            );
+            m.tapered_box(
+                [0.14, 0.05],
+                [0.30, 0.13],
+                [0.16, 0.04],
+                [0.32, 0.10],
+                0.04,
+                0.14,
+            );
+            // Four splayed insectoid legs grounded at z = 0
+            for (lx, ly) in [(-0.14, -0.22), (0.06, -0.22), (-0.14, 0.22), (0.06, 0.22)] {
+                m.tapered_box(
+                    [lx - 0.04, ly - 0.04],
+                    [lx + 0.04, ly + 0.04],
+                    [lx - 0.03, ly * 0.55 - 0.03],
+                    [lx + 0.03, ly * 0.55 + 0.03],
+                    0.0,
+                    0.12,
+                );
+            }
         }
 
-        // A narrow shard, twice the height of anything else except the
-        // commander, so the objective is findable on a crowded map.
+        // Aether Rift: hexagonal containment plinth with twin jagged crystalline spires
+        // and levitating diamond shard apex.
         MeshKind::AetherRift => {
-            m.prism([0.0, 0.0], 0.26, 0.06, 6);
-            m.cone([0.0, 0.0], 0.17, 0.62, 4);
-            m.box_([-0.03, -0.03, 0.52], [0.03, 0.03, 0.74]);
+            m.frustum([0.0, 0.0], 0.30, 0.24, 0.0, 0.08, 6, 0.0);
+            m.cone_z([0.0, 0.0], 0.18, 0.06, 0.62, 6);
+            m.cone_z([0.14, 0.10], 0.09, 0.06, 0.38, 4);
+            m.cone_z([-0.14, -0.08], 0.10, 0.06, 0.42, 4);
+            // Levitating crystal crown
+            m.frustum([0.0, 0.0], 0.02, 0.08, 0.56, 0.67, 4, 0.785);
+            m.cone_z([0.0, 0.0], 0.08, 0.67, 0.78, 4);
         }
 
         MeshKind::Structure => {
-            m.house([-0.24, -0.24, 0.0], [0.24, 0.24, 0.18], 0.10);
+            m.tapered_box(
+                [-0.26, -0.26],
+                [0.26, 0.26],
+                [-0.22, -0.22],
+                [0.22, 0.22],
+                0.0,
+                0.20,
+            );
+            m.tapered_box(
+                [-0.22, -0.22],
+                [0.22, 0.22],
+                [-0.12, -0.12],
+                [0.12, 0.12],
+                0.20,
+                0.30,
+            );
+        }
+
+        // Crimson Swarm Ravager / Broodling: hulking heavy bio-charger with horned
+        // armored carapace plates and twin slashing fore-scythes (+X).
+        MeshKind::SwarmRavager => {
+            // Massive armored carapace shell
+            m.tapered_box(
+                [-0.26, -0.20],
+                [0.20, 0.20],
+                [-0.20, -0.16],
+                [0.18, 0.16],
+                0.06,
+                0.26,
+            );
+            // Armored ribbed spine plates
+            m.tapered_box(
+                [-0.22, -0.13],
+                [0.14, 0.13],
+                [-0.14, -0.08],
+                [0.10, 0.08],
+                0.24,
+                0.34,
+            );
+            m.cone_z([-0.12, 0.0], 0.09, 0.26, 0.42, 4);
+            // Horned battering crest (+X)
+            m.cone_z([0.24, 0.0], 0.11, 0.14, 0.38, 4);
+            // Twin heavy slashing fore-scythes (+X)
+            m.tapered_box(
+                [0.16, -0.22],
+                [0.36, -0.10],
+                [0.18, -0.18],
+                [0.38, -0.12],
+                0.02,
+                0.18,
+            );
+            m.tapered_box(
+                [0.16, 0.10],
+                [0.36, 0.22],
+                [0.18, 0.12],
+                [0.38, 0.18],
+                0.02,
+                0.18,
+            );
+            // Four thick bio-legs grounded at z = 0
+            for (lx, ly) in [(-0.18, -0.26), (0.08, -0.26), (-0.18, 0.26), (0.08, 0.26)] {
+                m.tapered_box(
+                    [lx - 0.06, ly - 0.05],
+                    [lx + 0.06, ly + 0.05],
+                    [lx - 0.04, ly * 0.65 - 0.04],
+                    [lx + 0.04, ly * 0.65 + 0.04],
+                    0.0,
+                    0.16,
+                );
+            }
+        }
+
+        // Crimson Swarm Brood Hatchery / Hive: organic volcanic bio-mound with ribbed
+        // carapace buttresses and jutting hive spires.
+        MeshKind::SwarmHive => {
+            m.frustum([0.0, 0.0], 0.44, 0.34, 0.0, 0.18, 7, 0.0);
+            m.frustum([0.0, 0.0], 0.34, 0.22, 0.18, 0.34, 7, 0.22);
+            // Six organic brood spires ringing the caldera
+            for i in 0..6 {
+                let a = std::f32::consts::TAU * i as f32 / 6.0;
+                let cx = a.cos() * 0.26;
+                let cy = a.sin() * 0.26;
+                m.cone_z([cx, cy], 0.10, 0.12, 0.44 + (i % 2) as f32 * 0.08, 4);
+            }
+            // Central hatchery crown
+            m.cone_z([0.0, 0.0], 0.15, 0.24, 0.56, 5);
+        }
+
+        // Obsidian Order Crystalline Warrior (Sentinel / Warden): sleek faceted diamond
+        // monolith torso, floating chevron shoulder pylons, and forward energy lance (+X).
+        MeshKind::ObsidianConstruct => {
+            // Grounded hover-plinth shadow pedestal (minimal footprint)
+            m.frustum([0.0, 0.0], 0.12, 0.04, 0.0, 0.08, 4, 0.785);
+            // Inverted diamond lower chassis -> tall faceted upper torso
+            m.frustum([0.0, 0.0], 0.06, 0.16, 0.08, 0.28, 4, 0.785);
+            m.frustum([0.0, 0.0], 0.16, 0.11, 0.28, 0.44, 4, 0.785);
+            m.cone_z([0.0, 0.0], 0.11, 0.44, 0.54, 4);
+            // Twin floating chevron shoulder pylons
+            m.frustum([0.0, -0.21], 0.04, 0.07, 0.20, 0.36, 4, 0.785);
+            m.cone_z([0.0, -0.21], 0.07, 0.36, 0.45, 4);
+            m.frustum([0.0, 0.21], 0.04, 0.07, 0.20, 0.36, 4, 0.785);
+            m.cone_z([0.0, 0.21], 0.07, 0.36, 0.45, 4);
+            // Forward crystalline prism lance (+X)
+            m.tapered_box(
+                [0.12, -0.045],
+                [0.30, 0.045],
+                [0.14, -0.02],
+                [0.34, 0.02],
+                0.24,
+                0.30,
+            );
+        }
+
+        // Obsidian Order Monolith / Guardian / Obelisk: stepped crystalline ziggurat
+        // crowned with a soaring beveled obelisk and 4 orbiting corner shards.
+        MeshKind::ObsidianMonolith => {
+            m.frustum([0.0, 0.0], 0.36, 0.28, 0.0, 0.14, 4, 0.785);
+            m.frustum([0.0, 0.0], 0.26, 0.18, 0.14, 0.26, 4, 0.785);
+            // Floating beveled central obelisk spire
+            m.frustum([0.0, 0.0], 0.09, 0.17, 0.28, 0.54, 4, 0.785);
+            m.frustum([0.0, 0.0], 0.17, 0.11, 0.54, 0.80, 4, 0.785);
+            m.cone_z([0.0, 0.0], 0.11, 0.80, 0.98, 4);
+            // Four orbiting corner prism shards
+            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let cx = sx * 0.24;
+                let cy = sy * 0.24;
+                m.frustum([cx, cy], 0.03, 0.06, 0.22, 0.44, 4, 0.785);
+                m.cone_z([cx, cy], 0.06, 0.44, 0.56, 4);
+            }
+        }
+
+        // Obsidian Order Colossus: broad tripod crystalline siege walker with elevated
+        // sanctum prism core and twin forward beam lances (+X).
+        MeshKind::ObsidianColossus => {
+            // Three splayed crystalline strider legs grounded at z = 0
+            for i in 0..3 {
+                let a = std::f32::consts::TAU * i as f32 / 3.0 + 0.52;
+                let fx = a.cos() * 0.30;
+                let fy = a.sin() * 0.30;
+                m.tapered_box(
+                    [fx - 0.06, fy - 0.06],
+                    [fx + 0.06, fy + 0.06],
+                    [fx * 0.45 - 0.05, fy * 0.45 - 0.05],
+                    [fx * 0.45 + 0.05, fy * 0.45 + 0.05],
+                    0.0,
+                    0.24,
+                );
+            }
+            // Elevated hexagonal sanctum chassis & floating crystal core
+            m.frustum([0.0, 0.0], 0.24, 0.20, 0.20, 0.36, 6, 0.0);
+            m.frustum([0.0, 0.0], 0.14, 0.18, 0.36, 0.48, 6, 0.0);
+            m.cone_z([0.0, 0.0], 0.18, 0.48, 0.60, 6);
+            // Twin forward siege prism beams (+X)
+            m.box_([0.14, -0.18, 0.26], [0.36, -0.11, 0.33]);
+            m.box_([0.14, 0.11, 0.26], [0.36, 0.18, 0.33]);
+        }
+
+        // Layered evergreen pine tree: grounded trunk + 3 offset hexagonal bough tiers.
+        MeshKind::PineTree => {
+            m.frustum([0.0, 0.0], 0.065, 0.045, 0.0, 0.24, 6, 0.0);
+            m.frustum([0.0, 0.0], 0.25, 0.08, 0.16, 0.42, 6, 0.0);
+            m.frustum([0.0, 0.0], 0.20, 0.06, 0.34, 0.60, 6, 0.52);
+            m.cone_z([0.0, 0.0], 0.14, 0.50, 0.80, 6);
+        }
+
+        // Jagged rocky outcrop / boulder cluster: interlocking faceted crags.
+        MeshKind::Boulder => {
+            m.frustum([0.0, 0.0], 0.26, 0.17, 0.0, 0.18, 6, 0.15);
+            m.frustum([0.02, -0.02], 0.17, 0.06, 0.18, 0.29, 5, 0.4);
+            m.frustum([0.15, 0.09], 0.15, 0.07, 0.0, 0.16, 5, 0.8);
+            m.frustum([-0.14, -0.08], 0.13, 0.05, 0.0, 0.13, 5, 1.3);
         }
     }
     m
@@ -535,6 +1261,70 @@ pub fn build(kind: MeshKind) -> MeshBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_vertex_has_a_uv_inside_its_atlas_cell() {
+        // A UV outside its cell either samples a neighbour's skin or clamps to an
+        // edge texel, and both read as "the art is wrong" rather than as a bug.
+        for index in 0..MeshKind::all().len() {
+            let (vertices, _) = build_at(index);
+            let (u0, v0, du, dv) = crate::skins::cell_uv(index);
+            for v in &vertices {
+                assert!(
+                    v.tex_coords[0] >= u0 - 1e-6
+                        && v.tex_coords[0] <= u0 + du + 1e-6
+                        && v.tex_coords[1] >= v0 - 1e-6
+                        && v.tex_coords[1] <= v0 + dv + 1e-6,
+                    "{} vertex uv {:?} escapes cell [{u0},{v0}] + [{du},{dv}]",
+                    kind_of(index).label(),
+                    v.tex_coords
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn different_kinds_land_in_different_cells() {
+        // The whole point of a shared atlas: two kinds must not sample the same
+        // texels, or a tank wears a worker's skin. Comparing the column alone is
+        // not enough -- cells a row apart share a column but differ in v.
+        let mut cells: Vec<(usize, [f32; 4])> = (0..MeshKind::all().len())
+            .map(|i| {
+                (i, {
+                    let (u0, v0, du, dv) = crate::skins::cell_uv(i);
+                    [u0, v0, du, dv]
+                })
+            })
+            .collect();
+        cells.sort_by(|a, b| a.1.partial_cmp(&b.1).expect("uvs are comparable"));
+        for pair in cells.windows(2) {
+            assert!(
+                pair[0].1 != pair[1].1,
+                "cells {} and {} resolve to the same rect",
+                pair[0].0,
+                pair[1].0
+            );
+        }
+    }
+
+    #[test]
+    fn a_box_face_covers_its_whole_cell() {
+        // A projection that only spans part of the unit square would shrink the
+        // skin onto one face and leave the rest untextured.
+        let mut m = MeshBuilder::new();
+        m.box_([-0.2, -0.1, 0.0], [0.2, 0.1, 0.3]);
+        let (vertices, _) = m.build();
+        let us: Vec<f32> = vertices.iter().map(|v| v.tex_coords[0]).collect();
+        let vs: Vec<f32> = vertices.iter().map(|v| v.tex_coords[1]).collect();
+        let u_lo = us.iter().cloned().fold(f32::INFINITY, f32::min);
+        let u_hi = us.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        let v_lo = vs.iter().cloned().fold(f32::INFINITY, f32::min);
+        let v_hi = vs.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        assert!((u_lo - 0.0).abs() < 1e-6, "box u does not reach 0: {u_lo}");
+        assert!((u_hi - 1.0).abs() < 1e-6, "box u does not reach 1: {u_hi}");
+        assert!((v_lo - 0.0).abs() < 1e-6, "box v does not reach 0: {v_lo}");
+        assert!(v_hi > 0.4, "box v barely spans the cell: {v_hi}");
+    }
 
     #[test]
     fn the_quad_is_flat_and_centred() {

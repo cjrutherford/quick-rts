@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 )
 
@@ -46,6 +47,20 @@ func main() {
 	case "package":
 		if len(os.Args) < 3 {
 			fmt.Println("Usage: rts package [editor|game] [linux|web]")
+			fmt.Println("       rts package campaign <path.rtscampaign> [linux|web]")
+			return
+		}
+		if os.Args[2] == "campaign" {
+			if len(os.Args) < 4 {
+				fmt.Println("Usage: rts package campaign <path.rtscampaign> [linux|web]")
+				return
+			}
+			bundlePath := os.Args[3]
+			target := "linux"
+			if len(os.Args) > 4 {
+				target = os.Args[4]
+			}
+			pkgCampaign(bundlePath, target)
 			return
 		}
 		mode := os.Args[2]
@@ -69,32 +84,39 @@ func printHelp() {
 	fmt.Println("  rts verify [linux|web|all] - Run the browser/desktop parity checks")
 	fmt.Println("  rts dev [linux|web] [editor|game] - Run in development mode")
 	fmt.Println("  rts package [editor|game] [linux|web] - Package for distribution")
+	fmt.Println("  rts package campaign <file.rtscampaign> [linux|web] - Package standalone game with custom campaign")
 	fmt.Println("  rts migrate <path>... - Upgrade .rtsmap/.rtsmission files to the current format")
 	fmt.Println("  rts release          - Stage a versioned, checksummed release")
 }
 
 func testAll() {
 	fmt.Println("=== Running Quick-RTS Test Suites ===")
+	failed := false
 	fmt.Println("[1/2] Running Native Rust Unit Tests...")
 	if err := os.Chdir("native"); err == nil {
 		if err := run("cargo", "test"); err != nil {
 			fmt.Printf("❌ Cargo test failed: %v\n", err)
+			failed = true
 		} else {
 			fmt.Println("✅ Cargo unit tests passed.")
 		}
 		os.Chdir("..")
 	}
 
-	fmt.Println("\n[2/2] Running Flutter Integration Tests...")
+	fmt.Println("\n[2/2] Running Flutter Tests...")
 	if err := os.Chdir("app"); err == nil {
-		if err := run("flutter", "test", "test/app_e2e_test.dart"); err != nil {
+		if err := run("flutter", "test"); err != nil {
 			fmt.Printf("❌ Flutter test failed: %v\n", err)
+			failed = true
 		} else {
-			fmt.Println("✅ Flutter integration tests passed.")
+			fmt.Println("✅ Flutter tests passed.")
 		}
 		os.Chdir("..")
 	}
 	fmt.Println("\n=== Test Suite Run Complete ===")
+	if failed {
+		os.Exit(1)
+	}
 }
 
 func run(name string, args ...string) error {
@@ -222,17 +244,27 @@ func stageWasm() error {
 // catches that, and it fails with a message that does not mention build
 // staleness at all.
 func buildAndInstallEngine(mode string) bool {
+	return buildEngineProfile(true)
+}
+
+func buildEngineProfile(release bool) bool {
 	if err := os.Chdir("native"); err != nil {
 		fmt.Printf("Error: %v\n", err)
 		return false
 	}
-	if err := run("cargo", "build", "--release"); err != nil {
+	cargoArgs := []string{"build"}
+	profile := "debug"
+	if release {
+		cargoArgs = append(cargoArgs, "--release")
+		profile = "release"
+	}
+	if err := run("cargo", cargoArgs...); err != nil {
 		os.Chdir("..")
 		fmt.Printf("Error: cargo build failed: %v\n", err)
 		return false
 	}
 
-	src := "target/release/libnative.so"
+	src := filepath.Join("target", profile, "libnative.so")
 	data, err := os.ReadFile(src)
 	if err != nil {
 		os.Chdir("..")
@@ -240,14 +272,19 @@ func buildAndInstallEngine(mode string) bool {
 		return false
 	}
 
-	dst := "../app/build/linux/x64/release/bundle/lib/libnative.so"
+	dst := filepath.Join("..", "app", "build", "linux", "x64", profile, "bundle", "lib", "libnative.so")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		os.Chdir("..")
+		fmt.Printf("Error: creating bundle lib directory: %v\n", err)
+		return false
+	}
 	if err := os.WriteFile(dst, data, 0o755); err != nil {
 		os.Chdir("..")
 		fmt.Printf("Error: installing engine: %v\n", err)
 		return false
 	}
 	os.Chdir("..")
-	fmt.Printf("Installed Rust engine -> %s (%d bytes)\n", dst, len(data))
+	fmt.Printf("Installed Rust engine (%s) -> %s (%d bytes)\n", profile, dst, len(data))
 	return true
 }
 
@@ -350,7 +387,7 @@ func dev(target, mode string) {
 		if !buildWasm(false) {
 			return
 		}
-	} else if !buildAndInstallEngine(mode) {
+	} else if !buildEngineProfile(false) {
 		return
 	}
 
@@ -425,4 +462,33 @@ func pkg(mode, target string) {
 		return
 	}
 	fmt.Println("\nPackaging complete. Artifacts in app/build/linux/x64/release/bundle/")
+}
+
+// pkgCampaign builds a standalone game runtime and bundles a user-authored
+// .rtscampaign package directly beside it so players can launch it out of the box.
+func pkgCampaign(bundlePath, target string) {
+	data, err := os.ReadFile(bundlePath)
+	if err != nil {
+		fmt.Printf("Error reading campaign bundle %s: %v\n", bundlePath, err)
+		os.Exit(1)
+	}
+	pkg("game", target)
+
+	name := filepath.Base(bundlePath)
+	var dstDir string
+	if target == "web" {
+		dstDir = filepath.Join("app", "build", "web", "campaigns")
+	} else {
+		dstDir = filepath.Join("app", "build", "linux", "x64", "release", "bundle", "campaigns")
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		fmt.Printf("Error creating %s: %v\n", dstDir, err)
+		os.Exit(1)
+	}
+	dst := filepath.Join(dstDir, name)
+	if err := os.WriteFile(dst, data, 0o644); err != nil {
+		fmt.Printf("Error bundling campaign into %s: %v\n", dst, err)
+		os.Exit(1)
+	}
+	fmt.Printf("✅ Bundled custom campaign -> %s (%d bytes)\n", dst, len(data))
 }

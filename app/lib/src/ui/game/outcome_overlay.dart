@@ -66,10 +66,7 @@ class OutcomeOverlay extends StatelessWidget {
                     const SizedBox(width: 10),
                   ],
                   ElevatedButton.icon(
-                    onPressed: () {
-                      controller.isPlaying = true;
-                      controller.loadScenario(controller.selectedScenario);
-                    },
+                    onPressed: controller.retryCurrentMission,
                     icon: const Icon(Icons.refresh, size: 16, color: Colors.white),
                     label: Text(
                       victory ? 'REPLAY MISSION' : 'RETRY MISSION',

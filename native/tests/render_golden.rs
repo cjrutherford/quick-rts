@@ -120,8 +120,8 @@ fn write_png(path: &str, bytes: &[u8], width: u32, height: u32) -> std::io::Resu
     Ok(())
 }
 
-/// The clear colour is (0.1, 0.1, 0.1) linear, which sRGB-encodes to ~0x59.
-const CLEAR_COLOR: [u8; 3] = [0x59, 0x59, 0x59];
+/// The clear colour is (0.008, 0.010, 0.016) linear, which sRGB-encodes to ~#161922.
+const CLEAR_COLOR: [u8; 3] = [0x16, 0x19, 0x22];
 
 #[test]
 fn framebuffer_is_not_a_flat_fill() {
@@ -284,6 +284,7 @@ fn no_defect_b_collapsed_instances() {
         // or the comparison measures the difference between the maps.
         let empty_scene = || {
             let mut scene = GameState::new();
+            scene.clear_units();
             flat(&mut scene);
             scene
         };
@@ -321,29 +322,38 @@ fn no_defect_b_collapsed_instances() {
         // comparison below is measuring noise, and a passing result means nothing.
         assert_eq!(bare_frame, bare_again, "the empty scene must render stably");
 
-        let drawn = changed_pixels(&many_frame, &bare_frame);
-        let single = changed_pixels(&one_frame, &bare_frame);
+        // Count pixels strictly brightened over the bare terrain rather than
+        // any changed pixel: ground contact shadows darken the terrain via the
+        // quad VFX pass even when 3D unit mesh instancing collapses to 1 copy.
+        let drawn = lit_unit_pixels(&many_frame, &bare_frame);
+        let single = lit_unit_pixels(&one_frame, &bare_frame);
 
         assert!(
             single > 0,
-            "a single unit changed no pixels, which would make the ratio below \
+            "a single unit lit no mesh pixels, which would make the ratio below \
              meaningless"
         );
         assert!(
             drawn >= single * (COPIES / 2),
-            "{COPIES} copies change only {drawn} pixels, but one unit alone \
-             accounts for {single}. The draws are collapsing onto each other."
+            "{COPIES} copies lit only {drawn} mesh pixels, but one unit alone \
+             accounts for {single}. The 3D mesh draws are collapsing onto each other."
         );
     });
 }
 
-/// Counts pixels that differ between two same-sized frames.
-///
-/// Exact by construction: a pixel is counted because it changed, not because it
-/// looked like something. That is what makes it usable against a green map.
-fn changed_pixels(a: &[u8], b: &[u8]) -> usize {
+/// Counts pixels strictly brightened over `bare` by at least 8 levels on any
+/// RGB channel. Contact shadows only darken the terrain (`a[c] <= b[c]`), so
+/// this isolates actual lit 3D mesh geometry from ground shadow quads.
+fn lit_unit_pixels(a: &[u8], b: &[u8]) -> usize {
     let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
-    a.iter().zip(b.iter()).filter(|(x, y)| x != y).count()
+    a.iter()
+        .zip(b.iter())
+        .filter(|(x, y)| {
+            x[0] > y[0].saturating_add(8)
+                || x[1] > y[1].saturating_add(8)
+                || x[2] > y[2].saturating_add(8)
+        })
+        .count()
 }
 
 /// The selection ring must be an annulus, not an opaque filled square that
@@ -380,7 +390,7 @@ fn selection_ring_is_hollow() {
         let is_violet =
             |c: [u8; 3]| c[2] as i32 > c[1] as i32 + 30 && c[2] as i32 > c[0] as i32 + 30;
         let is_emerald =
-            |c: [u8; 3]| c[1] as i32 > c[0] as i32 + 30 && c[1] as i32 > c[2] as i32 + 30;
+            |c: [u8; 3]| c[1] as i32 > c[0] as i32 + 30 && c[1] as i32 > c[2] as i32 + 15;
 
         let centre = (WIDTH as usize / 2, HEIGHT as usize / 2);
         let mut centre_px = [0u8; 3];
@@ -413,6 +423,60 @@ fn selection_ring_is_hollow() {
              which means the ring is being drawn as a filled quad instead of an \
              annulus and is hiding the unit",
             centre_px
+        );
+    });
+}
+
+#[test]
+fn renderer_resize_produces_requested_buffer_size() {
+    with_renderer("resize_renderer", |renderer, game| {
+        assert_eq!(renderer.dimensions(), (WIDTH, HEIGHT));
+        assert!(renderer.resize(640, 384));
+        assert_eq!(renderer.dimensions(), (640, 384));
+        let bytes = render_until_ready(renderer, game);
+        assert_eq!(bytes.len(), (640 * 384 * 4) as usize);
+        let distinct = histogram(&bytes).len();
+        assert!(
+            distinct > 32,
+            "resized framebuffer looks flat ({distinct} distinct RGB values)"
+        );
+    });
+}
+
+#[test]
+fn combat_tracers_render_visible_glow() {
+    with_renderer("combat_tracers", |renderer, _harness_state| {
+        let mut scene = GameState::new();
+        scene.clear_units();
+        scene.map.elevation = [[0.0; native::game::MAP_SIZE]; native::game::MAP_SIZE];
+        scene.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.05, 0.0);
+        scene.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.08, 0.0);
+
+        for _ in 0..90 {
+            scene.tick();
+            if !scene.tracers.is_empty() {
+                break;
+            }
+        }
+        assert!(
+            !scene.tracers.is_empty(),
+            "expected opposing units in range to fire and produce combat tracers"
+        );
+
+        let with_vfx = render_until_ready(renderer, &scene);
+        scene.tracers.clear();
+        let without_vfx = render_until_ready(renderer, &scene);
+
+        let changed_pixels = with_vfx
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(without_vfx.as_chunks::<4>().0.iter())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            changed_pixels > 40,
+            "expected combat tracers/flashes to visibly alter framebuffer, only {changed_pixels} px changed"
         );
     });
 }

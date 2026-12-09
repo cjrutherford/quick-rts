@@ -5,6 +5,7 @@ import '../../state/studio_controller.dart';
 import '../shared.dart';
 import 'controls.dart';
 import 'minimap.dart';
+import 'unit_palette.dart';
 
 /// Map tools, scenario selection, scene IO and publishing.
 ///
@@ -82,6 +83,9 @@ class _MapOperationsTabState extends State<MapOperationsTab> {
               ),
             ],
           ),
+
+          const SizedBox(height: 16),
+          UnitPalette(controller: c),
 
           const SizedBox(height: 16),
           const SectionHeader('Scenario'),

@@ -258,18 +258,10 @@ pub fn load_scenario(scenario_name: String) -> bool {
 
 #[wasm_bindgen(js_name = loadCampaignMission)]
 pub fn load_campaign_mission(mission_index: u32) -> bool {
-    if mission_index > 2 {
-        log::error!(
-            "load_campaign_mission: index {} out of range",
-            mission_index
-        );
-        return false;
-    }
     GAME_STATE
         .write()
         .unwrap()
-        .load_campaign_mission(mission_index as usize);
-    true
+        .load_campaign_mission(mission_index as usize)
 }
 
 /// Per-cell terrain colours. Mirrors `api::appearance_grid_json` so the two
@@ -350,6 +342,7 @@ pub fn get_unit_list_json() -> String {
         gold_remaining: u32,
         resource_type: u32,
         resource_remaining: u32,
+        def_id: String,
     }
 
     let game = GAME_STATE.read().unwrap();
@@ -379,6 +372,12 @@ pub fn get_unit_list_json() -> String {
             alliance = if resource_type == 2 { 4 } else { 3 };
         }
 
+        let def_id = game
+            .world
+            .get::<&crate::game::DefinitionRef>(id)
+            .map(|d| d.0.to_string())
+            .unwrap_or_default();
+
         out.push(UnitOut {
             id: id.to_bits().get(),
             x: unit.position.x,
@@ -394,6 +393,7 @@ pub fn get_unit_list_json() -> String {
             gold_remaining,
             resource_type,
             resource_remaining,
+            def_id,
         });
     }
 
@@ -484,6 +484,24 @@ pub fn create_renderer(width: u32, height: u32) -> bool {
             });
         }
         already
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (width, height);
+        false
+    }
+}
+
+#[wasm_bindgen(js_name = resizeRenderer)]
+pub fn resize_renderer(width: u32, height: u32) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        BROWSER_RENDERER.with(|r| {
+            r.borrow()
+                .as_ref()
+                .map(|renderer| renderer.resize(width, height))
+                .unwrap_or(false)
+        })
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -1182,11 +1200,15 @@ pub fn get_buildings_json() -> String {
     let table = crate::content::content();
     let mut out = Vec::new();
     for (entity, building) in game.world.query::<&crate::economy::Building>().iter() {
-        let (hp, max_hp) = game
+        let Some((hp, max_hp)) = game
             .world
             .get::<&crate::game::CombatStats>(entity)
+            .ok()
+            .filter(|s| s.alliance == crate::game::PLAYER_ALLIANCE)
             .map(|s| (s.hp, s.max_hp))
-            .unwrap_or((0.0, 0.0));
+        else {
+            continue;
+        };
         out.push(serde_json::json!({
             "entityBits": hex_bits(entity.to_bits().get()),
             "defId": building.def_id,
@@ -1434,6 +1456,8 @@ pub fn get_mission_list_json() -> String {
                     .map(crate::missions::objective_label)
                     .collect::<Vec<String>>(),
                 "requires": m.requires.clone(),
+                "theme": m.terrain.theme.as_str(),
+                "region": m.terrain.theme.display_name(),
                 "seconds": m.objectives.iter().map(|o| match o {
                     crate::missions::Objective::Survive { seconds, .. }
                     | crate::missions::Objective::HoldZone { seconds, .. } => *seconds,
@@ -1490,4 +1514,142 @@ pub fn take_mission_message() -> String {
         return String::new();
     };
     rt.last_message.take().unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
+// Authoring & Publishing Platform API — mirrors `api.rs`.
+// ---------------------------------------------------------------------------
+
+#[wasm_bindgen(js_name = spawnUnitByDefId)]
+pub fn spawn_unit_by_def_id(def_id: String, x: f32, y: f32) -> String {
+    let mut game = GAME_STATE.write().unwrap();
+    match game.spawn_by_def_id(&def_id, x, y) {
+        Ok(_) => String::new(),
+        Err(e) => e,
+    }
+}
+
+#[wasm_bindgen(js_name = selectAnyAt)]
+pub fn select_any_at(x: f32, y: f32) {
+    GAME_STATE.write().unwrap().select_any_at(x, y);
+}
+
+#[wasm_bindgen(js_name = selectAnyArea)]
+pub fn select_any_area(x1: f32, y1: f32, x2: f32, y2: f32) {
+    GAME_STATE.write().unwrap().select_any_area(x1, y1, x2, y2);
+}
+
+#[wasm_bindgen(js_name = getContentJson)]
+pub fn get_content_json() -> String {
+    crate::content::content_json()
+}
+
+#[wasm_bindgen(js_name = upsertUnitDefinitionJson)]
+pub fn upsert_unit_definition_json(unit_json: String) -> String {
+    match crate::content::upsert_unit_json(&unit_json) {
+        Ok(()) => String::new(),
+        Err(e) => e,
+    }
+}
+
+#[wasm_bindgen(js_name = deleteUnitDefinition)]
+pub fn delete_unit_definition(def_id: String) -> String {
+    match crate::content::delete_unit_by_id(&def_id) {
+        Ok(()) => String::new(),
+        Err(e) => e,
+    }
+}
+
+#[wasm_bindgen(js_name = setProductionRulesJson)]
+pub fn set_production_rules_json(rules_json: String) -> String {
+    match crate::content::set_production_rules_json(&rules_json) {
+        Ok(()) => String::new(),
+        Err(e) => e,
+    }
+}
+
+#[wasm_bindgen(js_name = resetContentDefaults)]
+pub fn reset_content_defaults() {
+    crate::content::reset_content_defaults();
+}
+
+#[wasm_bindgen(js_name = exportCurrentMissionJson)]
+pub fn export_current_mission_json(meta_json: String) -> String {
+    let meta: crate::missions::MissionExportMeta = match serde_json::from_str(&meta_json) {
+        Ok(m) => m,
+        Err(e) => {
+            return serde_json::json!({ "ok": false, "error": format!("invalid mission metadata: {e}") })
+                .to_string();
+        }
+    };
+    let mission = GAME_STATE.read().unwrap().export_current_mission(meta);
+    if let Err(e) = crate::missions::validate(&mission) {
+        return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string();
+    }
+    match serde_json::to_string_pretty(&mission) {
+        Ok(data) => serde_json::json!({ "ok": true, "data": data }).to_string(),
+        Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+    }
+}
+
+#[wasm_bindgen(js_name = playtestMissionJson)]
+pub fn playtest_mission_json(mission_json: String) -> String {
+    let mission = match crate::missions::validate_mission_str(&mission_json) {
+        Ok(m) => m,
+        Err(e) => {
+            return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string();
+        }
+    };
+    let mut game = GAME_STATE.write().unwrap();
+    if let Err(e) = game.load_mission_file(&mission) {
+        return serde_json::json!({ "ok": false, "error": e }).to_string();
+    }
+    serde_json::json!({
+        "ok": true,
+        "id": mission.id,
+        "name": mission.name,
+        "objectives": objectives_json(&game),
+    })
+    .to_string()
+}
+
+#[wasm_bindgen(js_name = installCampaignJson)]
+pub fn install_campaign_json(campaign_json: String) -> String {
+    let pkg: crate::missions::CampaignPackage = match serde_json::from_str(&campaign_json) {
+        Ok(p) => p,
+        Err(e) => return format!("invalid campaign bundle JSON: {e}"),
+    };
+    match crate::missions::catalogue().install_campaign_package(pkg) {
+        Ok(()) => String::new(),
+        Err(e) => e.to_string(),
+    }
+}
+
+#[wasm_bindgen(js_name = resetCampaignToDefault)]
+pub fn reset_campaign_to_default() {
+    crate::missions::catalogue().clear_custom_campaign();
+}
+
+#[wasm_bindgen(js_name = getActiveCampaignMetaJson)]
+pub fn get_active_campaign_meta_json() -> String {
+    crate::missions::catalogue().active_campaign_meta_json()
+}
+
+#[wasm_bindgen(js_name = getMissionMarkersJson)]
+pub fn get_mission_markers_json() -> String {
+    GAME_STATE.read().unwrap().active_mission_markers_json()
+}
+
+#[wasm_bindgen(js_name = getMissionDocumentJson)]
+pub fn get_mission_document_json(index: u32) -> String {
+    let all = crate::missions::catalogue().all();
+    match all.get(index as usize) {
+        Some(m) => serde_json::to_string_pretty(m).unwrap_or_default(),
+        None => String::new(),
+    }
+}
+
+#[wasm_bindgen(js_name = drainAudioEventsJson)]
+pub fn drain_audio_events_json() -> String {
+    GAME_STATE.write().unwrap().drain_audio_events_json()
 }

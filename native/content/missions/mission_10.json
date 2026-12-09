@@ -1,0 +1,136 @@
+{
+  "format": "RTSMISSION1",
+  "id": "mission_10_crown_of_ashvale",
+  "name": "Mission 10: Crown of Ashvale",
+  "summary": "Grand Finale · Ashvale Volcanic Caldera — Seize the molten-ringed Aether Crown and end the three-faction war.",
+  "briefing": "CHAPTER 10 — THE CROWN OF ASHVALE (GRAND FINALE)\n\nThis is the final hour of the Vanguard Chronicles. The surviving Crimson Swarm Hive-Lords in the northwest and the Obsidian Grand Conclave in the northeast have converged upon the smoldering volcanic caldera of Ashvale.\n\nMolten lava lakes ring the elevated Aether Crown at the heart of the caldera. Commit your full war treasury, seize and hold the Crown for ninety seconds, and vanquish both rival empires to forge a lasting peace.",
+  "player": {
+    "gold": 1100,
+    "aether": 450
+  },
+  "terrain": {
+    "theme": "ashlands",
+    "obstacles": [],
+    "elevation_paint": [
+      { "x": 0.0, "y": 0.0, "radius": 0.40, "amount": 1.30 },
+      { "x": -0.72, "y": 0.72, "radius": 0.36, "amount": 1.60 },
+      { "x": 0.72, "y": 0.72, "radius": 0.36, "amount": 1.60 },
+      { "x": -0.74, "y": -0.72, "radius": 0.30, "amount": 0.90 },
+      { "x": 0.74, "y": -0.72, "radius": 0.30, "amount": 1.00 }
+    ],
+    "water_paint": [
+      { "x": 0.0, "y": 0.72, "radius": 0.22, "amount": 1.0 },
+      { "x": -0.74, "y": 0.04, "radius": 0.19, "amount": 1.0 },
+      { "x": 0.74, "y": 0.04, "radius": 0.19, "amount": 1.0 }
+    ]
+  },
+  "spawns": [
+    { "def_id": "vanguard_headquarters", "x": -0.04, "y": -0.78 },
+    { "def_id": "vanguard_barracks", "x": -0.36, "y": -0.78 },
+    { "def_id": "vanguard_refinery", "x": 0.28, "y": -0.78 },
+    { "def_id": "vanguard_supply_depot", "x": -0.64, "y": -0.80 },
+    { "def_id": "vanguard_tower", "x": -0.28, "y": -0.50 },
+    { "def_id": "vanguard_tower", "x": 0.24, "y": -0.50 },
+    { "def_id": "vanguard_commander", "x": -0.08, "y": -0.56 },
+    { "def_id": "vanguard_paladin", "x": 0.08, "y": -0.56 },
+    { "def_id": "vanguard_tank", "x": -0.18, "y": -0.62, "count": 2, "spread": 0.09 },
+    { "def_id": "vanguard_tech_weapon", "x": 0.16, "y": -0.62, "count": 2, "spread": 0.09 },
+    { "def_id": "vanguard_infantry", "x": 0.0, "y": -0.44, "count": 5, "spread": 0.10 },
+    { "def_id": "vanguard_worker", "x": 0.14, "y": -0.72, "count": 4, "spread": 0.08 },
+    { "def_id": "swarm_hive", "x": -0.72, "y": 0.72 },
+    { "def_id": "swarm_ravager", "x": -0.54, "y": 0.56, "count": 3, "spread": 0.11 },
+    { "def_id": "swarm_broodling", "x": -0.44, "y": 0.44, "count": 4, "spread": 0.12 },
+    { "def_id": "obsidian_obelisk", "x": 0.72, "y": 0.72 },
+    { "def_id": "obsidian_colossus", "x": 0.54, "y": 0.56, "count": 2, "spread": 0.11 },
+    { "def_id": "obsidian_warden", "x": 0.44, "y": 0.44, "count": 3, "spread": 0.11 }
+  ],
+  "resources": [
+    { "def_id": "gold_mine", "x": 0.50, "y": -0.64, "amount": 2500 },
+    { "def_id": "gold_mine", "x": -0.50, "y": -0.54, "amount": 2200 },
+    { "def_id": "aether_rift", "x": 0.0, "y": 0.0, "amount": 800 },
+    { "def_id": "aether_rift", "x": 0.66, "y": -0.78, "amount": 500 }
+  ],
+  "objectives": [
+    {
+      "type": "hold_zone",
+      "label": "Seize and hold the Aether Crown (90s)",
+      "zone": {
+        "x0": -0.35,
+        "y0": -0.35,
+        "x1": 0.35,
+        "y1": 0.35
+      },
+      "seconds": 90.0
+    },
+    {
+      "type": "spend",
+      "label": "Commit 1200 gold to the final offensive",
+      "gold": 1200
+    },
+    {
+      "type": "eliminate",
+      "label": "Vanquish the Crimson Swarm & Obsidian Conclave",
+      "alliances": [1, 2]
+    }
+  ],
+  "triggers": [
+    {
+      "action": "message",
+      "at_second": 2,
+      "text": "[Commander Vance] All divisions, this is it—the Crown of Ashvale. End this war today!"
+    },
+    {
+      "action": "message",
+      "at_second": 26,
+      "text": "[Brood-Seer] The caldera burns! Swarm Apex—devour the plateau!"
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 30,
+      "label": "Swarm Apex Surge",
+      "wave": {
+        "spawns": [
+          { "def_id": "swarm_spawnling", "x": -0.55, "y": 0.58, "count": 6, "spread": 0.20 },
+          { "def_id": "swarm_ravager", "x": -0.58, "y": 0.60, "count": 2, "spread": 0.13 }
+        ]
+      }
+    },
+    {
+      "action": "message",
+      "at_second": 53,
+      "text": "[Archon Kael] The Crown shall not fall to flesh or steel. Grand Conclave—march!"
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 60,
+      "label": "Obsidian Conclave Lance",
+      "wave": {
+        "spawns": [
+          { "def_id": "obsidian_sentinel", "x": 0.56, "y": 0.58, "count": 4, "spread": 0.16 },
+          { "def_id": "obsidian_colossus", "x": 0.60, "y": 0.62, "count": 1 }
+        ]
+      }
+    },
+    {
+      "action": "message",
+      "at_second": 86,
+      "text": "[Chief Rowan] Final convergence—both armies hurling everything they have onto the Crown!"
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 92,
+      "label": "Final Convergence",
+      "wave": {
+        "spawns": [
+          { "def_id": "swarm_ravager", "x": -0.50, "y": 0.55, "count": 2, "spread": 0.16 },
+          { "def_id": "swarm_mite", "x": -0.45, "y": 0.45, "count": 6, "spread": 0.20 },
+          { "def_id": "obsidian_warden", "x": 0.50, "y": 0.55, "count": 2, "spread": 0.14 },
+          { "def_id": "obsidian_colossus", "x": 0.55, "y": 0.55, "count": 1 }
+        ]
+      }
+    }
+  ],
+  "requires": [
+    "mission_9_citadel_of_glass"
+  ]
+}

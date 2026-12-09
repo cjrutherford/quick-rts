@@ -2,147 +2,82 @@
   "format": "RTSMISSION1",
   "id": "mission_4_obsidian_spire",
   "name": "Mission 4: Obsidian Spire",
-  "summary": "Destroy the Guardian and everything it commands.",
-  "briefing": "Vanguard, the Obsidian Order has built a spire on the plateau. Its Guardian\nwill not stop spawning defenders.\n\nTake the Guardian down. Everything it commands dies with it.",
+  "summary": "Act I · Basalt Wastes — Cross the amethyst chasm moat and dismantle the awakened Obsidian Spire.",
+  "briefing": "CHAPTER 4 — AMETHYST BASALT WASTES\n\nTelemetry from Redrock Canyon traced the Obsidian signal straight into the volcanic Basalt Wastes. Towering atop a stepped northeast plateau, an ancient Obsidian Spire is pulsing with Aether resonance, waking dormant sentinels across the province.\n\nA crescent moat of glowing arcane chasm-water shields the Spire, leaving only a central basalt bridge open. Seize the staging plateau, build up your strike force, and shatter the Spire.",
   "player": {
     "gold": 600,
     "aether": 250
   },
   "terrain": {
+    "theme": "obsidian",
     "obstacles": [],
     "elevation_paint": [
-      {
-        "x": 0.0,
-        "y": 0.0,
-        "radius": 0.5,
-        "amount": 1.6
-      },
-      {
-        "x": -0.5,
-        "y": 0.4,
-        "radius": 0.3,
-        "amount": 0.9
-      },
-      {
-        "x": -0.74,
-        "y": 0.7,
-        "radius": 0.26,
-        "amount": 0.9
-      },
-      {
-        "x": 0.7,
-        "y": -0.7,
-        "radius": 0.22,
-        "amount": 0.65
-      }
+      { "x": 0.62, "y": 0.62, "radius": 0.46, "amount": 1.65 },
+      { "x": 0.05, "y": 0.05, "radius": 0.28, "amount": 0.80 },
+      { "x": -0.68, "y": 0.62, "radius": 0.32, "amount": 1.35 },
+      { "x": 0.64, "y": -0.64, "radius": 0.32, "amount": 1.30 }
     ],
     "water_paint": [
-      {
-        "x": 0.82,
-        "y": 0.78,
-        "radius": 0.15,
-        "amount": 1.0
-      },
-      {
-        "x": -0.8,
-        "y": 0.7,
-        "radius": 0.12,
-        "amount": 1.0
-      }
+      { "x": -0.05, "y": 0.62, "radius": 0.18, "amount": 1.0 },
+      { "x": 0.14, "y": 0.44, "radius": 0.15, "amount": 1.0 },
+      { "x": 0.44, "y": 0.14, "radius": 0.15, "amount": 1.0 },
+      { "x": 0.62, "y": -0.05, "radius": 0.18, "amount": 1.0 }
     ]
   },
   "spawns": [
-    {
-      "def_id": "vanguard_headquarters",
-      "x": -0.75,
-      "y": -0.55
-    },
-    {
-      "def_id": "vanguard_refinery",
-      "x": -0.9,
-      "y": -0.3
-    },
-    {
-      "def_id": "vanguard_commander",
-      "x": -0.8,
-      "y": -0.7
-    },
-    {
-      "def_id": "vanguard_infantry",
-      "x": -0.65,
-      "y": -0.65,
-      "count": 5,
-      "spread": 0.12
-    },
-    {
-      "def_id": "vanguard_worker",
-      "x": -0.85,
-      "y": -0.5,
-      "count": 2,
-      "spread": 0.08
-    },
-    {
-      "def_id": "obsidian_tower",
-      "x": 0.65,
-      "y": 0.65,
-      "count": 2,
-      "spread": 0.18
-    },
-    {
-      "def_id": "obsidian_sentinel",
-      "x": 0.5,
-      "y": 0.4,
-      "count": 4,
-      "spread": 0.15
-    }
+    { "def_id": "vanguard_headquarters", "x": -0.74, "y": -0.58 },
+    { "def_id": "vanguard_barracks", "x": -0.76, "y": -0.28 },
+    { "def_id": "vanguard_refinery", "x": -0.44, "y": -0.80 },
+    { "def_id": "vanguard_commander", "x": -0.56, "y": -0.48 },
+    { "def_id": "vanguard_infantry", "x": -0.44, "y": -0.40, "count": 5, "spread": 0.09 },
+    { "def_id": "vanguard_worker", "x": -0.60, "y": -0.72, "count": 2, "spread": 0.07 },
+    { "def_id": "obsidian_tower", "x": 0.72, "y": 0.70, "count": 2, "spread": 0.16 },
+    { "def_id": "obsidian_sentinel", "x": 0.56, "y": 0.48, "count": 4, "spread": 0.11 }
   ],
   "resources": [
-    {
-      "def_id": "gold_mine",
-      "x": -0.3,
-      "y": -0.15,
-      "amount": 1400
-    },
-    {
-      "def_id": "aether_rift",
-      "x": -0.45,
-      "y": -0.85,
-      "amount": 400
-    }
+    { "def_id": "gold_mine", "x": -0.30, "y": -0.18, "amount": 1400 },
+    { "def_id": "gold_mine", "x": 0.15, "y": -0.55, "amount": 1200 },
+    { "def_id": "aether_rift", "x": -0.78, "y": -0.82, "amount": 400 }
   ],
   "objectives": [
     {
+      "type": "reach",
+      "label": "Seize the Plateau Staging Point",
+      "x": 0.05,
+      "y": 0.05,
+      "required": 3,
+      "capture_seconds": 10.0
+    },
+    {
+      "type": "spend",
+      "label": "Field heavy strike forces (400 gold)",
+      "gold": 400
+    },
+    {
       "type": "eliminate",
       "label": "Destroy the Obsidian Guardian",
-      "alliances": [
-        2
-      ]
+      "alliances": [2]
     }
   ],
   "triggers": [
     {
       "action": "message",
       "at_second": 2,
-      "text": "Guardian online."
+      "text": "[Scout Lyric] The basalt wastes are humming with Aether—the Obsidian Spire lies across that glowing chasm!"
+    },
+    {
+      "action": "message",
+      "at_second": 38,
+      "text": "[Archon Kael] You dare march upon the Spire? Awaken the Sanctum Garrison!"
     },
     {
       "action": "spawn_wave",
-      "at_second": 40,
+      "at_second": 45,
       "label": "Spire garrison",
       "wave": {
         "spawns": [
-          {
-            "def_id": "obsidian_sentinel",
-            "x": 0.2,
-            "y": 0.1,
-            "count": 4,
-            "spread": 0.15
-          },
-          {
-            "def_id": "obsidian_tower",
-            "x": 0.6,
-            "y": 0.6
-          }
+          { "def_id": "obsidian_sentinel", "x": 0.22, "y": 0.12, "count": 3, "spread": 0.13 },
+          { "def_id": "obsidian_warden", "x": 0.42, "y": 0.32 }
         ]
       }
     }

@@ -29,6 +29,56 @@
 //! mountain is not steep. That is the behaviour a heightmap should have.
 
 use crate::game::{GameState, MAP_SIZE};
+use serde::{Deserialize, Serialize};
+
+/// Regional biome theme giving each campaign map a distinct visual world,
+/// palette, water tint, and environmental flora/geology.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MapTheme {
+    #[default]
+    Temperate,
+    Badlands,
+    Swamp,
+    Obsidian,
+    Frost,
+    Ashlands,
+}
+
+impl MapTheme {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MapTheme::Temperate => "temperate",
+            MapTheme::Badlands => "badlands",
+            MapTheme::Swamp => "swamp",
+            MapTheme::Obsidian => "obsidian",
+            MapTheme::Frost => "frost",
+            MapTheme::Ashlands => "ashlands",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            MapTheme::Temperate => "Alpine Valley",
+            MapTheme::Badlands => "Redrock Badlands",
+            MapTheme::Swamp => "Sunken Marsh",
+            MapTheme::Obsidian => "Basalt Wastes",
+            MapTheme::Frost => "Frozen Glacier",
+            MapTheme::Ashlands => "Volcanic Caldera",
+        }
+    }
+
+    pub fn hash_tag(self) -> u64 {
+        match self {
+            MapTheme::Temperate => 1,
+            MapTheme::Badlands => 2,
+            MapTheme::Swamp => 3,
+            MapTheme::Obsidian => 4,
+            MapTheme::Frost => 5,
+            MapTheme::Ashlands => 6,
+        }
+    }
+}
 
 /// What kind of ground a cell is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,21 +113,71 @@ impl Biome {
         }
     }
 
-    /// Base albedo, before lighting.
-    ///
-    /// Chosen to keep the three things a player must read apart actually apart:
-    /// walkable ground (greens and browns), cliffs (grey), water (blue). A
-    /// palette where those blur together is worse than a plain one, because it
-    /// costs the player information to look decorative.
+    /// Base albedo for the default temperate theme, before lighting.
     pub fn color(self) -> [f32; 3] {
-        match self {
-            Biome::Water => [0.13, 0.28, 0.42],
-            Biome::Shore => [0.66, 0.61, 0.42],
-            Biome::Grass => [0.27, 0.47, 0.21],
-            Biome::Steppe => [0.52, 0.47, 0.26],
-            Biome::Rock => [0.47, 0.43, 0.39],
-            Biome::Highland => [0.33, 0.40, 0.30],
-            Biome::Snow => [0.90, 0.93, 0.97],
+        self.color_for_theme(MapTheme::Temperate)
+    }
+
+    /// Theme-aware base albedo, before lighting.
+    ///
+    /// Every theme keeps the three things a player must read apart actually
+    /// apart: walkable ground, steep cliffs, and impassable water/lava.
+    pub fn color_for_theme(self, theme: MapTheme) -> [f32; 3] {
+        match theme {
+            MapTheme::Temperate => match self {
+                Biome::Water => [0.13, 0.28, 0.42],
+                Biome::Shore => [0.66, 0.61, 0.42],
+                Biome::Grass => [0.27, 0.47, 0.21],
+                Biome::Steppe => [0.52, 0.47, 0.26],
+                Biome::Rock => [0.47, 0.43, 0.39],
+                Biome::Highland => [0.33, 0.40, 0.30],
+                Biome::Snow => [0.90, 0.93, 0.97],
+            },
+            MapTheme::Badlands => match self {
+                Biome::Water => [0.12, 0.38, 0.42],
+                Biome::Shore => [0.76, 0.64, 0.42],
+                Biome::Grass => [0.62, 0.45, 0.27],
+                Biome::Steppe => [0.56, 0.34, 0.20],
+                Biome::Rock => [0.46, 0.26, 0.19],
+                Biome::Highland => [0.68, 0.46, 0.29],
+                Biome::Snow => [0.84, 0.72, 0.56],
+            },
+            MapTheme::Swamp => match self {
+                Biome::Water => [0.10, 0.33, 0.25],
+                Biome::Shore => [0.34, 0.38, 0.23],
+                Biome::Grass => [0.20, 0.37, 0.22],
+                Biome::Steppe => [0.31, 0.36, 0.20],
+                Biome::Rock => [0.30, 0.31, 0.29],
+                Biome::Highland => [0.26, 0.33, 0.24],
+                Biome::Snow => [0.58, 0.64, 0.58],
+            },
+            MapTheme::Obsidian => match self {
+                Biome::Water => [0.24, 0.16, 0.46],
+                Biome::Shore => [0.32, 0.27, 0.42],
+                Biome::Grass => [0.23, 0.21, 0.30],
+                Biome::Steppe => [0.30, 0.25, 0.38],
+                Biome::Rock => [0.18, 0.16, 0.24],
+                Biome::Highland => [0.35, 0.29, 0.45],
+                Biome::Snow => [0.64, 0.58, 0.78],
+            },
+            MapTheme::Frost => match self {
+                Biome::Water => [0.14, 0.40, 0.56],
+                Biome::Shore => [0.64, 0.74, 0.82],
+                Biome::Grass => [0.74, 0.82, 0.88],
+                Biome::Steppe => [0.58, 0.68, 0.76],
+                Biome::Rock => [0.36, 0.42, 0.50],
+                Biome::Highland => [0.66, 0.75, 0.84],
+                Biome::Snow => [0.92, 0.96, 1.00],
+            },
+            MapTheme::Ashlands => match self {
+                Biome::Water => [0.58, 0.20, 0.08],
+                Biome::Shore => [0.38, 0.24, 0.19],
+                Biome::Grass => [0.26, 0.23, 0.22],
+                Biome::Steppe => [0.34, 0.26, 0.22],
+                Biome::Rock => [0.20, 0.18, 0.19],
+                Biome::Highland => [0.38, 0.28, 0.25],
+                Biome::Snow => [0.62, 0.56, 0.54],
+            },
         }
     }
 }
@@ -209,7 +309,7 @@ pub fn cell_biome(game: &GameState, x: usize, y: usize) -> Biome {
 /// battlefield agree, and a screenshot taken twice looks the same.
 pub fn cell_color(game: &GameState, x: usize, y: usize) -> [f32; 3] {
     let biome = cell_biome(game, x, y);
-    let mut base = biome.color();
+    let mut base = biome.color_for_theme(game.map.theme);
 
     if biome != Biome::Water {
         // +/- 4% tint, stable per cell.

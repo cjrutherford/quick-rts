@@ -2,136 +2,57 @@
   "format": "RTSMISSION1",
   "id": "mission_1_siege_of_iron_pass",
   "name": "Mission 1: Siege of Iron Pass",
-  "summary": "The Crimson Swarm is probing your position. Hold the pass.",
-  "briefing": "Vanguard, this is your first independent command.\n\nThe Crimson Swarm has probed the Iron Pass and found the gap. They will keep\ncoming in waves -- one wave will not end the attack. Fall back into the pass,\nmake them break themselves on your position, and hold until the pressure stops.\n\nYou have a Headquarters and a Refinery. Gold only becomes yours when a worker\ncarries it home, so keep the miners alive and keep a Refinery standing.",
+  "summary": "Act I · Alpine Frontier — Hold the twin-cliff mountain pass against the first Crimson Swarm probes.",
+  "briefing": "CHAPTER 1 — IRON PASS FRONTIER\n\nCommander Vance, welcome to your first independent frontier command. Firebase Iron guards the only paved canyon pass linking the northern timberlands to the Vanguard heartland.\n\nMinutes ago, Scout Lyric spotted red-carapaced Crimson Swarm packs pouring down from the northeast alpine ridge. Two towering granite cliffs funnel them straight through the Iron Pass gorge.\n\nSecure the Iron Pass outpost, keep your Harvesters feeding the Refinery, and hold the canyon until the Swarm breaks.",
   "player": {
     "gold": 400,
     "aether": 100
   },
   "terrain": {
+    "theme": "temperate",
     "obstacles": [],
     "elevation_paint": [
-      {
-        "x": 0.0,
-        "y": 0.0,
-        "radius": 0.45,
-        "amount": 1.5
-      },
-      {
-        "x": -0.55,
-        "y": 0.15,
-        "radius": 0.3,
-        "amount": 0.7
-      },
-      {
-        "x": 0.72,
-        "y": 0.62,
-        "radius": 0.28,
-        "amount": 0.85
-      },
-      {
-        "x": -0.7,
-        "y": -0.66,
-        "radius": 0.22,
-        "amount": 0.6
-      }
+      { "x": -0.62, "y": 0.42, "radius": 0.36, "amount": 1.65 },
+      { "x": -0.32, "y": 0.64, "radius": 0.30, "amount": 1.45 },
+      { "x": 0.42, "y": -0.22, "radius": 0.36, "amount": 1.60 },
+      { "x": 0.72, "y": -0.45, "radius": 0.32, "amount": 1.40 },
+      { "x": 0.72, "y": 0.72, "radius": 0.34, "amount": 1.15 },
+      { "x": -0.78, "y": -0.72, "radius": 0.24, "amount": 0.45 }
     ],
     "water_paint": [
-      {
-        "x": -0.88,
-        "y": 0.72,
-        "radius": 0.16,
-        "amount": 1.0
-      },
-      {
-        "x": 0.8,
-        "y": -0.8,
-        "radius": 0.13,
-        "amount": 1.0
-      }
+      { "x": -0.82, "y": 0.78, "radius": 0.20, "amount": 1.0 },
+      { "x": -0.84, "y": 0.56, "radius": 0.13, "amount": 1.0 },
+      { "x": 0.80, "y": -0.80, "radius": 0.16, "amount": 1.0 }
     ]
   },
   "spawns": [
-    {
-      "def_id": "vanguard_headquarters",
-      "x": -0.6,
-      "y": -0.2
-    },
-    {
-      "def_id": "vanguard_refinery",
-      "x": -0.25,
-      "y": -0.85
-    },
-    {
-      "def_id": "vanguard_commander",
-      "x": -0.8,
-      "y": -0.8
-    },
-    {
-      "def_id": "vanguard_worker",
-      "x": -0.7,
-      "y": -0.7
-    },
-    {
-      "def_id": "vanguard_worker",
-      "x": -0.65,
-      "y": -0.75
-    },
-    {
-      "def_id": "vanguard_worker",
-      "x": -0.75,
-      "y": -0.65
-    },
-    {
-      "def_id": "vanguard_infantry",
-      "x": -0.6,
-      "y": -0.6
-    },
-    {
-      "def_id": "vanguard_infantry",
-      "x": -0.5,
-      "y": -0.6
-    },
-    {
-      "def_id": "vanguard_infantry",
-      "x": -0.6,
-      "y": -0.5
-    },
-    {
-      "def_id": "vanguard_infantry",
-      "x": -0.5,
-      "y": -0.5
-    },
-    {
-      "def_id": "swarm_spawnling",
-      "x": 0.45,
-      "y": 0.45,
-      "count": 5,
-      "spread": 0.12
-    },
-    {
-      "def_id": "swarm_broodling",
-      "x": 0.6,
-      "y": 0.6,
-      "count": 2,
-      "spread": 0.1
-    }
+    { "def_id": "vanguard_headquarters", "x": -0.72, "y": -0.52 },
+    { "def_id": "vanguard_refinery", "x": -0.38, "y": -0.78 },
+    { "def_id": "vanguard_commander", "x": -0.54, "y": -0.44 },
+    { "def_id": "vanguard_worker", "x": -0.56, "y": -0.68 },
+    { "def_id": "vanguard_worker", "x": -0.48, "y": -0.64 },
+    { "def_id": "vanguard_worker", "x": -0.60, "y": -0.74 },
+    { "def_id": "vanguard_infantry", "x": -0.44, "y": -0.38 },
+    { "def_id": "vanguard_infantry", "x": -0.36, "y": -0.42 },
+    { "def_id": "vanguard_infantry", "x": -0.46, "y": -0.30 },
+    { "def_id": "vanguard_infantry", "x": -0.38, "y": -0.34 },
+    { "def_id": "swarm_spawnling", "x": 0.58, "y": 0.56, "count": 5, "spread": 0.14 },
+    { "def_id": "swarm_broodling", "x": 0.72, "y": 0.68, "count": 2, "spread": 0.10 }
   ],
   "resources": [
-    {
-      "def_id": "gold_mine",
-      "x": -0.2,
-      "y": -0.1,
-      "amount": 1200
-    },
-    {
-      "def_id": "aether_rift",
-      "x": -0.6,
-      "y": -0.85,
-      "amount": 400
-    }
+    { "def_id": "gold_mine", "x": -0.18, "y": -0.58, "amount": 1200 },
+    { "def_id": "gold_mine", "x": 0.22, "y": -0.62, "amount": 1200 },
+    { "def_id": "aether_rift", "x": -0.76, "y": -0.80, "amount": 400 }
   ],
   "objectives": [
+    {
+      "type": "reach",
+      "label": "Secure the Iron Pass outpost",
+      "x": -0.2,
+      "y": 0.1,
+      "required": 3,
+      "capture_seconds": 15.0
+    },
     {
       "type": "hold_zone",
       "label": "Hold the Iron Pass",
@@ -148,7 +69,7 @@
     {
       "action": "message",
       "at_second": 2,
-      "text": "Contact: Crimson Swarm scouts, north-east."
+      "text": "[Scout Lyric] Contact on the northeast ridge — Crimson Swarm scouts pouring toward Iron Pass!"
     },
     {
       "action": "spawn_wave",
@@ -156,15 +77,14 @@
       "label": "Wave 1",
       "wave": {
         "spawns": [
-          {
-            "def_id": "swarm_spawnling",
-            "x": 0.5,
-            "y": 0.5,
-            "count": 6,
-            "spread": 0.18
-          }
+          { "def_id": "swarm_spawnling", "x": 0.52, "y": 0.54, "count": 4, "spread": 0.16 }
         ]
       }
+    },
+    {
+      "action": "message",
+      "at_second": 72,
+      "text": "[Chief Rowan] Heavy Broodlings breaking through the canyon pines — reinforce the pass!"
     },
     {
       "action": "spawn_wave",
@@ -172,22 +92,15 @@
       "label": "Wave 2",
       "wave": {
         "spawns": [
-          {
-            "def_id": "swarm_spawnling",
-            "x": 0.55,
-            "y": 0.55,
-            "count": 8,
-            "spread": 0.2
-          },
-          {
-            "def_id": "swarm_broodling",
-            "x": 0.65,
-            "y": 0.65,
-            "count": 3,
-            "spread": 0.14
-          }
+          { "def_id": "swarm_spawnling", "x": 0.55, "y": 0.55, "count": 5, "spread": 0.18 },
+          { "def_id": "swarm_broodling", "x": 0.65, "y": 0.65, "count": 2, "spread": 0.14 }
         ]
       }
+    },
+    {
+      "action": "message",
+      "at_second": 122,
+      "text": "[Commander Vance] Full Swarm surge entering the gorge! Hold the line until they break!"
     },
     {
       "action": "spawn_wave",
@@ -195,27 +108,9 @@
       "label": "Wave 3 -- final assault",
       "wave": {
         "spawns": [
-          {
-            "def_id": "swarm_spawnling",
-            "x": 0.5,
-            "y": 0.6,
-            "count": 10,
-            "spread": 0.22
-          },
-          {
-            "def_id": "swarm_broodling",
-            "x": 0.6,
-            "y": 0.5,
-            "count": 5,
-            "spread": 0.16
-          },
-          {
-            "def_id": "swarm_mite",
-            "x": 0.45,
-            "y": 0.7,
-            "count": 6,
-            "spread": 0.24
-          }
+          { "def_id": "swarm_spawnling", "x": 0.50, "y": 0.60, "count": 6, "spread": 0.20 },
+          { "def_id": "swarm_broodling", "x": 0.62, "y": 0.52, "count": 3, "spread": 0.15 },
+          { "def_id": "swarm_mite", "x": 0.45, "y": 0.70, "count": 4, "spread": 0.22 }
         ]
       }
     }

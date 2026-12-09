@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 
+import '../audio/sound_engine.dart';
+import '../data/authoring_models.dart';
 import '../data/project_store.dart';
 import '../engine/game_engine.dart';
 import '../rust/bridge.dart/api.dart';
@@ -17,6 +19,7 @@ part 'studio_actions.dart';
 /// Which authoring/erasing tool the pointer uses.
 enum EditorTool {
   select,
+  placeUnit,
   spawnPlayer,
   spawnEnemy,
   spawnResource,
@@ -41,6 +44,16 @@ class StudioController extends ChangeNotifier {
       isWeb = isWeb ?? kIsWeb;
 
   final GameEngine engine;
+  final RtsSoundEngine sound = RtsSoundEngine();
+  String _lastAudioGameStatus = 'PLAYING';
+
+  bool get soundEnabled => sound.enabled;
+
+  void toggleSound() {
+    sound.enabled = !sound.enabled;
+    notifyListeners();
+  }
+
   final bool isWeb;
 
   late final ProjectStore project = ProjectStore(engine);
@@ -81,8 +94,7 @@ class StudioController extends ChangeNotifier {
   /// working adapter is some other fault and would be misdiagnosed as a browser
   /// problem; and showing the card before the probe has answered would accuse a
   /// capable browser of being incapable.
-  bool get needsWebgpuHelp =>
-      rendererFailure != null && engine.webgpu.blocked;
+  bool get needsWebgpuHelp => rendererFailure != null && engine.webgpu.blocked;
 
   /// True while the walkthrough's "check again" is in flight.
   ///
@@ -108,10 +120,58 @@ class StudioController extends ChangeNotifier {
   Future<void> recheckWebgpu() async {
     await engine.recheckWebgpuSupport(notifyListeners);
   }
+
+  /// True when compiled/launched as a standalone game runtime (`MODE=game`).
+  /// Distinguishes a shipped player build from a designer playtesting inside
+  /// the Studio.
+  final bool isStandaloneGameBuild =
+      const String.fromEnvironment('MODE', defaultValue: 'editor') == 'game';
+
   bool isGameMode =
       const String.fromEnvironment('MODE', defaultValue: 'editor') == 'game';
   bool isPlaying = false;
   EditorTool activeTool = EditorTool.select;
+
+  /// Definition ID placed by [EditorTool.placeUnit].
+  String selectedPlaceDefId = 'vanguard_infantry';
+
+  /// Live content catalog (built-in + custom definitions) mirrored from Rust.
+  List<UnitDefModel> unitDefinitions = const [];
+  List<ProductionRuleModel> productionRules = const [];
+
+  /// Working story & mission metadata in the Mission Designer.
+  MissionDraft missionDraft = MissionDraft();
+
+  /// Working multi-mission campaign sequence in the Campaign Publisher.
+  CampaignDraft campaignDraft = CampaignDraft();
+
+  /// Active campaign metadata (built-in or loaded `.rtscampaign`).
+  CampaignMeta activeCampaignMeta = CampaignMeta.builtInFallback;
+
+  /// Discovered `.rtscampaign` packages available to play or load.
+  List<InstalledCampaignEntry> installedCampaigns = const [];
+
+  /// Objective markers (hold zones, reach/escort points) for canvas overlays.
+  List<MissionMarker> missionMarkers = const [];
+
+  /// True while playtesting the Mission Designer draft directly.
+  bool isPlaytestingCustomMission = false;
+  String? _prePlaytestSceneSnapshot;
+
+  /// Snapshot-based Undo / Redo stacks for editor map & unit operations.
+  final List<String> _undoStack = <String>[];
+  final List<String> _redoStack = <String>[];
+  static const int _maxUndoEntries = 30;
+
+  bool get canUndo => _undoStack.isNotEmpty;
+  bool get canRedo => _redoStack.isNotEmpty;
+
+  UnitDefModel? unitDefById(String defId) {
+    for (final d in unitDefinitions) {
+      if (d.id == defId) return d;
+    }
+    return null;
+  }
 
   /// Camera centre, adopted from the engine after every mutation. See
   /// [CameraMirror]: this is a mirror of Rust's value, not a second source.
@@ -128,6 +188,9 @@ class StudioController extends ChangeNotifier {
   /// Keys currently held for camera panning, so the frame loop can repeat.
   final Set<int> _heldCameraKeys = <int>{};
 
+  /// Screen-edge scroll direction in Game Mode (`(-1..1, -1..1)`), zero when idle.
+  ui.Offset edgePanDir = ui.Offset.zero;
+
   /// True while a middle-button pan drag is in progress.
   bool panningCamera = false;
 
@@ -137,19 +200,20 @@ class StudioController extends ChangeNotifier {
   /// Screen-space anchor of that drag, so panning tracks the cursor 1:1.
   ui.Offset? panAnchor;
 
-  /// Physical key codes for panning, mapped to a screen-space direction.
+  /// Physical key codes for panning, mapped to world-space direction
+  /// (`+Y` is north / top of screen, `+X` is east / right of screen).
   ///
   /// Key codes rather than `LogicalKeyboardKey` so this file stays free of the
   /// services import; WASD and the arrow cluster are the same actions.
   static const Map<int, ui.Offset> panKeys = <int, ui.Offset>{
-    87: ui.Offset(0, -1), // W
-    83: ui.Offset(0, 1), // S
-    65: ui.Offset(-1, 0), // A
-    68: ui.Offset(1, 0), // D
-    38: ui.Offset(0, -1), // Up
-    40: ui.Offset(0, 1), // Down
-    37: ui.Offset(-1, 0), // Left
-    39: ui.Offset(1, 0), // Right
+    87: ui.Offset(0, 1), // W (north)
+    83: ui.Offset(0, -1), // S (south)
+    65: ui.Offset(-1, 0), // A (west)
+    68: ui.Offset(1, 0), // D (east)
+    38: ui.Offset(0, 1), // Up (north)
+    40: ui.Offset(0, -1), // Down (south)
+    37: ui.Offset(-1, 0), // Left (west)
+    39: ui.Offset(1, 0), // Right (east)
   };
   double brushRadius = 0.15;
   double brushStrength = 0.1;
@@ -199,6 +263,9 @@ class StudioController extends ChangeNotifier {
   /// True once the loaded mission's objectives are met and the completion
   /// screen is up. Drives the between-mission summary and the route onward.
   bool missionComplete = false;
+
+  /// Demo mode override allowing instant access to all 10 campaign chapters.
+  bool demoUnlockAll = false;
 
   /// Elapsed mission time in seconds, for the completion summary.
   double missionElapsed = 0;
@@ -380,17 +447,19 @@ class StudioController extends ChangeNotifier {
       log('Failed to load scenario "$selectedScenario".');
     }
 
-    // A game build that has loaded a mission is in a mission.
-    //
-    // Without this the fresh-load path left `isPlaying` false, and `isPlaying` is
-    // what makes the frame loop tick the engine and mark itself dirty. The
-    // consequences were not subtle: the renderer drew the battlefield twice for
-    // the whole session and then stopped, so the view was frozen on an early
-    // frame -- no units, no structures, and zoom that moved the minimap because
-    // the minimap reads mirrored values while the canvas was never asked to
-    // redraw. Reported as three separate problems; one cause.
+    await StudioCommands(this).refreshContentCatalog(notify: false);
+    await StudioCommands(this).refreshCampaignMeta(notify: false);
+
+    // A standalone game runtime opens on the Campaign Briefing / Launcher so
+    // the player can pick a campaign and read the mission briefing before
+    // deploying, rather than being dropped unbriefed onto an active battlefield.
     if (isGameMode) {
-      isPlaying = true;
+      if (isStandaloneGameBuild) {
+        briefingVisible = true;
+        isPlaying = false;
+      } else {
+        isPlaying = true;
+      }
     }
 
     // Adopt the engine's camera before the first frame, so the painter never
@@ -403,6 +472,20 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
 
     start();
+
+    // Load project campaign draft & scan installed `.rtscampaign` bundles
+    // asynchronously after startup so disk I/O never stalls the first frame.
+    unawaited(_loadDiskCampaigns());
+  }
+
+  Future<void> _loadDiskCampaigns() async {
+    final savedDraft = await project.loadCampaignDraft();
+    if (savedDraft != null && !_disposed) {
+      campaignDraft = savedDraft;
+    }
+    if (!_disposed) {
+      await StudioCommands(this).refreshInstalledCampaigns();
+    }
   }
 
   void start() {
@@ -449,6 +532,10 @@ class StudioController extends ChangeNotifier {
       _sceneDirty = true;
     }
 
+    if (_heldCameraKeys.isNotEmpty || (isGameMode && edgePanDir != ui.Offset.zero)) {
+      await applyHeldCameraPan();
+    }
+
     // Construction finishing is itself a reason to draw.
     //
     // In a browser the renderer takes a second or two to come up -- it awaits the
@@ -486,6 +573,7 @@ class StudioController extends ChangeNotifier {
         mapGrid = await engine.mapGrid();
         mapElevation = await engine.mapElevation();
         mapAppearance = _fetchAppearance();
+        missionMarkers = await _fetchMissionMarkers();
         _mapDirty = false;
       }
       _syncInspectorFromSelection();
@@ -495,6 +583,7 @@ class StudioController extends ChangeNotifier {
       if (engine.rendererReady) {
         await _refreshPixelImage();
       }
+      await _drainAudioEvents();
       // Only the canvas listens to this.
       frame.pulse();
     }
@@ -503,6 +592,14 @@ class StudioController extends ChangeNotifier {
       playerGold = await engine.playerGold();
       playerAether = await engine.playerAether();
       gameStatus = engine.gameStatus();
+      if (gameStatus != _lastAudioGameStatus) {
+        if (gameStatus == 'VICTORY') {
+          sound.playEvent('victory');
+        } else if (gameStatus == 'DEFEAT') {
+          sound.playEvent('defeat');
+        }
+        _lastAudioGameStatus = gameStatus;
+      }
       simulationChecksum = await engine.simulationChecksum();
       // Supply and queues move every tick, so they ride the same 5 Hz pull as
       // the treasury rather than adding another round trip per frame.
@@ -552,11 +649,29 @@ class StudioController extends ChangeNotifier {
     }
   }
 
+  Future<List<MissionMarker>> _fetchMissionMarkers() async {
+    try {
+      final raw = await engine.missionMarkersJson();
+      if (raw.isEmpty || raw == '[]') return const [];
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      return decoded
+          .map((e) => MissionMarker.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// Parses the engine's appearance grid.
   ///
   /// Tolerates malformed input by yielding an empty list rather than throwing:
   /// the minimap is a convenience, and it must not be able to take down the frame
   /// loop that fetches it.
+  static int _channelToByte(num v) {
+    final scaled = v <= 1.0 && v >= 0.0 ? v * 255.0 : v.toDouble();
+    return scaled.round().clamp(0, 255);
+  }
+
   static List<({int r, int g, int b})> _parseAppearance(String raw) {
     if (raw.isEmpty) return const [];
     try {
@@ -566,9 +681,9 @@ class StudioController extends ChangeNotifier {
         for (final cell in decoded.cast<List>())
           if (cell.length >= 3)
             (
-              r: (cell[0] as num).round().clamp(0, 255),
-              g: (cell[1] as num).round().clamp(0, 255),
-              b: (cell[2] as num).round().clamp(0, 255),
+              r: _channelToByte(cell[0] as num),
+              g: _channelToByte(cell[1] as num),
+              b: _channelToByte(cell[2] as num),
             ),
       ];
     } catch (e) {
@@ -631,9 +746,21 @@ class StudioController extends ChangeNotifier {
   /// Pulls a frame out of the renderer. See [PixelSurface] for why the image
   /// lifecycle is not a one-liner.
   Future<void> _refreshPixelImage() async {
+    final w = engine.viewportWidth;
+    final h = engine.viewportHeight;
     final data = await engine.renderFrameToBytes();
     if (data.isEmpty || _disposed) return;
-    await surface.update(data, GameEngine.canvasWidth, GameEngine.canvasHeight);
+    // Skip any stale-dimension buffer still draining from before a resize.
+    if (data.length != w * h * 4) return;
+    await surface.update(data, w, h);
+  }
+
+  /// Resizes the GPU render target to match the live workspace pane.
+  void resizeViewport(int width, int height) {
+    if (_disposed) return;
+    if (engine.resizeRenderer(width, height)) {
+      _sceneDirty = true;
+    }
   }
 
   void _syncInspectorFromSelection() {
@@ -656,11 +783,21 @@ class StudioController extends ChangeNotifier {
     if (map) _mapDirty = true;
   }
 
+  Future<void> _drainAudioEvents() async {
+    try {
+      final raw = await engine.drainAudioEventsJson();
+      sound.playBatchJson(raw);
+    } catch (_) {
+      // Never let audio draining disrupt the frame loop or fake-engine tests.
+    }
+  }
+
   @override
   void dispose() {
     if (_disposed) return;
     _running = false;
     _disposed = true;
+    sound.dispose();
     surface.dispose();
     project.dispose();
     frame.dispose();

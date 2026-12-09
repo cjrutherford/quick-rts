@@ -27,18 +27,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// First byte of a `.rtsmission` payload. Bump when the shape changes
 /// incompatibly and add a migration arm rather than silently reinterpreting old
 /// files.
 pub const MISSION_FORMAT: &str = "RTSMISSION1";
 
+/// Format identifier for a self-contained `.rtscampaign` release bundle.
+pub const CAMPAIGN_FORMAT: &str = "RTSCAMP1";
+
 // ---------------------------------------------------------------------------
 // Format
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MissionFile {
     pub format: String,
     pub id: String,
@@ -84,7 +87,7 @@ pub struct MissionFile {
     pub requires: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlayerResources {
     #[serde(default = "default_gold")]
     pub gold: u32,
@@ -99,14 +102,20 @@ fn default_aether() -> u32 {
     100
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Terrain {
+    /// Regional biome theme (`temperate`, `badlands`, `swamp`, `obsidian`, `frost`, `ashlands`).
+    #[serde(default)]
+    pub theme: crate::terrain::MapTheme,
     /// `true` marks an obstacle. Row-major, `size * size` entries.
     #[serde(default)]
     pub obstacles: Vec<bool>,
     /// Painted before obstacles.
     #[serde(default)]
     pub elevation_paint: Vec<Paint>,
+    /// Exact row-major elevation grid exported by the Studio terrain sculptor.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elevation_grid: Vec<f32>,
     /// Surface water, painted after elevation so a pool settles into its basin.
     ///
     /// Optional and defaulting to empty, so an existing mission file with no
@@ -114,9 +123,12 @@ pub struct Terrain {
     /// authored against the old one.
     #[serde(default)]
     pub water_paint: Vec<Paint>,
+    /// Exact row-major water mask exported by the Studio terrain painter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub water_grid: Vec<bool>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Paint {
     pub x: f32,
     pub y: f32,
@@ -124,7 +136,7 @@ pub struct Paint {
     pub amount: f32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Spawn {
     pub def_id: String,
     pub x: f32,
@@ -145,7 +157,7 @@ fn one() -> u32 {
     1
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResourcePlacement {
     /// Which resource definition: `gold_mine` or `aether_rift`.
     pub def_id: String,
@@ -159,7 +171,7 @@ fn default_mine() -> u32 {
     1000
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Objective {
     /// Destroy every hostile unit. `allies` may be spared.
@@ -305,7 +317,7 @@ impl Objective {
 }
 
 /// The thing being escorted.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Escort {
     /// Which definition the convoy is built from.
     pub def_id: String,
@@ -324,7 +336,7 @@ fn escort_speed() -> f32 {
     0.7
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Zone {
     pub x0: f32,
     pub y0: f32,
@@ -340,7 +352,7 @@ impl Zone {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Trigger {
     /// Spawn units. The backbone of wave missions.
@@ -354,9 +366,56 @@ pub enum Trigger {
     Message { at_second: f32, text: String },
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WaveSpec {
     pub spawns: Vec<Spawn>,
+}
+
+/// Self-contained, portable custom campaign bundle (`.rtscampaign`).
+///
+/// Packs story metadata, custom/overridden units, optional production rules,
+/// and all ordered/branching missions into one versioned JSON document that
+/// can be loaded into both the Studio and the Standalone Game Runtime.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CampaignPackage {
+    pub format: String,
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default = "default_campaign_version")]
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub units: Vec<crate::content::UnitDefinition>,
+    #[serde(default)]
+    pub production: Option<Vec<crate::content::ProductionRule>>,
+    pub missions: Vec<MissionFile>,
+}
+
+fn default_campaign_version() -> String {
+    "1.0.0".to_string()
+}
+
+/// Metadata supplied by the Studio when exporting the live battlefield into a
+/// complete `RTSMISSION1` document.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MissionExportMeta {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub briefing: String,
+    #[serde(default)]
+    pub objectives: Vec<Objective>,
+    #[serde(default)]
+    pub triggers: Vec<Trigger>,
+    #[serde(default)]
+    pub escort: Option<Escort>,
+    #[serde(default)]
+    pub requires: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -371,6 +430,9 @@ pub struct WaveSpec {
 #[derive(Debug)]
 pub struct MissionCatalogue {
     missions: Vec<MissionFile>,
+    /// Active user-authored or released campaign package. When `Some`, the
+    /// catalogue serves this campaign's missions instead of the built-in 5.
+    active_campaign: std::sync::Mutex<Option<CampaignPackage>>,
     /// Missions registered at runtime by tests.
     ///
     /// Exists so the acceptance test -- "a new mission needs no Rust" -- can
@@ -399,6 +461,26 @@ const MISSION_FILES: &[(&str, &str)] = &[
     (
         "mission_5_last_stand",
         include_str!("../content/missions/mission_5.json"),
+    ),
+    (
+        "mission_6_brood_basin",
+        include_str!("../content/missions/mission_6.json"),
+    ),
+    (
+        "mission_7_shattered_causeway",
+        include_str!("../content/missions/mission_7.json"),
+    ),
+    (
+        "mission_8_valley_of_three_banners",
+        include_str!("../content/missions/mission_8.json"),
+    ),
+    (
+        "mission_9_citadel_of_glass",
+        include_str!("../content/missions/mission_9.json"),
+    ),
+    (
+        "mission_10_crown_of_ashvale",
+        include_str!("../content/missions/mission_10.json"),
     ),
 ];
 
@@ -447,8 +529,15 @@ impl MissionCatalogue {
         }
         Ok(Self {
             missions,
+            active_campaign: std::sync::Mutex::new(None),
             overrides: std::sync::Mutex::new(Vec::new()),
         })
+    }
+
+    fn active_guard(&self) -> std::sync::MutexGuard<'_, Option<CampaignPackage>> {
+        self.active_campaign
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// Every mission in campaign order, including runtime-registered ones.
@@ -458,12 +547,13 @@ impl MissionCatalogue {
     /// mission loads and when a briefing renders, not per frame, so cloning
     /// here costs nothing that matters.
     pub fn all(&self) -> Vec<MissionFile> {
+        let active = self.active_guard();
         let overrides = self.override_list();
-        self.missions
-            .iter()
-            .chain(overrides.iter())
-            .cloned()
-            .collect()
+        let base: &[MissionFile] = match active.as_ref() {
+            Some(pkg) => &pkg.missions,
+            None => &self.missions,
+        };
+        base.iter().chain(overrides.iter()).cloned().collect()
     }
 
     fn override_list(&self) -> std::sync::MutexGuard<'_, Vec<MissionFile>> {
@@ -473,12 +563,144 @@ impl MissionCatalogue {
     }
 
     pub fn get(&self, id: &str) -> Option<MissionFile> {
+        let active = self.active_guard();
         let overrides = self.override_list();
-        self.missions
-            .iter()
+        let base: &[MissionFile] = match active.as_ref() {
+            Some(pkg) => &pkg.missions,
+            None => &self.missions,
+        };
+        base.iter()
             .chain(overrides.iter())
             .find(|m| m.id == id)
             .cloned()
+    }
+
+    /// Validate and install a self-contained `.rtscampaign` bundle.
+    ///
+    /// Applies any custom units/production rules packaged with the campaign,
+    /// validates every mission and the unlock DAG against the resulting table,
+    /// and rolls back cleanly on any error.
+    pub fn install_campaign_package(&self, pkg: CampaignPackage) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            pkg.format == CAMPAIGN_FORMAT,
+            "unsupported campaign format {:?}; expected {CAMPAIGN_FORMAT:?}",
+            pkg.format
+        );
+        anyhow::ensure!(!pkg.id.trim().is_empty(), "campaign id must not be empty");
+        anyhow::ensure!(
+            !pkg.title.trim().is_empty(),
+            "campaign title must not be empty"
+        );
+        anyhow::ensure!(
+            !pkg.missions.is_empty(),
+            "campaign {:?} must contain at least one mission",
+            pkg.title
+        );
+
+        let previous_content = crate::content::content_json();
+        {
+            let mut content = crate::content::content_write();
+            content.reset_to_defaults();
+            for unit in &pkg.units {
+                if let Err(e) = content.upsert_unit(unit.clone()) {
+                    drop(content);
+                    restore_content_snapshot(&previous_content);
+                    anyhow::bail!("campaign unit {:?}: {e}", unit.id);
+                }
+            }
+            if let Some(ref rules) = pkg.production
+                && let Err(e) = content.set_production_rules(rules.clone())
+            {
+                drop(content);
+                restore_content_snapshot(&previous_content);
+                anyhow::bail!("campaign production rules: {e}");
+            }
+        }
+
+        let validation: anyhow::Result<()> = (|| {
+            let mut ids = BTreeSet::new();
+            for m in &pkg.missions {
+                anyhow::ensure!(
+                    m.format == MISSION_FORMAT,
+                    "{}: unsupported mission format {:?}; expected {MISSION_FORMAT:?}",
+                    m.id,
+                    m.format
+                );
+                anyhow::ensure!(!m.id.trim().is_empty(), "mission id must not be empty");
+                anyhow::ensure!(
+                    ids.insert(m.id.as_str()),
+                    "duplicate mission id {:?} in campaign",
+                    m.id
+                );
+                validate(m)?;
+            }
+            for m in &pkg.missions {
+                for req in &m.requires {
+                    anyhow::ensure!(
+                        ids.contains(req.as_str()),
+                        "{}: requires unknown mission {:?}",
+                        m.id,
+                        req
+                    );
+                }
+                anyhow::ensure!(
+                    detect_cycle(&pkg.missions, &m.id),
+                    "{}: its unlock rules contain a cycle, so it can never unlock",
+                    m.id
+                );
+            }
+            Ok(())
+        })();
+
+        if let Err(e) = validation {
+            restore_content_snapshot(&previous_content);
+            return Err(e);
+        }
+
+        *self.active_guard() = Some(pkg);
+        Ok(())
+    }
+
+    /// Return to the built-in showcase campaign and default unit definitions.
+    pub fn clear_custom_campaign(&self) {
+        *self.active_guard() = None;
+        crate::content::reset_content_defaults();
+    }
+
+    /// Metadata for the currently active campaign (built-in or custom).
+    pub fn active_campaign_meta_json(&self) -> String {
+        let active = self.active_guard();
+        match active.as_ref() {
+            Some(pkg) => serde_json::json!({
+                "custom": true,
+                "id": pkg.id,
+                "title": pkg.title,
+                "author": pkg.author,
+                "version": pkg.version,
+                "description": pkg.description,
+                "missionCount": pkg.missions.len(),
+            })
+            .to_string(),
+            None => serde_json::json!({
+                "custom": false,
+                "id": "vanguard_chronicles",
+                "title": "Vanguard Chronicles (Built-in)",
+                "author": "Quick-RTS",
+                "version": "0.1.0",
+                "description": "Ten-mission showcase campaign featuring the Iron Vanguard, Crimson Swarm, and Obsidian Order.",
+                "missionCount": self.missions.len(),
+            })
+            .to_string(),
+        }
+    }
+
+    /// Number of missions, runtime ones included.
+    pub fn len(&self) -> usize {
+        let base_len = match self.active_guard().as_ref() {
+            Some(pkg) => pkg.missions.len(),
+            None => self.missions.len(),
+        };
+        base_len + self.override_list().len()
     }
 
     /// Index in catalogue order, which is campaign order.
@@ -512,11 +734,6 @@ impl MissionCatalogue {
         self.missions.clone()
     }
 
-    /// Number of missions, runtime ones included.
-    pub fn len(&self) -> usize {
-        self.missions.len() + self.override_list().len()
-    }
-
     /// Whether the catalogue holds no missions at all.
     ///
     /// Clippy is right that a public `len` without `is_empty` invites the
@@ -547,9 +764,33 @@ fn detect_cycle(missions: &[MissionFile], id: &str) -> bool {
     }
 }
 
+fn restore_content_snapshot(json: &str) {
+    if let Ok(file) = serde_json::from_str::<crate::content::ContentFile>(json)
+        && let Ok(restored) = crate::content::Content::from_file(file)
+    {
+        *crate::content::content_write() = restored;
+    }
+}
+
+/// Parse and validate a single `RTSMISSION1` document against the active
+/// content table, returning actionable error messages on failure.
+pub fn validate_mission_str(json: &str) -> anyhow::Result<MissionFile> {
+    let file: MissionFile =
+        serde_json::from_str(json).map_err(|e| anyhow::anyhow!("invalid mission JSON: {e}"))?;
+    anyhow::ensure!(
+        file.format == MISSION_FORMAT,
+        "{}: unsupported mission format {:?}; expected {MISSION_FORMAT:?}",
+        file.id,
+        file.format
+    );
+    anyhow::ensure!(!file.id.trim().is_empty(), "mission id must not be empty");
+    validate(&file)?;
+    Ok(file)
+}
+
 /// Content-level checks that a human author gets for free at load time rather
 /// than as a silent no-op in play.
-fn validate(file: &MissionFile) -> anyhow::Result<()> {
+pub fn validate(file: &MissionFile) -> anyhow::Result<()> {
     let table = crate::content::content();
 
     for s in file
@@ -688,6 +929,9 @@ pub struct Escorted {
 #[derive(Debug, Clone, Default)]
 pub struct MissionRuntime {
     pub mission_id: String,
+    /// Snapshot of the loaded mission document so ad-hoc playtested missions
+    /// evaluate triggers and objectives identically to catalogue missions.
+    pub active_file: Option<MissionFile>,
     /// Indices into `triggers` that have already fired, so a trigger cannot
     /// double-spawn when several ticks pass the same instant.
     pub fired: BTreeSet<usize>,
@@ -733,22 +977,51 @@ impl GameState {
         let mission = catalogue
             .get(mission_id)
             .ok_or_else(|| format!("unknown mission {mission_id:?}"))?;
+        self.load_mission_file(&mission)
+    }
 
+    /// Load any validated [MissionFile] directly into the simulation.
+    ///
+    /// Used both by the campaign catalogue and by the Studio's instant
+    /// Playtest button so authored missions run through the exact same loader.
+    pub fn load_mission_file(&mut self, mission: &MissionFile) -> Result<(), String> {
         self.clear_units();
         self.map.elevation = [[0.0; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
         self.map.grid = [[true; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
+        self.map.water = [[false; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
+        self.map.theme = mission.terrain.theme;
         // Occupancy belongs to entities, and the entities were just despawned.
         // Leaving it set would seal cells closed with nothing there to unseal
         // them, and the mission would load with phantom walls.
         self.map.occupied = [[false; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
 
-        for paint in &mission.terrain.elevation_paint {
-            self.paint_elevation(paint.x, paint.y, paint.radius, paint.amount);
+        if !mission.terrain.elevation_grid.is_empty() {
+            for (idx, val) in mission.terrain.elevation_grid.iter().enumerate() {
+                if idx < crate::game::MAP_SIZE * crate::game::MAP_SIZE {
+                    let x = idx % crate::game::MAP_SIZE;
+                    let y = idx / crate::game::MAP_SIZE;
+                    self.map.elevation[x][y] = *val;
+                }
+            }
+        } else {
+            for paint in &mission.terrain.elevation_paint {
+                self.paint_elevation(paint.x, paint.y, paint.radius, paint.amount);
+            }
         }
-        // After elevation: `paint_water` sinks the bed, so doing it first would
-        // have the basin filled back in by the terrain pass.
-        for paint in &mission.terrain.water_paint {
-            self.paint_water(paint.x, paint.y, paint.radius, true);
+        if !mission.terrain.water_grid.is_empty() {
+            for (idx, is_water) in mission.terrain.water_grid.iter().enumerate() {
+                if idx < crate::game::MAP_SIZE * crate::game::MAP_SIZE {
+                    let x = idx % crate::game::MAP_SIZE;
+                    let y = idx / crate::game::MAP_SIZE;
+                    self.map.water[x][y] = *is_water;
+                }
+            }
+        } else {
+            // After elevation: `paint_water` sinks the bed, so doing it first would
+            // have the basin filled back in by the terrain pass.
+            for paint in &mission.terrain.water_paint {
+                self.paint_water(paint.x, paint.y, paint.radius, true);
+            }
         }
         // Row-major, matching map_grid_row_major and the Dart MapGrid.
         for (idx, blocked) in mission.terrain.obstacles.iter().enumerate() {
@@ -767,7 +1040,7 @@ impl GameState {
         self.tick_count = 0;
 
         for spawn in &mission.spawns {
-            self.place_spawn(spawn)?;
+            let _ = self.place_spawn(spawn)?;
         }
         for place in &mission.resources {
             self.place_resource(place)?;
@@ -789,6 +1062,7 @@ impl GameState {
 
         self.mission = Some(crate::missions::MissionRuntime {
             mission_id: mission.id.clone(),
+            active_file: Some(mission.clone()),
             capture_started: vec![None; mission.objectives.len()],
             fired: BTreeSet::new(),
             progress,
@@ -799,18 +1073,149 @@ impl GameState {
         // want. Carrying a camera across from the previous mission would be
         // disorienting and hides the board they have just been handed.
         self.set_camera(0.0, 0.0, 1.0);
+        self.invalidate_flow_fields();
         self.evaluate_objectives();
         Ok(())
     }
 
-    fn place_spawn(&mut self, spawn: &crate::missions::Spawn) -> Result<(), String> {
-        let table = crate::content::content();
-        let def = table
-            .get(&spawn.def_id)
-            .ok_or_else(|| format!("unknown unit {:?}", spawn.def_id))?;
-        let id: &'static str = def.id.as_str();
-        let structure = def.is_structure();
+    /// Capture the live battlefield (terrain, water, elevation, units,
+    /// buildings, resources, treasury) merged with authored story metadata
+    /// into a complete, valid `RTSMISSION1` document.
+    pub fn export_current_mission(&self, meta: MissionExportMeta) -> MissionFile {
+        let obstacles: Vec<bool> = self.map_grid_row_major().into_iter().map(|w| !w).collect();
+        let elevation_grid = self.map_elevation_row_major();
+        let water_grid = self.map_water_row_major();
 
+        let mut spawns = Vec::new();
+        let mut resources = Vec::new();
+
+        for (id, (unit, def_ref)) in self
+            .world
+            .query::<(&Unit, &crate::game::DefinitionRef)>()
+            .iter()
+        {
+            if let Ok(res) = self.world.get::<&crate::game::ResourceNode>(id) {
+                resources.push(ResourcePlacement {
+                    def_id: def_ref.0.to_string(),
+                    x: unit.position.x,
+                    y: unit.position.y,
+                    amount: res.amount_remaining,
+                });
+                continue;
+            }
+            if self.world.get::<&Escorted>(id).is_ok() {
+                continue;
+            }
+            let alliance = self.world.get::<&CombatStats>(id).ok().map(|s| s.alliance);
+            spawns.push(Spawn {
+                def_id: def_ref.0.to_string(),
+                x: unit.position.x,
+                y: unit.position.y,
+                count: 1,
+                spread: 0.0,
+                alliance,
+            });
+        }
+
+        let objectives = if meta.objectives.is_empty() {
+            vec![Objective::Eliminate {
+                label: "Defeat all hostile forces".to_string(),
+                alliances: vec![1, 2],
+            }]
+        } else {
+            meta.objectives
+        };
+
+        MissionFile {
+            format: MISSION_FORMAT.to_string(),
+            id: meta.id,
+            name: meta.name,
+            briefing: meta.briefing,
+            summary: meta.summary,
+            player: PlayerResources {
+                gold: self.player_gold,
+                aether: self.player_aether,
+            },
+            terrain: Terrain {
+                theme: self.map.theme,
+                obstacles,
+                elevation_paint: Vec::new(),
+                elevation_grid,
+                water_paint: Vec::new(),
+                water_grid,
+            },
+            spawns,
+            resources,
+            objectives,
+            triggers: meta.triggers,
+            escort: meta.escort,
+            requires: meta.requires,
+        }
+    }
+
+    /// Tactical markers for the currently loaded mission (hold zones, reach/
+    /// escort targets, and wave spawn points) so the UI can draw overlays over
+    /// the battlefield.
+    pub fn active_mission_markers_json(&self) -> String {
+        let Some(rt) = self.mission.as_ref() else {
+            return "[]".to_string();
+        };
+        let Some(mission) = rt
+            .active_file
+            .clone()
+            .or_else(|| crate::missions::catalogue().get(&rt.mission_id))
+        else {
+            return "[]".to_string();
+        };
+        let mut out = Vec::new();
+        for o in &mission.objectives {
+            match o {
+                Objective::HoldZone { label, zone, .. } => {
+                    out.push(serde_json::json!({
+                        "kind": "hold_zone",
+                        "label": label,
+                        "x0": zone.x0,
+                        "y0": zone.y0,
+                        "x1": zone.x1,
+                        "y1": zone.y1,
+                    }));
+                }
+                Objective::Reach { label, x, y, .. } => {
+                    out.push(serde_json::json!({
+                        "kind": "reach",
+                        "label": label,
+                        "x": x,
+                        "y": y,
+                    }));
+                }
+                Objective::Escort { label, x, y, .. } => {
+                    out.push(serde_json::json!({
+                        "kind": "escort",
+                        "label": label,
+                        "x": x,
+                        "y": y,
+                    }));
+                }
+                _ => {}
+            }
+        }
+        serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    fn place_spawn(&mut self, spawn: &crate::missions::Spawn) -> Result<Vec<hecs::Entity>, String> {
+        let (id, structure, is_worker) = {
+            let table = crate::content::content();
+            let def = table
+                .get(&spawn.def_id)
+                .ok_or_else(|| format!("unknown unit {:?}", spawn.def_id))?;
+            (
+                crate::content::intern_id(&def.id),
+                def.is_structure(),
+                def.role == crate::content::Role::Worker,
+            )
+        };
+
+        let mut spawned = Vec::with_capacity(spawn.count.max(1) as usize);
         for i in 0..spawn.count.max(1) {
             let (dx, dy) = spread_offset(i, spawn.spread);
             let entity = self.spawn_definition(
@@ -834,7 +1239,7 @@ impl GameState {
             }
             // A mission that names a worker should get a working one: the
             // harvest loop keys off these components.
-            if def.role == crate::content::Role::Worker {
+            if is_worker {
                 let _ = self.world.insert_one(
                     entity,
                     crate::economy::Cargo {
@@ -851,23 +1256,26 @@ impl GameState {
                     },
                 );
             }
+            spawned.push(entity);
         }
-        Ok(())
+        Ok(spawned)
     }
 
     fn spawn_escort(&mut self, escort: &crate::missions::Escort) -> Result<(), String> {
-        let table = crate::content::content();
-        let def = table
-            .get(&escort.def_id)
-            .ok_or_else(|| format!("escort references unknown unit {:?}", escort.def_id))?;
-        let id: &'static str = def.id.as_str();
+        let (id, default_name) = {
+            let table = crate::content::content();
+            let def = table
+                .get(&escort.def_id)
+                .ok_or_else(|| format!("escort references unknown unit {:?}", escort.def_id))?;
+            (crate::content::intern_id(&def.id), def.name.clone())
+        };
         let entity = self.spawn_definition(id, escort.x, escort.y, None);
         let _ = self.world.insert_one(entity, crate::game::FreeUnit);
         let _ = self.world.insert_one(
             entity,
             Escorted {
                 label: if escort.label.is_empty() {
-                    def.name.clone()
+                    default_name
                 } else {
                     escort.label.clone()
                 },
@@ -878,11 +1286,13 @@ impl GameState {
     }
 
     fn place_resource(&mut self, place: &crate::missions::ResourcePlacement) -> Result<(), String> {
-        let table = crate::content::content();
-        let def = table
-            .get(&place.def_id)
-            .ok_or_else(|| format!("unknown resource {:?}", place.def_id))?;
-        let id: &'static str = def.id.as_str();
+        let id = {
+            let table = crate::content::content();
+            let def = table
+                .get(&place.def_id)
+                .ok_or_else(|| format!("unknown resource {:?}", place.def_id))?;
+            crate::content::intern_id(&def.id)
+        };
         let entity = self.spawn_definition(id, place.x, place.y, None);
         if let Ok(mut node) = self.world.get::<&mut crate::game::ResourceNode>(entity) {
             node.amount_remaining = place.amount;
@@ -900,8 +1310,11 @@ impl GameState {
         let Some(rt) = self.mission.as_ref() else {
             return;
         };
-        let mission_id = rt.mission_id.clone();
-        let Some(mission) = crate::missions::catalogue().get(&mission_id) else {
+        let Some(mission) = rt
+            .active_file
+            .clone()
+            .or_else(|| crate::missions::catalogue().get(&rt.mission_id))
+        else {
             return;
         };
 
@@ -930,17 +1343,30 @@ impl GameState {
                     for spawn in &wave.spawns {
                         // A wave that cannot place is a content bug, but it must
                         // not take the simulation down mid-mission.
-                        let _ = self.place_spawn(spawn);
+                        if let Ok(entities) = self.place_spawn(spawn) {
+                            for entity in entities {
+                                let is_mobile = self
+                                    .world
+                                    .get::<&Unit>(entity)
+                                    .map(|u| u.speed > 0.0)
+                                    .unwrap_or(false);
+                                if is_mobile {
+                                    let _ = self.world.insert_one(entity, crate::game::WaveRaider);
+                                }
+                            }
+                        }
                     }
                     if !label.is_empty()
                         && let Some(rt) = self.mission.as_mut()
                     {
                         rt.last_message = Some(label);
+                        self.push_audio("radio_message", 0, false);
                     }
                 }
                 crate::missions::Trigger::Message { text, .. } => {
                     if let Some(rt) = self.mission.as_mut() {
                         rt.last_message = Some(text);
+                        self.push_audio("radio_message", 0, false);
                     }
                 }
             }
@@ -956,8 +1382,11 @@ impl GameState {
         let Some(rt) = self.mission.as_ref() else {
             return;
         };
-        let mission_id = rt.mission_id.clone();
-        let Some(mission) = crate::missions::catalogue().get(&mission_id) else {
+        let Some(mission) = rt
+            .active_file
+            .clone()
+            .or_else(|| crate::missions::catalogue().get(&rt.mission_id))
+        else {
             return;
         };
 

@@ -15,24 +15,22 @@ Future<String> pingBridge() => RustLib.instance.api.crateApiPingBridge();
 Future<void> createRenderer({required int width, required int height}) =>
     RustLib.instance.api.crateApiCreateRenderer(width: width, height: height);
 
+bool resizeRenderer({required int width, required int height}) =>
+    RustLib.instance.api.crateApiResizeRenderer(width: width, height: height);
+
 Future<void> updateGame() => RustLib.instance.api.crateApiUpdateGame();
 
 Future<void> handleInput({
   required String inputType,
   required double x,
   required double y,
-}) =>
-    RustLib.instance.api.crateApiHandleInput(inputType: inputType, x: x, y: y);
+}) => RustLib.instance.api.crateApiHandleInput(inputType: inputType, x: x, y: y);
 
 Future<void> spawnUnitAligned({
   required double x,
   required double y,
   required int alliance,
-}) => RustLib.instance.api.crateApiSpawnUnitAligned(
-  x: x,
-  y: y,
-  alliance: alliance,
-);
+}) => RustLib.instance.api.crateApiSpawnUnitAligned(x: x, y: y, alliance: alliance);
 
 Future<int> getPlayerGold() => RustLib.instance.api.crateApiGetPlayerGold();
 
@@ -53,8 +51,7 @@ Future<void> selectArea({
 
 Future<void> clearUnits() => RustLib.instance.api.crateApiClearUnits();
 
-Future<void> despawnSelected() =>
-    RustLib.instance.api.crateApiDespawnSelected();
+Future<void> despawnSelected() => RustLib.instance.api.crateApiDespawnSelected();
 
 Future<void> setUnitProperties({
   required BigInt idBits,
@@ -74,11 +71,7 @@ Future<void> paintObstacle({
   required double x,
   required double y,
   required bool isObstacle,
-}) => RustLib.instance.api.crateApiPaintObstacle(
-  x: x,
-  y: y,
-  isObstacle: isObstacle,
-);
+}) => RustLib.instance.api.crateApiPaintObstacle(x: x, y: y, isObstacle: isObstacle);
 
 Future<String> saveMap() => RustLib.instance.api.crateApiSaveMap();
 
@@ -87,8 +80,7 @@ Future<bool> loadMap({required String data}) =>
 
 Future<List<bool>> getMapGrid() => RustLib.instance.api.crateApiGetMapGrid();
 
-Future<List<UnitBridge>> getUnitList() =>
-    RustLib.instance.api.crateApiGetUnitList();
+Future<List<UnitBridge>> getUnitList() => RustLib.instance.api.crateApiGetUnitList();
 
 Future<void> paintElevation({
   required double x,
@@ -113,25 +105,19 @@ Future<void> paintWater({
   required double y,
   required double radius,
   required bool isWater,
-}) => RustLib.instance.api.crateApiPaintWater(
-  x: x,
-  y: y,
-  radius: radius,
-  isWater: isWater,
-);
+}) =>
+    RustLib.instance.api.crateApiPaintWater(x: x, y: y, radius: radius, isWater: isWater);
 
 /// The surface-water mask, row-major.
 Future<List<bool>> getMapWater() => RustLib.instance.api.crateApiGetMapWater();
 
-Future<Float32List> getMapElevation() =>
-    RustLib.instance.api.crateApiGetMapElevation();
+Future<Float32List> getMapElevation() => RustLib.instance.api.crateApiGetMapElevation();
 
 Future<void> renderFrame() => RustLib.instance.api.crateApiRenderFrame();
 
 int getTextureId() => RustLib.instance.api.crateApiGetTextureId();
 
-BigInt getSimulationChecksum() =>
-    RustLib.instance.api.crateApiGetSimulationChecksum();
+BigInt getSimulationChecksum() => RustLib.instance.api.crateApiGetSimulationChecksum();
 
 Future<Uint8List> renderFrameToBytes() =>
     RustLib.instance.api.crateApiRenderFrameToBytes();
@@ -158,8 +144,7 @@ String migratePayload({required String jsonStr, required String path}) =>
 /// does not stay in step, and the symptom is a minimap that quietly lies about
 /// the map -- which is the one job a minimap has. This is the same numbers the
 /// battlefield is drawn with.
-String appearanceGridJson() =>
-    RustLib.instance.api.crateApiAppearanceGridJson();
+String appearanceGridJson() => RustLib.instance.api.crateApiAppearanceGridJson();
 
 String drainDiagnostics() => RustLib.instance.api.crateApiDrainDiagnostics();
 
@@ -168,8 +153,8 @@ String saveScene() => RustLib.instance.api.crateApiSaveScene();
 bool loadScene({required String jsonStr}) =>
     RustLib.instance.api.crateApiLoadScene(jsonStr: jsonStr);
 
-bool loadCampaignMission({required int missionIndex}) => RustLib.instance.api
-    .crateApiLoadCampaignMission(missionIndex: missionIndex);
+bool loadCampaignMission({required int missionIndex}) =>
+    RustLib.instance.api.crateApiLoadCampaignMission(missionIndex: missionIndex);
 
 String getGameStatus() => RustLib.instance.api.crateApiGetGameStatus();
 
@@ -180,19 +165,16 @@ bool restoreSnapshot({required List<int> data}) =>
 
 /// What a building can train right now.
 List<ProductionOption> getProductionOptions({required BigInt buildingBits}) =>
-    RustLib.instance.api.crateApiGetProductionOptions(
-      buildingBits: buildingBits,
-    );
+    RustLib.instance.api.crateApiGetProductionOptions(buildingBits: buildingBits);
 
 SupplyState getSupplyState() => RustLib.instance.api.crateApiGetSupplyState();
 
 /// Queue a unit. Returns a refusal reason string, empty on success, so the UI
 /// can explain the click rather than failing silently.
-String queueProduction({required BigInt buildingBits, required String defId}) =>
-    RustLib.instance.api.crateApiQueueProduction(
-      buildingBits: buildingBits,
-      defId: defId,
-    );
+String queueProduction({required BigInt buildingBits, required String defId}) => RustLib
+    .instance
+    .api
+    .crateApiQueueProduction(buildingBits: buildingBits, defId: defId);
 
 bool cancelProduction({required BigInt buildingBits}) =>
     RustLib.instance.api.crateApiCancelProduction(buildingBits: buildingBits);
@@ -201,31 +183,19 @@ bool setRallyPoint({
   required BigInt buildingBits,
   required double x,
   required double y,
-}) => RustLib.instance.api.crateApiSetRallyPoint(
-  buildingBits: buildingBits,
-  x: x,
-  y: y,
-);
+}) => RustLib.instance.api.crateApiSetRallyPoint(buildingBits: buildingBits, x: x, y: y);
 
-List<BuildingState> getBuildings() =>
-    RustLib.instance.api.crateApiGetBuildings();
+List<BuildingState> getBuildings() => RustLib.instance.api.crateApiGetBuildings();
 
 /// Can this structure be placed here, and why not?
 Placeability checkStructurePlacement({
   required String defId,
   required double x,
   required double y,
-}) => RustLib.instance.api.crateApiCheckStructurePlacement(
-  defId: defId,
-  x: x,
-  y: y,
-);
+}) => RustLib.instance.api.crateApiCheckStructurePlacement(defId: defId, x: x, y: y);
 
-String placeStructure({
-  required String defId,
-  required double x,
-  required double y,
-}) => RustLib.instance.api.crateApiPlaceStructure(defId: defId, x: x, y: y);
+String placeStructure({required String defId, required double x, required double y}) =>
+    RustLib.instance.api.crateApiPlaceStructure(defId: defId, x: x, y: y);
 
 bool demolishBuilding({required BigInt buildingBits}) =>
     RustLib.instance.api.crateApiDemolishBuilding(buildingBits: buildingBits);
@@ -234,22 +204,16 @@ bool demolishBuilding({required BigInt buildingBits}) =>
 List<ProductionOption> getBuildableStructures() =>
     RustLib.instance.api.crateApiGetBuildableStructures();
 
-bool assignWorkerToNode({
-  required BigInt workerBits,
-  required BigInt nodeBits,
-}) => RustLib.instance.api.crateApiAssignWorkerToNode(
-  workerBits: workerBits,
-  nodeBits: nodeBits,
-);
+bool assignWorkerToNode({required BigInt workerBits, required BigInt nodeBits}) => RustLib
+    .instance
+    .api
+    .crateApiAssignWorkerToNode(workerBits: workerBits, nodeBits: nodeBits);
 
 CameraState getCamera() => RustLib.instance.api.crateApiGetCamera();
 
 /// The single mutator. The engine clamps, and the caller adopts the result.
-CameraState setCamera({
-  required double x,
-  required double y,
-  required double zoom,
-}) => RustLib.instance.api.crateApiSetCamera(x: x, y: y, zoom: zoom);
+CameraState setCamera({required double x, required double y, required double zoom}) =>
+    RustLib.instance.api.crateApiSetCamera(x: x, y: y, zoom: zoom);
 
 CameraState panCamera({required double dx, required double dy}) =>
     RustLib.instance.api.crateApiPanCamera(dx: dx, dy: dy);
@@ -268,11 +232,8 @@ CameraState zoomCamera({
 
 /// Frame a world point at a zoom level. Used by minimap clicks and by
 /// "jump to my base".
-CameraState focusCamera({
-  required double x,
-  required double y,
-  required double zoom,
-}) => RustLib.instance.api.crateApiFocusCamera(x: x, y: y, zoom: zoom);
+CameraState focusCamera({required double x, required double y, required double zoom}) =>
+    RustLib.instance.api.crateApiFocusCamera(x: x, y: y, zoom: zoom);
 
 BigInt orderStop() => RustLib.instance.api.crateApiOrderStop();
 
@@ -292,8 +253,7 @@ void selectAddArea({
   required double y1,
   required double x2,
   required double y2,
-}) =>
-    RustLib.instance.api.crateApiSelectAddArea(x1: x1, y1: y1, x2: x2, y2: y2);
+}) => RustLib.instance.api.crateApiSelectAddArea(x1: x1, y1: y1, x2: x2, y2: y2);
 
 void selectSameTypeAt({required double x, required double y}) =>
     RustLib.instance.api.crateApiSelectSameTypeAt(x: x, y: y);
@@ -301,11 +261,9 @@ void selectSameTypeAt({required double x, required double y}) =>
 void clearSelection() => RustLib.instance.api.crateApiClearSelection();
 
 /// Stance of each selected unit, for the command card.
-String selectedStancesJson() =>
-    RustLib.instance.api.crateApiSelectedStancesJson();
+String selectedStancesJson() => RustLib.instance.api.crateApiSelectedStancesJson();
 
-String getMissionListJson() =>
-    RustLib.instance.api.crateApiGetMissionListJson();
+String getMissionListJson() => RustLib.instance.api.crateApiGetMissionListJson();
 
 /// Load a mission by index and report what it wants the player to do.
 String loadMission({required int index}) =>
@@ -315,8 +273,74 @@ String loadMission({required int index}) =>
 String getObjectivesJson() => RustLib.instance.api.crateApiGetObjectivesJson();
 
 /// A `message` trigger's text, consumed once by the HUD.
-String takeMissionMessage() =>
-    RustLib.instance.api.crateApiTakeMissionMessage();
+String takeMissionMessage() => RustLib.instance.api.crateApiTakeMissionMessage();
+
+/// Spawn any built-in or user-authored unit/structure/resource by definition ID.
+/// Returns empty string on success, or an error message.
+String spawnUnitByDefId({required String defId, required double x, required double y}) =>
+    RustLib.instance.api.crateApiSpawnUnitByDefId(defId: defId, x: x, y: y);
+
+/// Editor-mode click selection: selects any entity regardless of faction.
+void selectAnyAt({required double x, required double y}) =>
+    RustLib.instance.api.crateApiSelectAnyAt(x: x, y: y);
+
+/// Editor-mode box selection: selects all entities in the rectangle.
+void selectAnyArea({
+  required double x1,
+  required double y1,
+  required double x2,
+  required double y2,
+}) => RustLib.instance.api.crateApiSelectAnyArea(x1: x1, y1: y1, x2: x2, y2: y2);
+
+/// Returns the full active unit definitions and production rules as JSON.
+String getContentJson() => RustLib.instance.api.crateApiGetContentJson();
+
+/// Create or update a unit definition in the live registry. Returns `""` on ok.
+String upsertUnitDefinitionJson({required String unitJson}) =>
+    RustLib.instance.api.crateApiUpsertUnitDefinitionJson(unitJson: unitJson);
+
+/// Delete a custom unit definition. Returns `""` on ok.
+String deleteUnitDefinition({required String defId}) =>
+    RustLib.instance.api.crateApiDeleteUnitDefinition(defId: defId);
+
+/// Replace the production rule table. Returns `""` on ok.
+String setProductionRulesJson({required String rulesJson}) =>
+    RustLib.instance.api.crateApiSetProductionRulesJson(rulesJson: rulesJson);
+
+/// Restore built-in unit definitions and production rules.
+void resetContentDefaults() => RustLib.instance.api.crateApiResetContentDefaults();
+
+/// Capture the current battlefield and merge it with authored mission metadata
+/// into a validated `RTSMISSION1` JSON document.
+String exportCurrentMissionJson({required String metaJson}) =>
+    RustLib.instance.api.crateApiExportCurrentMissionJson(metaJson: metaJson);
+
+/// Validate and immediately load a `RTSMISSION1` document for live playtest.
+String playtestMissionJson({required String missionJson}) =>
+    RustLib.instance.api.crateApiPlaytestMissionJson(missionJson: missionJson);
+
+/// Validate and install a self-contained `.rtscampaign` (`RTSCAMP1`) bundle.
+/// Returns `""` on success, or an actionable validation error.
+String installCampaignJson({required String campaignJson}) =>
+    RustLib.instance.api.crateApiInstallCampaignJson(campaignJson: campaignJson);
+
+/// Unload any custom campaign and return to the built-in showcase campaign.
+void resetCampaignToDefault() => RustLib.instance.api.crateApiResetCampaignToDefault();
+
+/// Metadata for the active campaign (built-in or custom).
+String getActiveCampaignMetaJson() =>
+    RustLib.instance.api.crateApiGetActiveCampaignMetaJson();
+
+/// Battlefield objective markers (hold zones, reach/escort beacons) as JSON.
+String getMissionMarkersJson() => RustLib.instance.api.crateApiGetMissionMarkersJson();
+
+/// Returns the full `RTSMISSION1` JSON for mission at `index`, or empty string.
+String getMissionDocumentJson({required int index}) =>
+    RustLib.instance.api.crateApiGetMissionDocumentJson(index: index);
+
+/// Drains queued simulation audio cues (`weapon_fire`, `unit_death`, orders,
+/// construction, radio messages) as a JSON array for the Flutter audio layer.
+String drainAudioEventsJson() => RustLib.instance.api.crateApiDrainAudioEventsJson();
 
 class BuildingState {
   final BigInt entityBits;
@@ -385,8 +409,7 @@ class CameraState {
   });
 
   @override
-  int get hashCode =>
-      x.hashCode ^ y.hashCode ^ zoom.hashCode ^ halfExtent.hashCode;
+  int get hashCode => x.hashCode ^ y.hashCode ^ zoom.hashCode ^ halfExtent.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -414,10 +437,7 @@ class Placeability {
 
   @override
   int get hashCode =>
-      allowed.hashCode ^
-      reason.hashCode ^
-      costGold.hashCode ^
-      costAether.hashCode;
+      allowed.hashCode ^ reason.hashCode ^ costGold.hashCode ^ costAether.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -503,11 +523,7 @@ class SupplyState {
   final int used;
   final int remaining;
 
-  const SupplyState({
-    required this.cap,
-    required this.used,
-    required this.remaining,
-  });
+  const SupplyState({required this.cap, required this.used, required this.remaining});
 
   @override
   int get hashCode => cap.hashCode ^ used.hashCode ^ remaining.hashCode;
@@ -537,6 +553,7 @@ class UnitBridge {
   final int goldRemaining;
   final int resourceType;
   final int resourceRemaining;
+  final String defId;
 
   const UnitBridge({
     required this.id,
@@ -553,6 +570,7 @@ class UnitBridge {
     required this.goldRemaining,
     required this.resourceType,
     required this.resourceRemaining,
+    required this.defId,
   });
 
   @override
@@ -570,7 +588,8 @@ class UnitBridge {
       alliance.hashCode ^
       goldRemaining.hashCode ^
       resourceType.hashCode ^
-      resourceRemaining.hashCode;
+      resourceRemaining.hashCode ^
+      defId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -590,5 +609,6 @@ class UnitBridge {
           alliance == other.alliance &&
           goldRemaining == other.goldRemaining &&
           resourceType == other.resourceType &&
-          resourceRemaining == other.resourceRemaining;
+          resourceRemaining == other.resourceRemaining &&
+          defId == other.defId;
 }

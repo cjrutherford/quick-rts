@@ -14,7 +14,7 @@ use native::game::{Faction, GameState, MAP_SIZE, UnitKind};
 /// `spawn_unit_archetype` marks units free (the scenario path); anything that
 /// should count against the cap has to arrive the way a trained unit does.
 fn trained(g: &mut GameState, def_id: &str, x: f32, y: f32) -> hecs::Entity {
-    let id: &'static str = content::content().require(def_id).id.as_str();
+    let id: &'static str = content::intern_id(&content::content().require(def_id).id);
     g.spawn_definition(id, x, y, None)
 }
 

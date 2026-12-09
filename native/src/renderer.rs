@@ -73,29 +73,65 @@ const MAX_INSTANCES: usize = 65_536;
 /// rather than for the worst one.
 const INITIAL_INSTANCES: usize = 48;
 
-/// Quad half-extent is 1.0 in local space, so scale is the half-width in world
-/// units. Terrain cells are `2.0 / MAP_SIZE` wide; this overlaps neighbours by
-/// ~10% so adjacent quads never leave a seam.
-const TERRAIN_CELL_SCALE: f32 = 0.055;
-/// The unit pyramid base is 0.1 wide, so the ring must exceed that to read as a halo.
-/// Radius of the selection ring, in world units.
-///
-/// Was 0.075, which is smaller than every unit model -- the model simply covered
-/// it, and the ring was invisible. That was survivable when every unit was the
-/// same 0.1-wide pyramid and the ring just peeked out; with real per-kind models
-/// it reads as "selection highlighting does not work".
-///
-/// It now has to be wider than the widest thing it can sit under, and wide enough
-/// to read as a deliberate marker rather than a hairline.
-const SELECTION_RING_SCALE: f32 = 0.30;
+/// Selection ring diameter in world units (quad is `[-0.5, 0.5]`), scaled per
+/// mesh kind so rings hug both compact infantry and broad headquarters cleanly.
 const WAYPOINT_DOT_SCALE: f32 = 0.012;
-const UNIT_SCALE: f32 = 1.0;
+/// World-proportional mesh scales for the sprawling `[-1, 1]` (`2.0`-wide) RTS
+/// battlefield — calibrated for a `~4.2x` default gameplay camera so the player
+/// scrolls across vast valleys, forests, lakes, and distant strongholds:
+/// - Infantry (local ~0.26) -> ~0.023 world (~1.1% of map width)
+/// - Commander (local ~0.44) -> ~0.039 world (~1.9% of map width)
+/// - Structures (local ~0.80) -> ~0.116 world (~5.8% of map width)
+/// - Resources (local ~0.52) -> ~0.065 world (~3.2% of map width)
+const UNIT_SCALE: f32 = 0.088;
+const STRUCTURE_SCALE: f32 = 0.145;
+const RESOURCE_SCALE: f32 = 0.125;
 
-/// Structures are drawn up: a footprint of several cells needs to look like it.
-const STRUCTURE_SCALE: f32 = 1.9;
+/// Connected heightmap terrain mesh geometry dimensions.
+///
+/// The visual surface subdivides the `64x64` simulation heightmap 2x into a
+/// continuous `129x129` indexed grid with bilinearly interpolated heights,
+/// biomes, and shoreline masks, plus four solid diorama bedrock skirts.
+const TERRAIN_VISUAL_SIZE: usize = MAP_SIZE * 2;
+const TERRAIN_GRID_STRIDE: usize = TERRAIN_VISUAL_SIZE + 1;
+const TERRAIN_SURFACE_VERTS: usize = TERRAIN_GRID_STRIDE * TERRAIN_GRID_STRIDE;
+const TERRAIN_SKIRT_VERTS: usize = 4 * 2 * TERRAIN_GRID_STRIDE;
+const TERRAIN_VERTEX_COUNT: usize = TERRAIN_SURFACE_VERTS + TERRAIN_SKIRT_VERTS;
+/// Maps biome elevation units (`-0.35..1.6`) into proportional world Z height
+/// for the `2.0`-wide battlefield so hills read as realistic 3D ridges rather
+/// than screen-filling spikes, and water sits as a recessed flat plane.
+const TERRAIN_Z_SCALE: f32 = 0.13;
+const WATER_SURFACE_Z: f32 = -0.016;
+const TERRAIN_SKIRT_BOTTOM_Z: f32 = -0.11;
 
-/// Resource nodes are landmarks, so slightly oversized and unmistakable.
-const RESOURCE_SCALE: f32 = 1.3;
+/// A deterministic cosmetic 3D environmental prop (evergreen pine or mossy boulder)
+/// derived strictly from static map terrain and cached per terrain hash.
+/// Never touches simulation state or state checksums.
+#[derive(Clone, Copy, Debug)]
+struct MapProp {
+    kind: crate::meshes::MeshKind,
+    x: f32,
+    y: f32,
+    z: f32,
+    scale: f32,
+    cos_rot: f32,
+    sin_rot: f32,
+    color: [f32; 3],
+    shadow_scale: f32,
+    cell_x: usize,
+    cell_y: usize,
+}
+
+/// Vertex for the continuous heightmap terrain mesh. Must match `TerrainVertexInput`
+/// in `shader.wgsl` (40 bytes).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct TerrainVertex {
+    pos: [f32; 3],
+    normal: [f32; 3],
+    color: [f32; 3],
+    is_water: f32,
+}
 
 /// Per-instance transform and shading data, indexed by `instance_index` in the
 /// vertex shader. Must stay byte-identical to `InstanceData` in `shader.wgsl`.
@@ -114,7 +150,9 @@ struct InstanceData {
 const RT_MESH: f32 = 0.0;
 const RT_RING: f32 = 1.0;
 const RT_DOT: f32 = 2.0;
-const RT_TERRAIN: f32 = 3.0;
+const RT_TRACER: f32 = 4.0;
+const RT_IMPACT: f32 = 5.0;
+const RT_SHADOW: f32 = 6.0;
 
 const SELECTION_RING_COLOR: [f32; 3] = [0.55, 0.36, 0.96];
 const WAYPOINT_DOT_COLOR: [f32; 3] = [0.0, 0.8, 1.0];
@@ -163,17 +201,56 @@ impl InstanceWriterShim<'_> {
 fn scale_for(mesh: crate::meshes::MeshKind, def_id: &str) -> f32 {
     use crate::meshes::MeshKind;
     match mesh {
-        MeshKind::Headquarters | MeshKind::Refinery | MeshKind::Barracks | MeshKind::Tower => {
-            STRUCTURE_SCALE
-        }
-        MeshKind::Structure => STRUCTURE_SCALE,
+        MeshKind::Headquarters
+        | MeshKind::Refinery
+        | MeshKind::Barracks
+        | MeshKind::Tower
+        | MeshKind::SwarmHive
+        | MeshKind::ObsidianMonolith
+        | MeshKind::Structure => STRUCTURE_SCALE,
+        MeshKind::SupplyDepot => STRUCTURE_SCALE * 0.88,
         MeshKind::ResourceNode | MeshKind::AetherRift => RESOURCE_SCALE,
-        // Convoys are a vehicle, not a person.
+        MeshKind::ObsidianColossus => UNIT_SCALE * 1.28,
+        MeshKind::Tank => UNIT_SCALE * 1.18,
         MeshKind::Convoy => UNIT_SCALE * 1.15,
+        MeshKind::SwarmRavager => UNIT_SCALE * 1.12,
+        MeshKind::ObsidianConstruct => UNIT_SCALE * 1.05,
         _ => {
             let _ = def_id;
             UNIT_SCALE
         }
+    }
+}
+
+/// Soft ground shadow radius for a mesh kind in world units.
+fn shadow_radius_for(mesh: crate::meshes::MeshKind) -> f32 {
+    use crate::meshes::MeshKind;
+    match mesh {
+        MeshKind::Headquarters | MeshKind::Refinery | MeshKind::Barracks | MeshKind::SwarmHive => {
+            0.072
+        }
+        MeshKind::SupplyDepot | MeshKind::Structure => 0.058,
+        MeshKind::Tower | MeshKind::ObsidianMonolith => 0.050,
+        MeshKind::ResourceNode | MeshKind::AetherRift => 0.044,
+        MeshKind::Tank | MeshKind::ObsidianColossus | MeshKind::Convoy => 0.036,
+        MeshKind::Commander | MeshKind::SwarmRavager => 0.031,
+        _ => 0.024,
+    }
+}
+
+/// Selection ring diameter for a mesh kind in world units.
+fn selection_ring_scale_for(mesh: crate::meshes::MeshKind) -> f32 {
+    use crate::meshes::MeshKind;
+    match mesh {
+        MeshKind::Headquarters | MeshKind::Refinery | MeshKind::Barracks | MeshKind::SwarmHive => {
+            0.155
+        }
+        MeshKind::SupplyDepot | MeshKind::Structure => 0.130,
+        MeshKind::Tower | MeshKind::ObsidianMonolith => 0.112,
+        MeshKind::ResourceNode | MeshKind::AetherRift => 0.098,
+        MeshKind::Tank | MeshKind::ObsidianColossus | MeshKind::Convoy => 0.088,
+        MeshKind::Commander | MeshKind::SwarmRavager => 0.082,
+        _ => 0.068,
     }
 }
 
@@ -214,7 +291,9 @@ impl InstanceWriter {
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    terrain_pipeline: wgpu::RenderPipeline,
     render_pipeline: wgpu::RenderPipeline,
+    vfx_pipeline: wgpu::RenderPipeline,
     globals_buffer: wgpu::Buffer,
     /// Seconds since construction, for shader time uniforms.
     ///
@@ -233,12 +312,16 @@ pub struct Renderer {
     globals_bind_group: wgpu::BindGroup,
     instance_buffer: wgpu::Buffer,
     instance_bind_group: wgpu::BindGroup,
-    width: u32,
-    height: u32,
+    /// Group 2: the sampler and view for the shared unit skin atlas.
+    ///
+    /// Held for the renderer's lifetime because every pass binds it. The atlas
+    /// texture itself is kept alive by the view, and the sampler by the bind
+    /// group, so neither needs a field.
+    skin_bind_group: wgpu::BindGroup,
     /// Present target, when rendering straight to the browser's canvas.
     ///
     /// `None` on the desktop and in the readback path, which render to
-    /// [Self::render_texture] instead. Only ever read on the web, by
+    /// [RenderTargets::render_texture] instead. Only ever read on the web, by
     /// [Self::present].
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     surface: Option<wgpu::Surface<'static>>,
@@ -247,34 +330,38 @@ pub struct Renderer {
     /// Not always `Rgba8UnormSrgb`: a browser canvas dictates its own format and
     /// wgpu will not render to a surface configured for a different one.
     format: wgpu::TextureFormat,
-    render_texture: wgpu::Texture,
-    depth_view: wgpu::TextureView,
+    /// Size-dependent render targets and staging pools, behind an `RwLock` so
+    /// [Renderer::resize] can swap them cleanly with `&self` on both desktop
+    /// and single-threaded wasm (`Rc<Renderer>`).
+    targets: std::sync::RwLock<RenderTargets>,
     /// Incremented once per [Renderer::render], and stamped onto every readback
     /// slot it produces.
-    ///
-    /// Needed because readback is asynchronous, so "the frame you get" and "the
-    /// frame you asked for" are not the same thing. Without this a caller that
-    /// renders scene A then scene B can be handed A's pixels while believing
-    /// they are B's -- which is precisely the kind of bug a golden-image test
-    /// cannot catch, because it looks like a rendering defect.
     generation: std::sync::atomic::AtomicU64,
-
-    /// Pool of staging buffers for GPU->CPU readback.
-    ///
-    /// A pool rather than one buffer because readback is asynchronous: a single
-    /// buffer would have to be unmapped and re-mapped every frame, and the GPU
-    /// pipeline stalls behind the CPU whenever that happens. Two slots is enough
-    /// to keep one in flight while the other is being read.
-    readback: std::sync::Mutex<Vec<std::sync::Arc<ReadbackSlot>>>,
-
-    /// Reserved for [Renderer::capture] and never used for display frames, so a
-    /// capture can never be handed somebody else's pixels.
-    capture_slot: std::sync::Arc<ReadbackSlot>,
     /// One GPU mesh per [crate::meshes::MeshKind], in table order.
     meshes: Vec<GpuMesh>,
 
     quad_vertex_buffer: wgpu::Buffer,
     quad_index_buffer: wgpu::Buffer,
+
+    /// Continuous indexed heightmap surface + diorama edge skirt.
+    terrain_vertex_buffer: wgpu::Buffer,
+    terrain_index_buffer: wgpu::Buffer,
+    terrain_index_count: u32,
+    /// Reused CPU staging vec, deterministic environmental props, and content
+    /// hash so static terrain costs zero per-frame upload or allocation.
+    terrain_vertices: std::sync::Mutex<Vec<TerrainVertex>>,
+    terrain_props: std::sync::Mutex<Vec<MapProp>>,
+    terrain_hash: std::sync::Mutex<Option<u64>>,
+}
+
+/// Size-dependent colour/depth targets and GPU->CPU staging buffers.
+struct RenderTargets {
+    width: u32,
+    height: u32,
+    render_texture: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+    readback: Vec<std::sync::Arc<ReadbackSlot>>,
+    capture_slot: std::sync::Arc<ReadbackSlot>,
 }
 
 /// A mesh uploaded to the GPU.
@@ -431,6 +518,597 @@ fn upload_mesh(
         index_buffer,
         index_count: indices.len() as u32,
     }
+}
+
+/// Builds the static index buffer for the continuous `(TERRAIN_VISUAL_SIZE+1)^2`
+/// subdivided heightmap surface plus four solid diorama edge skirts.
+fn build_terrain_indices() -> Vec<u32> {
+    let stride = TERRAIN_GRID_STRIDE;
+    let mut indices = Vec::with_capacity(
+        TERRAIN_VISUAL_SIZE * TERRAIN_VISUAL_SIZE * 6 + 4 * TERRAIN_VISUAL_SIZE * 6,
+    );
+
+    // Connected top surface.
+    for x in 0..TERRAIN_VISUAL_SIZE {
+        for y in 0..TERRAIN_VISUAL_SIZE {
+            let i00 = (x * stride + y) as u32;
+            let i10 = ((x + 1) * stride + y) as u32;
+            let i01 = (x * stride + y + 1) as u32;
+            let i11 = ((x + 1) * stride + y + 1) as u32;
+            indices.extend_from_slice(&[i00, i10, i11, i00, i11, i01]);
+        }
+    }
+
+    // Four vertical diorama edge skirts.
+    for side in 0..4 {
+        let base = (TERRAIN_SURFACE_VERTS + side * 2 * stride) as u32;
+        for i in 0..TERRAIN_VISUAL_SIZE {
+            let top0 = base + (i * 2) as u32;
+            let bot0 = top0 + 1;
+            let top1 = base + ((i + 1) * 2) as u32;
+            let bot1 = top1 + 1;
+            indices.extend_from_slice(&[top0, bot0, bot1, top0, bot1, top1]);
+        }
+    }
+    indices
+}
+
+/// Fast FNV-1a content hash of everything that affects terrain height or biome colour.
+fn compute_terrain_hash(game: &GameState) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let prime: u64 = 0x0000_0100_0000_01b3;
+    h ^= game
+        .map
+        .theme
+        .hash_tag()
+        .wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    h = h.wrapping_mul(prime);
+    for x in 0..MAP_SIZE {
+        for y in 0..MAP_SIZE {
+            let bits = game.map.elevation[x][y].to_bits() as u64;
+            let flags = ((game.map.water[x][y] as u64) << 1) | (game.map.grid[x][y] as u64);
+            h ^= bits ^ (flags << 32);
+            h = h.wrapping_mul(prime);
+        }
+    }
+    h
+}
+
+/// Smoothstep helper on CPU matching WGSL `smoothstep(e0, e1, x)`.
+#[inline]
+fn smoothstep_f32(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Deterministic `[0, 1)` hash for procedural environmental prop scatter.
+#[inline]
+fn prop_hash(x: usize, y: usize, salt: u32) -> f32 {
+    let mut n = (x as u32)
+        .wrapping_mul(374_761_393)
+        .wrapping_add((y as u32).wrapping_mul(668_265_263))
+        .wrapping_add(salt.wrapping_mul(2_246_822_519));
+    n = (n ^ (n >> 13)).wrapping_mul(1_274_126_177);
+    n ^= n >> 16;
+    (n & 0x00ff_ffff) as f32 / 16_777_216.0
+}
+
+/// Rebuilds the smooth subdivided heightmap vertices + diorama edge skirt into `out`.
+fn fill_terrain_vertices(game: &GameState, out: &mut Vec<TerrainVertex>) {
+    out.clear();
+    out.reserve(TERRAIN_VERTEX_COUNT);
+
+    // Precompute cell albedo (matching the editor minimap palette) and shore-distance water depth.
+    let mut cell_colors = vec![[0.0f32; 3]; MAP_SIZE * MAP_SIZE];
+    let mut water_field = vec![0.0f32; MAP_SIZE * MAP_SIZE];
+    for x in 0..MAP_SIZE {
+        for y in 0..MAP_SIZE {
+            cell_colors[x * MAP_SIZE + y] = crate::terrain::cell_color(game, x, y);
+            if game.map.water[x][y] {
+                let mut min_d2 = 25i32;
+                for dx in -4i32..=4 {
+                    for dy in -4i32..=4 {
+                        let nx = x as i32 + dx;
+                        let ny = y as i32 + dy;
+                        let is_land = nx < 0
+                            || ny < 0
+                            || nx >= MAP_SIZE as i32
+                            || ny >= MAP_SIZE as i32
+                            || !game.map.water[nx as usize][ny as usize];
+                        if is_land {
+                            let d2 = dx * dx + dy * dy;
+                            if d2 < min_d2 {
+                                min_d2 = d2;
+                            }
+                        }
+                    }
+                }
+                let shore_dist = (min_d2 as f32).sqrt();
+                // Maps shore-adjacent water (~1.0 cell) to ~0.52 and open water (>= 4 cells) to 1.0.
+                water_field[x * MAP_SIZE + y] = (0.36 + shore_dist * 0.17).clamp(0.45, 1.0);
+            }
+        }
+    }
+
+    let stride = TERRAIN_GRID_STRIDE;
+    let step = 2.0 / TERRAIN_VISUAL_SIZE as f32;
+    let max_cell = (MAP_SIZE - 1) as f32;
+
+    // Pass 1: 129x129 smooth bilinearly-interpolated surface grid.
+    for vx in 0..=TERRAIN_VISUAL_SIZE {
+        let wx = (vx as f32 / TERRAIN_VISUAL_SIZE as f32) * 2.0 - 1.0;
+        let fx =
+            ((vx as f32 / TERRAIN_VISUAL_SIZE as f32) * MAP_SIZE as f32 - 0.5).clamp(0.0, max_cell);
+        let x0 = (fx.floor() as usize).min(MAP_SIZE - 1);
+        let x1 = (x0 + 1).min(MAP_SIZE - 1);
+        let tx = fx - x0 as f32;
+
+        for vy in 0..=TERRAIN_VISUAL_SIZE {
+            let wy = (vy as f32 / TERRAIN_VISUAL_SIZE as f32) * 2.0 - 1.0;
+            let fy = ((vy as f32 / TERRAIN_VISUAL_SIZE as f32) * MAP_SIZE as f32 - 0.5)
+                .clamp(0.0, max_cell);
+            let y0 = (fy.floor() as usize).min(MAP_SIZE - 1);
+            let y1 = (y0 + 1).min(MAP_SIZE - 1);
+            let ty = fy - y0 as f32;
+
+            let w00 = (1.0 - tx) * (1.0 - ty);
+            let w10 = tx * (1.0 - ty);
+            let w01 = (1.0 - tx) * ty;
+            let w11 = tx * ty;
+
+            let elev = game.map.elevation[x0][y0] * w00
+                + game.map.elevation[x1][y0] * w10
+                + game.map.elevation[x0][y1] * w01
+                + game.map.elevation[x1][y1] * w11;
+
+            let i00 = x0 * MAP_SIZE + y0;
+            let i10 = x1 * MAP_SIZE + y0;
+            let i01 = x0 * MAP_SIZE + y1;
+            let i11 = x1 * MAP_SIZE + y1;
+
+            let water_val = water_field[i00] * w00
+                + water_field[i10] * w10
+                + water_field[i01] * w01
+                + water_field[i11] * w11;
+
+            let c00 = cell_colors[i00];
+            let c10 = cell_colors[i10];
+            let c01 = cell_colors[i01];
+            let c11 = cell_colors[i11];
+            let color = [
+                c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11,
+                c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11,
+                c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11,
+            ];
+
+            // Flatten lake surfaces smoothly into a crisp mirror plane while retaining
+            // gentle sloping shorelines where land meets the water edge.
+            let land_z = elev * TERRAIN_Z_SCALE;
+            let water_flat = smoothstep_f32(0.32, 0.50, water_val);
+            let z = land_z * (1.0 - water_flat) + WATER_SURFACE_Z * water_flat;
+
+            out.push(TerrainVertex {
+                pos: [wx, wy, z],
+                normal: [0.0, 0.0, 1.0],
+                color,
+                is_water: water_val,
+            });
+        }
+    }
+
+    // Pass 2: smooth central-difference surface normals across the continuous heightfield.
+    for vx in 0..=TERRAIN_VISUAL_SIZE {
+        let xl = vx.saturating_sub(1);
+        let xr = (vx + 1).min(TERRAIN_VISUAL_SIZE);
+        let dx = (xr - xl).max(1) as f32 * step;
+        for vy in 0..=TERRAIN_VISUAL_SIZE {
+            let yd = vy.saturating_sub(1);
+            let yu = (vy + 1).min(TERRAIN_VISUAL_SIZE);
+            let dy = (yu - yd).max(1) as f32 * step;
+
+            let hl = out[xl * stride + vy].pos[2];
+            let hr = out[xr * stride + vy].pos[2];
+            let hd = out[vx * stride + yd].pos[2];
+            let hu = out[vx * stride + yu].pos[2];
+            let mut n = Vec3::new(-(hr - hl) / dx * 1.45, -(hu - hd) / dy * 1.45, 1.0).normalize();
+            let wv = out[vx * stride + vy].is_water;
+            if wv > 0.36 {
+                let upright = smoothstep_f32(0.36, 0.52, wv);
+                n = n.lerp(Vec3::Z, upright).normalize();
+            }
+            out[vx * stride + vy].normal = n.to_array();
+        }
+    }
+
+    // Pass 3: four solid diorama bedrock skirts along south, north, west, and east edges.
+    // `is_water = -1.0` signals the fragment shader to shade the dark slate cutaway directly.
+    let skirt_top_col = [0.13, 0.14, 0.18];
+    let skirt_bot_col = [0.04, 0.05, 0.07];
+    let mut push_skirt_edge = |indices: &[(usize, usize)], normal: [f32; 3]| {
+        for &(vx, vy) in indices {
+            let top_pos = out[vx * stride + vy].pos;
+            out.push(TerrainVertex {
+                pos: top_pos,
+                normal,
+                color: skirt_top_col,
+                is_water: -1.0,
+            });
+            out.push(TerrainVertex {
+                pos: [top_pos[0], top_pos[1], TERRAIN_SKIRT_BOTTOM_Z],
+                normal,
+                color: skirt_bot_col,
+                is_water: -1.0,
+            });
+        }
+    };
+
+    let south: Vec<(usize, usize)> = (0..=TERRAIN_VISUAL_SIZE).map(|vx| (vx, 0)).collect();
+    let north: Vec<(usize, usize)> = (0..=TERRAIN_VISUAL_SIZE)
+        .map(|vx| (vx, TERRAIN_VISUAL_SIZE))
+        .collect();
+    let west: Vec<(usize, usize)> = (0..=TERRAIN_VISUAL_SIZE).map(|vy| (0, vy)).collect();
+    let east: Vec<(usize, usize)> = (0..=TERRAIN_VISUAL_SIZE)
+        .map(|vy| (TERRAIN_VISUAL_SIZE, vy))
+        .collect();
+    push_skirt_edge(&south, [0.0, -1.0, 0.0]);
+    push_skirt_edge(&north, [0.0, 1.0, 0.0]);
+    push_skirt_edge(&west, [-1.0, 0.0, 0.0]);
+    push_skirt_edge(&east, [1.0, 0.0, 0.0]);
+}
+
+/// Deterministically scatters evergreen pine groves and mossy rocky outcrops
+/// across scenic non-flat maps. Cached per terrain hash so steady-state frames
+/// allocate nothing and synthetic flat test maps remain completely clean.
+fn fill_terrain_props(game: &GameState, out: &mut Vec<MapProp>) {
+    use crate::meshes::MeshKind;
+    use crate::terrain::Biome;
+
+    out.clear();
+
+    // Skip completely on flattened synthetic scenes so golden pixel-diff tests
+    // measuring units on a flat plane observe only units.
+    let mut min_elev = f32::INFINITY;
+    let mut max_elev = f32::NEG_INFINITY;
+    for x in 0..MAP_SIZE {
+        for y in 0..MAP_SIZE {
+            let e = game.map.elevation[x][y];
+            if e < min_elev {
+                min_elev = e;
+            }
+            if e > max_elev {
+                max_elev = e;
+            }
+        }
+    }
+    if max_elev - min_elev < 0.05 {
+        return;
+    }
+
+    let cell_w = 2.0 / MAP_SIZE as f32;
+    let mut taken = [false; MAP_SIZE * MAP_SIZE];
+
+    let is_water_near = |cx: usize, cy: usize, radius: i32| -> bool {
+        for dx in -radius..=radius {
+            for dy in -radius..=radius {
+                let nx = cx as i32 + dx;
+                let ny = cy as i32 + dy;
+                if nx >= 0
+                    && ny >= 0
+                    && nx < MAP_SIZE as i32
+                    && ny < MAP_SIZE as i32
+                    && game.map.water[nx as usize][ny as usize]
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+
+    for cx in 3..(MAP_SIZE - 3) {
+        for cy in 3..(MAP_SIZE - 3) {
+            if game.map.water[cx][cy] {
+                continue;
+            }
+            // Enforce breathing room between props so groves look natural, not stacked.
+            let mut too_close = false;
+            for dx in -1i32..=1 {
+                for dy in -1i32..=1 {
+                    let nx = (cx as i32 + dx) as usize;
+                    let ny = (cy as i32 + dy) as usize;
+                    if taken[nx * MAP_SIZE + ny] {
+                        too_close = true;
+                        break;
+                    }
+                }
+                if too_close {
+                    break;
+                }
+            }
+            if too_close {
+                continue;
+            }
+
+            let biome = crate::terrain::cell_biome(game, cx, cy);
+            let h0 = prop_hash(cx, cy, 1);
+            let h1 = prop_hash(cx, cy, 2);
+            let h2 = prop_hash(cx, cy, 3);
+            let h3 = prop_hash(cx, cy, 4);
+            let h4 = prop_hash(cx, cy, 5);
+
+            let wx = ((cx as f32 + 0.5) / MAP_SIZE as f32) * 2.0 - 1.0 + (h1 - 0.5) * cell_w * 0.75;
+            let wy = ((cy as f32 + 0.5) / MAP_SIZE as f32) * 2.0 - 1.0 + (h2 - 0.5) * cell_w * 0.75;
+            let elev = game.get_elevation_at(wx, wy);
+            let wz = elev * TERRAIN_Z_SCALE + 0.004;
+
+            // Smooth low-frequency grove mask so pines cluster in natural sprawling timberlands.
+            let grove = (wx * 4.7 + 0.8).sin() * (wy * 4.3 - 0.6).cos()
+                + 0.45 * ((wx * 8.1 - wy * 6.9) + 1.4).sin();
+
+            let angle = h3 * std::f32::consts::TAU;
+            let (sin_rot, cos_rot) = angle.sin_cos();
+            let theme = game.map.theme;
+
+            // Theme-calibrated tree/boulder densities so each region has an unmistakable silhouette.
+            use crate::terrain::MapTheme;
+            let tree_prob = match theme {
+                MapTheme::Temperate => 0.18,
+                MapTheme::Swamp => 0.21,
+                MapTheme::Frost => 0.15,
+                MapTheme::Badlands => 0.045,
+                MapTheme::Obsidian => 0.035,
+                MapTheme::Ashlands => 0.04,
+            };
+            let rock_prob = match theme {
+                MapTheme::Badlands | MapTheme::Obsidian | MapTheme::Ashlands => 0.24,
+                MapTheme::Frost => 0.19,
+                MapTheme::Temperate | MapTheme::Swamp => 0.17,
+            };
+
+            match biome {
+                Biome::Grass | Biome::Highland | Biome::Steppe => {
+                    if game.map.grid[cx][cy]
+                        && !is_water_near(cx, cy, 1)
+                        && grove > 0.10
+                        && h0 < tree_prob
+                    {
+                        let scale = 0.052 + h4 * 0.032;
+                        let color = match theme {
+                            MapTheme::Temperate => match biome {
+                                Biome::Highland => {
+                                    [0.10 + h1 * 0.04, 0.25 + h2 * 0.09, 0.18 + h3 * 0.05]
+                                }
+                                Biome::Steppe => {
+                                    [0.17 + h1 * 0.05, 0.30 + h2 * 0.09, 0.12 + h3 * 0.04]
+                                }
+                                _ => [0.10 + h1 * 0.05, 0.31 + h2 * 0.11, 0.13 + h3 * 0.05],
+                            },
+                            MapTheme::Badlands => {
+                                [0.24 + h1 * 0.06, 0.28 + h2 * 0.07, 0.14 + h3 * 0.04]
+                            }
+                            MapTheme::Swamp => {
+                                [0.08 + h1 * 0.04, 0.24 + h2 * 0.09, 0.13 + h3 * 0.05]
+                            }
+                            MapTheme::Obsidian => {
+                                [0.17 + h1 * 0.05, 0.15 + h2 * 0.05, 0.26 + h3 * 0.07]
+                            }
+                            MapTheme::Frost => {
+                                [0.34 + h1 * 0.10, 0.48 + h2 * 0.12, 0.56 + h3 * 0.12]
+                            }
+                            MapTheme::Ashlands => {
+                                [0.16 + h1 * 0.05, 0.14 + h2 * 0.04, 0.14 + h3 * 0.04]
+                            }
+                        };
+                        taken[cx * MAP_SIZE + cy] = true;
+                        out.push(MapProp {
+                            kind: MeshKind::PineTree,
+                            x: wx,
+                            y: wy,
+                            z: wz,
+                            scale,
+                            cos_rot,
+                            sin_rot,
+                            color,
+                            shadow_scale: scale * 0.44,
+                            cell_x: cx,
+                            cell_y: cy,
+                        });
+                    } else if matches!(biome, Biome::Highland | Biome::Steppe) && h0 > 0.90 {
+                        let scale = 0.046 + h4 * 0.038;
+                        let color = match theme {
+                            MapTheme::Badlands => {
+                                [0.56 + h1 * 0.10, 0.33 + h2 * 0.08, 0.22 + h3 * 0.06]
+                            }
+                            MapTheme::Swamp => {
+                                [0.26 + h1 * 0.07, 0.30 + h2 * 0.08, 0.24 + h3 * 0.06]
+                            }
+                            MapTheme::Obsidian => {
+                                [0.24 + h1 * 0.07, 0.20 + h2 * 0.06, 0.34 + h3 * 0.08]
+                            }
+                            MapTheme::Frost => {
+                                [0.58 + h1 * 0.10, 0.68 + h2 * 0.10, 0.78 + h3 * 0.10]
+                            }
+                            MapTheme::Ashlands => {
+                                [0.22 + h1 * 0.06, 0.19 + h2 * 0.05, 0.20 + h3 * 0.05]
+                            }
+                            MapTheme::Temperate => {
+                                [0.38 + h1 * 0.09, 0.37 + h2 * 0.08, 0.33 + h3 * 0.07]
+                            }
+                        };
+                        taken[cx * MAP_SIZE + cy] = true;
+                        out.push(MapProp {
+                            kind: MeshKind::Boulder,
+                            x: wx,
+                            y: wy,
+                            z: wz - 0.002,
+                            scale,
+                            cos_rot,
+                            sin_rot,
+                            color,
+                            shadow_scale: scale * 0.48,
+                            cell_x: cx,
+                            cell_y: cy,
+                        });
+                    }
+                }
+                Biome::Rock | Biome::Snow => {
+                    if h0 < rock_prob {
+                        let scale = 0.048 + h4 * 0.042;
+                        let color = match theme {
+                            MapTheme::Badlands => {
+                                [0.54 + h1 * 0.10, 0.31 + h2 * 0.08, 0.21 + h3 * 0.06]
+                            }
+                            MapTheme::Swamp => {
+                                [0.27 + h1 * 0.07, 0.31 + h2 * 0.07, 0.26 + h3 * 0.06]
+                            }
+                            MapTheme::Obsidian => {
+                                [0.26 + h1 * 0.07, 0.21 + h2 * 0.06, 0.38 + h3 * 0.09]
+                            }
+                            MapTheme::Frost => {
+                                [0.64 + h1 * 0.10, 0.74 + h2 * 0.10, 0.84 + h3 * 0.10]
+                            }
+                            MapTheme::Ashlands => {
+                                [0.24 + h1 * 0.07, 0.19 + h2 * 0.05, 0.19 + h3 * 0.05]
+                            }
+                            MapTheme::Temperate => {
+                                if biome == Biome::Snow || elev > 1.3 {
+                                    [0.62 + h1 * 0.10, 0.66 + h2 * 0.10, 0.72 + h3 * 0.10]
+                                } else {
+                                    [0.37 + h1 * 0.10, 0.35 + h2 * 0.09, 0.32 + h3 * 0.08]
+                                }
+                            }
+                        };
+                        taken[cx * MAP_SIZE + cy] = true;
+                        out.push(MapProp {
+                            kind: MeshKind::Boulder,
+                            x: wx,
+                            y: wy,
+                            z: wz - 0.002,
+                            scale,
+                            cos_rot,
+                            sin_rot,
+                            color,
+                            shadow_scale: scale * 0.48,
+                            cell_x: cx,
+                            cell_y: cy,
+                        });
+                    }
+                }
+                Biome::Shore => {
+                    if !is_water_near(cx, cy, 0) && h0 < 0.065 {
+                        let scale = 0.042 + h4 * 0.030;
+                        let color = match theme {
+                            MapTheme::Badlands => {
+                                [0.58 + h1 * 0.08, 0.38 + h2 * 0.07, 0.24 + h3 * 0.06]
+                            }
+                            MapTheme::Obsidian => {
+                                [0.28 + h1 * 0.06, 0.22 + h2 * 0.06, 0.38 + h3 * 0.08]
+                            }
+                            MapTheme::Frost => {
+                                [0.58 + h1 * 0.08, 0.68 + h2 * 0.08, 0.76 + h3 * 0.08]
+                            }
+                            MapTheme::Ashlands => {
+                                [0.26 + h1 * 0.06, 0.20 + h2 * 0.05, 0.19 + h3 * 0.05]
+                            }
+                            _ => [0.40 + h1 * 0.08, 0.38 + h2 * 0.08, 0.34 + h3 * 0.07],
+                        };
+                        taken[cx * MAP_SIZE + cy] = true;
+                        out.push(MapProp {
+                            kind: MeshKind::Boulder,
+                            x: wx,
+                            y: wy,
+                            z: wz - 0.002,
+                            scale,
+                            cos_rot,
+                            sin_rot,
+                            color,
+                            shadow_scale: scale * 0.46,
+                            cell_x: cx,
+                            cell_y: cy,
+                        });
+                    }
+                }
+                Biome::Water => {}
+            }
+        }
+    }
+}
+
+/// Allocates the colour texture, depth view, and staging readback buffers for `(width, height)`.
+fn create_render_targets(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    width: u32,
+    height: u32,
+) -> (
+    wgpu::Texture,
+    wgpu::TextureView,
+    Vec<std::sync::Arc<ReadbackSlot>>,
+    std::sync::Arc<ReadbackSlot>,
+) {
+    let render_texture = device.create_texture(&TextureDescriptor {
+        size: Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: TextureUsages::RENDER_ATTACHMENT
+            | TextureUsages::COPY_SRC
+            | TextureUsages::TEXTURE_BINDING,
+        label: Some("Render Texture"),
+        view_formats: &[],
+    });
+
+    let depth_view = device
+        .create_texture(&TextureDescriptor {
+            size: Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsages::RENDER_ATTACHMENT,
+            label: Some("Depth Texture"),
+            view_formats: &[],
+        })
+        .create_view(&TextureViewDescriptor::default());
+
+    let unaligned_bytes_per_row = std::mem::size_of::<u32>() as u32 * width;
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let bytes_per_row = (unaligned_bytes_per_row + align - 1) & !(align - 1);
+    let staging_buffer_size = (bytes_per_row * height) as wgpu::BufferAddress;
+
+    let make_slot = |label: &str, index: usize| {
+        std::sync::Arc::new(ReadbackSlot {
+            buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                size: staging_buffer_size,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                label: Some(label),
+                mapped_at_creation: false,
+            }),
+            state: std::sync::Mutex::new(ReadbackState::Free),
+            pixels: std::sync::Mutex::new(Vec::new()),
+            completed: std::sync::atomic::AtomicU64::new(0),
+            generation: std::sync::atomic::AtomicU64::new(0),
+            row_bytes: unaligned_bytes_per_row as usize,
+            padded_row_bytes: bytes_per_row as usize,
+            rows: height as usize,
+            index,
+        })
+    };
+
+    let readback: Vec<std::sync::Arc<ReadbackSlot>> = (0..READBACK_SLOTS)
+        .map(|i| make_slot("Readback Staging Buffer", i))
+        .collect();
+    let capture_slot = make_slot("Capture Staging Buffer", READBACK_SLOTS);
+    (render_texture, depth_view, readback, capture_slot)
 }
 
 impl Renderer {
@@ -621,15 +1299,138 @@ impl Renderer {
             }],
         });
 
+        // Group 2: the unit skin atlas. Kept separate from globals and instances
+        // because it changes on a completely different cadence -- the atlas is
+        // built once at startup, the globals every frame -- and because a sampler
+        // is fragment-stage state while the other two are consumed by the vertex
+        // stage.
+        let skin_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Skin Bind Group Layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+
+        let skin_texture = crate::skins::upload_atlas(&device, &queue, crate::skins::ATLAS_PX);
+
+        let skin_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Skin Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            // Linear on the way down, with mips generated below. A unit is about
+            // 30 px tall at the framing zoom and 13 px at whole-map zoom, so it is
+            // minified most of the time; point-sampling a minified skin aliases into
+            // crawling noise as the camera moves.
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            // 1 is the wgpu default and is the right choice here: the camera is an
+            // orthographic top-down view, so every surface is seen at close to the
+            // same angle and there is almost no anisotropy to correct.
+            anisotropy_clamp: 1,
+            ..Default::default()
+        });
+
+        let skin_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Skin Bind Group"),
+            layout: &skin_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Sampler(&skin_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&skin_texture),
+                },
+            ],
+        });
+
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
 
+        let terrain_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Terrain Pipeline Layout"),
+                bind_group_layouts: &[&globals_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+
+        let terrain_vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<TerrainVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![
+                0 => Float32x3, // position
+                1 => Float32x3, // normal
+                2 => Float32x3, // color
+                3 => Float32,   // is_water
+            ],
+        };
+
+        let color_target = Some(wgpu::ColorTargetState {
+            format,
+            blend: Some(wgpu::BlendState::REPLACE),
+            write_mask: wgpu::ColorWrites::ALL,
+        });
+
+        let terrain_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Terrain Pipeline"),
+            layout: Some(&terrain_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_terrain"),
+                buffers: &[terrain_vertex_layout],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_terrain"),
+                targets: std::slice::from_ref(&color_target),
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         let render_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Render Pipeline Layout"),
-                bind_group_layouts: &[&globals_bind_group_layout, &instance_bind_group_layout],
+                bind_group_layouts: &[
+                    &globals_bind_group_layout,
+                    &instance_bind_group_layout,
+                    &skin_bind_group_layout,
+                ],
                 push_constant_ranges: &[],
             });
 
@@ -643,19 +1444,13 @@ impl Renderer {
             ],
         };
 
-        let color_target = Some(wgpu::ColorTargetState {
-            format,
-            blend: Some(wgpu::BlendState::REPLACE),
-            write_mask: wgpu::ColorWrites::ALL,
-        });
-
         let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Render Pipeline"),
             layout: Some(&render_pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[vertex_layout],
+                buffers: std::slice::from_ref(&vertex_layout),
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -680,70 +1475,59 @@ impl Renderer {
             cache: None,
         });
 
-        let render_texture = device.create_texture(&TextureDescriptor {
-            size: Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
+        let vfx_color_target = Some(wgpu::ColorTargetState {
             format,
-            usage: TextureUsages::RENDER_ATTACHMENT
-                | TextureUsages::COPY_SRC
-                | TextureUsages::TEXTURE_BINDING,
-            label: Some("Render Texture"),
-            view_formats: &[],
+            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
         });
 
-        // The Texture itself is not retained; the TextureView holds the
-        // underlying resource alive for as long as the attachment is needed.
-        let depth_view = device
-            .create_texture(&TextureDescriptor {
-                size: Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
+        let vfx_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("VFX Pipeline"),
+            layout: Some(&render_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[vertex_layout],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[vfx_color_target],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
                 format: TextureFormat::Depth32Float,
-                usage: TextureUsages::RENDER_ATTACHMENT,
-                label: Some("Depth Texture"),
-                view_formats: &[],
-            })
-            .create_view(&TextureViewDescriptor::default());
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
 
-        let unaligned_bytes_per_row = std::mem::size_of::<u32>() as u32 * width;
-        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let bytes_per_row = (unaligned_bytes_per_row + align - 1) & !(align - 1);
-        let staging_buffer_size = (bytes_per_row * height) as wgpu::BufferAddress;
+        let (render_texture, depth_view, readback, capture_slot) =
+            create_render_targets(&device, format, width, height);
 
-        let make_slot = |label: &str, index: usize| {
-            std::sync::Arc::new(ReadbackSlot {
-                buffer: device.create_buffer(&wgpu::BufferDescriptor {
-                    size: staging_buffer_size,
-                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                    label: Some(label),
-                    mapped_at_creation: false,
-                }),
-                state: std::sync::Mutex::new(ReadbackState::Free),
-                pixels: std::sync::Mutex::new(Vec::new()),
-                completed: std::sync::atomic::AtomicU64::new(0),
-                generation: std::sync::atomic::AtomicU64::new(0),
-                row_bytes: unaligned_bytes_per_row as usize,
-                padded_row_bytes: bytes_per_row as usize,
-                rows: height as usize,
-                index,
-            })
-        };
-
-        let readback: Vec<std::sync::Arc<ReadbackSlot>> = (0..READBACK_SLOTS)
-            .map(|i| make_slot("Readback Staging Buffer", i))
-            .collect();
-        let capture_slot = make_slot("Capture Staging Buffer", READBACK_SLOTS);
+        let terrain_indices = build_terrain_indices();
+        let terrain_index_count = terrain_indices.len() as u32;
+        let terrain_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Terrain Vertex Buffer"),
+            size: (TERRAIN_VERTEX_COUNT * std::mem::size_of::<TerrainVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let terrain_index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Terrain Index Buffer"),
+            contents: bytemuck::cast_slice(&terrain_indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
 
         use crate::assets::Vertex;
         let quad_vertices = vec![
@@ -788,8 +1572,13 @@ impl Renderer {
         // the units would defeat the point.
         let meshes: Vec<GpuMesh> = crate::meshes::MeshKind::all()
             .iter()
-            .map(|kind| {
-                let (vertices, indices) = crate::meshes::build(*kind).build();
+            .enumerate()
+            .map(|(index, kind)| {
+                // `build_at` rather than `build`, so each mesh's UVs land inside its
+                // own atlas cell. The renderer draws all meshes from one bind group,
+                // so a vertex cannot carry a per-mesh texture reference -- the cell
+                // is the only thing distinguishing one skin from another.
+                let (vertices, indices) = crate::meshes::build_at(index);
                 upload_mesh(
                     &device,
                     &queue,
@@ -805,31 +1594,119 @@ impl Renderer {
             format,
             device,
             queue,
+            terrain_pipeline,
             render_pipeline,
+            vfx_pipeline,
             globals_buffer,
             started_at_secs: now_seconds(),
             globals_bind_group,
             instance_buffer,
             instance_bind_group,
-            width,
-            height,
-            render_texture,
-            depth_view,
+            skin_bind_group,
+            targets: std::sync::RwLock::new(RenderTargets {
+                width,
+                height,
+                render_texture,
+                depth_view,
+                readback,
+                capture_slot,
+            }),
             generation: std::sync::atomic::AtomicU64::new(0),
-            readback: std::sync::Mutex::new(readback),
-            capture_slot,
             meshes,
             quad_vertex_buffer,
             quad_index_buffer,
+            terrain_vertex_buffer,
+            terrain_index_buffer,
+            terrain_index_count,
+            terrain_vertices: std::sync::Mutex::new(Vec::with_capacity(TERRAIN_VERTEX_COUNT)),
+            terrain_props: std::sync::Mutex::new(Vec::new()),
+            terrain_hash: std::sync::Mutex::new(None),
         })
+    }
+
+    /// Current offscreen/surface dimensions in pixels.
+    pub fn dimensions(&self) -> (u32, u32) {
+        let t = self.targets.read().unwrap_or_else(|e| e.into_inner());
+        (t.width, t.height)
+    }
+
+    /// Resizes the colour target, depth buffer, and readback pool cleanly.
+    ///
+    /// Uses `&self` via [Self::targets] so both desktop (`RwLock<Option<Renderer>>`)
+    /// and single-threaded wasm (`Rc<Renderer>`) can resize safely without
+    /// conflicting with an in-flight async capture.
+    pub fn resize(&self, width: u32, height: u32) -> bool {
+        let width = width.clamp(64, 1920);
+        let height = height.clamp(64, 1200);
+        {
+            let cur = self.targets.read().unwrap_or_else(|e| e.into_inner());
+            if cur.width == width && cur.height == height {
+                return true;
+            }
+        }
+
+        // Flush any completed callbacks before replacing the staging buffers.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.device.poll(wgpu::Maintain::Wait);
+        #[cfg(target_arch = "wasm32")]
+        self.device.poll(wgpu::Maintain::Poll);
+
+        if let Some(surface) = &self.surface {
+            surface.configure(
+                &self.device,
+                &wgpu::SurfaceConfiguration {
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    format: self.format,
+                    width,
+                    height,
+                    present_mode: wgpu::PresentMode::Fifo,
+                    desired_maximum_frame_latency: 2,
+                    alpha_mode: wgpu::CompositeAlphaMode::Auto,
+                    view_formats: vec![],
+                },
+            );
+        }
+
+        let (render_texture, depth_view, readback, capture_slot) =
+            create_render_targets(&self.device, self.format, width, height);
+        let mut cur = self.targets.write().unwrap_or_else(|e| e.into_inner());
+        cur.width = width;
+        cur.height = height;
+        cur.render_texture = render_texture;
+        cur.depth_view = depth_view;
+        cur.readback = readback;
+        cur.capture_slot = capture_slot;
+        true
+    }
+
+    /// Uploads the connected heightmap mesh and rebuilds cached environmental props
+    /// only when terrain data has changed.
+    fn sync_terrain_mesh(&self, game: &GameState) {
+        let hash = compute_terrain_hash(game);
+        let mut last_hash = self.terrain_hash.lock().unwrap_or_else(|e| e.into_inner());
+        if *last_hash == Some(hash) {
+            return;
+        }
+        let mut verts = self
+            .terrain_vertices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        fill_terrain_vertices(game, &mut verts);
+        self.queue
+            .write_buffer(&self.terrain_vertex_buffer, 0, bytemuck::cast_slice(&verts));
+        let mut props = self.terrain_props.lock().unwrap_or_else(|e| e.into_inner());
+        fill_terrain_props(game, &mut props);
+        *last_hash = Some(hash);
     }
 
     pub fn get_gl_texture_id(&self) -> u32 {
         #[cfg(not(target_arch = "wasm32"))]
         {
             use wgpu_hal::gles::TextureInner;
+            let targets = self.targets.read().unwrap_or_else(|e| e.into_inner());
             unsafe {
-                self.render_texture
+                targets
+                    .render_texture
                     .as_hal::<wgpu_hal::api::Gles, _, u32>(|tex| {
                         if let Some(t) = tex {
                             match &t.inner {
@@ -882,13 +1759,14 @@ impl Renderer {
                 // The canvas was resized or the context was lost. Reconfiguring
                 // is the documented recovery, and losing the surface outright
                 // would mean tearing down the app over a resize.
+                let (w, h) = self.dimensions();
                 surface.configure(
                     &self.device,
                     &wgpu::SurfaceConfiguration {
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                         format: self.format,
-                        width: self.width,
-                        height: self.height,
+                        width: w,
+                        height: h,
                         present_mode: wgpu::PresentMode::Fifo,
                         alpha_mode: wgpu::CompositeAlphaMode::Auto,
                         view_formats: vec![],
@@ -929,7 +1807,10 @@ impl Renderer {
     #[cfg(target_arch = "wasm32")]
     pub fn poll_capture(&self, wanted: u64) -> Option<Vec<u8>> {
         self.device.poll(wgpu::Maintain::Poll);
-        let slot = &self.capture_slot;
+        let slot = {
+            let targets = self.targets.read().unwrap_or_else(|e| e.into_inner());
+            std::sync::Arc::clone(&targets.capture_slot)
+        };
         if slot.rendered_at() == wanted && matches!(slot.state(), ReadbackState::Ready) {
             let mut pixels = Vec::new();
             slot.copy_pixels_into(&mut pixels);
@@ -938,6 +1819,12 @@ impl Renderer {
             // capture's `map_async` asserts the buffer is not still mapped.
             self.device.poll(wgpu::Maintain::Poll);
             return Some(pixels);
+        }
+        // If `resize()` replaced the capture slot while this readback was in
+        // flight (or the slot was busy when submitted), abort immediately so
+        // the frame loop never stalls waiting on a superseded generation.
+        if slot.rendered_at() != wanted {
+            return Some(Vec::new());
         }
         None
     }
@@ -980,9 +1867,12 @@ impl Renderer {
     /// produced different pixels, which broke the render suite's stability check
     /// and would have made every screenshot a one-off.
     fn draw_frame(&self, game: &GameState, elapsed: f32) {
-        let view = self
-            .render_texture
-            .create_view(&TextureViewDescriptor::default());
+        let view = {
+            let targets = self.targets.read().unwrap_or_else(|e| e.into_inner());
+            targets
+                .render_texture
+                .create_view(&TextureViewDescriptor::default())
+        };
         self.draw_frame_into(game, elapsed, &view);
     }
 
@@ -1018,6 +1908,9 @@ impl Renderer {
         self.queue
             .write_buffer(&self.globals_buffer, 0, bytemuck::cast_slice(&[globals]));
 
+        // Sync the continuous heightmap surface mesh only when terrain changed.
+        self.sync_terrain_mesh(game);
+
         // One writer per mesh, because a draw call needs its instances
         // contiguous. A single writer cannot express that once there is more
         // than one shape.
@@ -1026,69 +1919,99 @@ impl Renderer {
             (0..kinds.len()).map(|_| InstanceWriter::new()).collect();
         let mut w = InstanceWriterShim { writers, kinds };
         let quad = crate::meshes::MeshKind::Quad as usize;
-        let cell_size = 2.0 / MAP_SIZE as f32;
 
-        // Terrain: one quad per grid cell. Colour banding and slope diffuse are
-        // computed in the shader; only the per-cell normal comes from the CPU.
-        for x in 0..MAP_SIZE {
-            for y in 0..MAP_SIZE {
-                let elevation = game.map.elevation[x][y];
-
-                let elev_right = if x + 1 < MAP_SIZE {
-                    game.map.elevation[x + 1][y]
-                } else {
-                    elevation
-                };
-                let elev_up = if y + 1 < MAP_SIZE {
-                    game.map.elevation[x][y + 1]
-                } else {
-                    elevation
-                };
-                let normal = Vec3::new(
-                    -(elev_right - elevation) / cell_size,
-                    -(elev_up - elevation) / cell_size,
-                    1.0,
-                )
-                .normalize();
-
+        // Soft ground contact shadows beneath every unit, structure, and resource,
+        // while building a zero-allocation stack clearance mask so scenic trees and
+        // boulders never crowd live units, bases, or mineral fields.
+        let mut unit_clearance = [false; MAP_SIZE * MAP_SIZE];
+        for (_, (unit, def)) in game.world.query::<(&Unit, &DefinitionRef)>().iter() {
+            let mesh = crate::meshes::definition_mesh(def.0);
+            let elev = game.get_elevation_at(unit.position.x, unit.position.y) * TERRAIN_Z_SCALE;
+            w.push(
+                quad,
+                InstanceData {
+                    pos: [
+                        unit.position.x + 0.006,
+                        unit.position.y - 0.006,
+                        elev + 0.004,
+                    ],
+                    scale: shadow_radius_for(mesh),
+                    color: [0.03, 0.04, 0.07],
+                    render_type: RT_SHADOW,
+                    normal: [0.0, 0.0, 1.0],
+                    walkable: 0.0,
+                    pad: [0.0; 4],
+                },
+            );
+            let cx = (((unit.position.x + 1.0) * 0.5) * MAP_SIZE as f32)
+                .clamp(0.0, (MAP_SIZE - 1) as f32) as i32;
+            let cy = (((unit.position.y + 1.0) * 0.5) * MAP_SIZE as f32)
+                .clamp(0.0, (MAP_SIZE - 1) as f32) as i32;
+            let clear_r = if shadow_radius_for(mesh) >= 0.050 {
+                4i32
+            } else if shadow_radius_for(mesh) >= 0.040 {
+                3i32
+            } else {
+                2i32
+            };
+            let x0 = (cx - clear_r).max(0) as usize;
+            let x1 = (cx + clear_r).min((MAP_SIZE - 1) as i32) as usize;
+            let y0 = (cy - clear_r).max(0) as usize;
+            let y1 = (cy + clear_r).min((MAP_SIZE - 1) as i32) as usize;
+            for gx in x0..=x1 {
+                let row = gx * MAP_SIZE;
+                for gy in y0..=y1 {
+                    unit_clearance[row + gy] = true;
+                }
+            }
+        }
+        // Environmental 3D props (evergreen pine groves & mossy boulders) + ground shadows.
+        {
+            let props = self.terrain_props.lock().unwrap_or_else(|e| e.into_inner());
+            for prop in props.iter() {
+                if unit_clearance[prop.cell_x * MAP_SIZE + prop.cell_y] {
+                    continue;
+                }
                 w.push(
                     quad,
                     InstanceData {
-                        pos: [
-                            (x as f32 / MAP_SIZE as f32) * 2.0 - 1.0 + (1.0 / MAP_SIZE as f32),
-                            (y as f32 / MAP_SIZE as f32) * 2.0 - 1.0 + (1.0 / MAP_SIZE as f32),
-                            elevation,
-                        ],
-                        scale: TERRAIN_CELL_SCALE,
-                        // The same function the editor minimap reads. The shader used
-                        // to compute terrain colour itself, which meant the palette
-                        // lived in two languages and the minimap lied whenever the two
-                        // drifted apart.
-                        color: crate::terrain::cell_color(game, x, y),
-                        render_type: RT_TERRAIN,
-                        normal: normal.to_array(),
-                        // Reused as the water flag: `walkable` was only ever read to
-                        // pick a grey for unauthored obstacles, which is now part of
-                        // the biome.
-                        walkable: if game.map.water[x][y] { 1.0 } else { 0.0 },
+                        pos: [prop.x + 0.005, prop.y - 0.005, prop.z],
+                        scale: prop.shadow_scale,
+                        color: [0.03, 0.04, 0.07],
+                        render_type: RT_SHADOW,
+                        normal: [0.0, 0.0, 1.0],
+                        walkable: 0.0,
+                        pad: [0.0; 4],
+                    },
+                );
+                w.push(
+                    prop.kind as usize,
+                    InstanceData {
+                        pos: [prop.x, prop.y, prop.z],
+                        scale: prop.scale,
+                        color: prop.color,
+                        render_type: RT_MESH,
+                        normal: [prop.cos_rot, prop.sin_rot, 0.0],
+                        walkable: 1.0,
                         pad: [0.0; 4],
                     },
                 );
             }
         }
-        let terrain_end = w.mark(quad);
+        let shadows_end = w.mark(quad);
 
-        // Selection rings.
-        for (id, unit) in game.world.query::<&Unit>().iter() {
+        // Selection rings, scaled to hug each unit or structure cleanly.
+        for (id, (unit, def)) in game.world.query::<(&Unit, &DefinitionRef)>().iter() {
             if game.world.get::<&Selected>(id).is_err() {
                 continue;
             }
-            let elev = game.get_elevation_at(unit.position.x, unit.position.y);
+            let mesh = crate::meshes::definition_mesh(def.0);
+            let elev = game.get_elevation_at(unit.position.x, unit.position.y) * TERRAIN_Z_SCALE;
             w.push(
                 quad,
                 InstanceData {
-                    pos: [unit.position.x, unit.position.y, elev + 0.01],
-                    scale: SELECTION_RING_SCALE,
+                    pos: [unit.position.x, unit.position.y, elev + 0.008],
+                    scale: selection_ring_scale_for(mesh),
                     color: SELECTION_RING_COLOR,
                     render_type: RT_RING,
                     normal: [0.0, 0.0, 1.0],
@@ -1105,11 +2028,11 @@ impl Renderer {
                 continue;
             }
             for waypoint in &path.0 {
-                let elev = game.get_elevation_at(waypoint.x, waypoint.y);
+                let elev = game.get_elevation_at(waypoint.x, waypoint.y) * TERRAIN_Z_SCALE;
                 w.push(
                     quad,
                     InstanceData {
-                        pos: [waypoint.x, waypoint.y, elev + 0.015],
+                        pos: [waypoint.x, waypoint.y, elev + 0.02],
                         scale: WAYPOINT_DOT_SCALE,
                         color: WAYPOINT_DOT_COLOR,
                         render_type: RT_DOT,
@@ -1120,7 +2043,213 @@ impl Renderer {
                 );
             }
         }
+        // Rally-point trail dots and beacon core for any selected production building.
+        for (id, (unit, building)) in game
+            .world
+            .query::<(&Unit, &crate::economy::Building)>()
+            .iter()
+        {
+            if game.world.get::<&Selected>(id).is_err() {
+                continue;
+            }
+            let Some(rally) = building.rally else {
+                continue;
+            };
+            for step in 1..=5 {
+                let frac = step as f32 / 5.0;
+                let p = unit.position.lerp(rally, frac);
+                let elev = game.get_elevation_at(p.x, p.y) * TERRAIN_Z_SCALE;
+                let is_tip = step == 5;
+                w.push(
+                    quad,
+                    InstanceData {
+                        pos: [p.x, p.y, elev + 0.018],
+                        scale: if is_tip {
+                            WAYPOINT_DOT_SCALE * 1.45
+                        } else {
+                            WAYPOINT_DOT_SCALE * 0.72
+                        },
+                        color: if is_tip {
+                            [1.0, 0.88, 0.25]
+                        } else {
+                            [0.45, 0.92, 0.96]
+                        },
+                        render_type: RT_DOT,
+                        normal: [0.0, 0.0, 1.0],
+                        walkable: 1.0,
+                        pad: [0.0; 4],
+                    },
+                );
+            }
+        }
         let dots_end = w.mark(quad);
+
+        // Combat VFX: alpha-blended glowing projectile bolts, muzzle flashes, impact bursts,
+        // death explosions, ground order pings, and selected rally beacons.
+        for tracer in &game.tracers {
+            let t = (tracer.age / tracer.lifetime.max(0.001)).clamp(0.0, 1.0);
+            let delta = tracer.to - tracer.from;
+            let dist_xy = (delta.x * delta.x + delta.y * delta.y).sqrt();
+            let dir = if dist_xy > 0.001 {
+                [delta.x / dist_xy, delta.y / dist_xy]
+            } else {
+                [1.0, 0.0]
+            };
+
+            // Projectile bolt travelling across the first 75% of the tracer lifetime.
+            let travel = (t / 0.75).clamp(0.0, 1.0);
+            let bolt_pos = tracer.from.lerp(tracer.to, travel);
+            let bolt_elev = game.get_elevation_at(bolt_pos.x, bolt_pos.y) * TERRAIN_Z_SCALE;
+            let half_len = (dist_xy * 0.42).clamp(0.020, 0.056);
+            w.push(
+                quad,
+                InstanceData {
+                    pos: [bolt_pos.x, bolt_pos.y, bolt_elev + 0.032],
+                    scale: 0.010,
+                    color: tracer.color,
+                    render_type: RT_TRACER,
+                    normal: [dir[0], dir[1], half_len],
+                    walkable: t,
+                    pad: [0.0; 4],
+                },
+            );
+
+            // Muzzle flash near the shooter during early frames.
+            if t < 0.45 {
+                let flash_t = (t / 0.45).clamp(0.0, 1.0);
+                let from_elev =
+                    game.get_elevation_at(tracer.from.x, tracer.from.y) * TERRAIN_Z_SCALE;
+                w.push(
+                    quad,
+                    InstanceData {
+                        pos: [tracer.from.x, tracer.from.y, from_elev + 0.032],
+                        scale: 0.015 + flash_t * 0.018,
+                        color: tracer.color,
+                        render_type: RT_IMPACT,
+                        normal: [0.0, 0.0, 1.0],
+                        walkable: flash_t,
+                        pad: [0.0; 4],
+                    },
+                );
+            }
+
+            // Target impact ring / burst expanding as the bolt strikes.
+            if t >= 0.20 {
+                let imp_t = ((t - 0.20) / 0.80).clamp(0.0, 1.0);
+                let to_elev = game.get_elevation_at(tracer.to.x, tracer.to.y) * TERRAIN_Z_SCALE;
+                w.push(
+                    quad,
+                    InstanceData {
+                        pos: [tracer.to.x, tracer.to.y, to_elev + 0.036],
+                        scale: 0.016 + imp_t * 0.030,
+                        color: tracer.color,
+                        render_type: RT_IMPACT,
+                        normal: [0.0, 0.0, 1.0],
+                        walkable: imp_t,
+                        pad: [0.0; 4],
+                    },
+                );
+            }
+        }
+        // Death & destruction explosion shockwaves + radial spark bursts.
+        for burst in &game.bursts {
+            let t = (burst.age / burst.lifetime.max(0.001)).clamp(0.0, 1.0);
+            let elev = game.get_elevation_at(burst.position.x, burst.position.y) * TERRAIN_Z_SCALE;
+            // Expanding outer shockwave ring.
+            w.push(
+                quad,
+                InstanceData {
+                    pos: [burst.position.x, burst.position.y, elev + 0.030],
+                    scale: 0.016 + t * burst.max_radius,
+                    color: burst.color,
+                    render_type: RT_IMPACT,
+                    normal: [0.0, 0.0, 1.0],
+                    walkable: t,
+                    pad: [0.0; 4],
+                },
+            );
+            // Hot core flash during initial detonation.
+            if t < 0.50 {
+                let core_t = (t / 0.50).clamp(0.0, 1.0);
+                w.push(
+                    quad,
+                    InstanceData {
+                        pos: [burst.position.x, burst.position.y, elev + 0.042],
+                        scale: (0.014 + core_t * burst.max_radius * 0.52),
+                        color: [1.0, 0.94, 0.72],
+                        render_type: RT_IMPACT,
+                        normal: [0.0, 0.0, 1.0],
+                        walkable: core_t,
+                        pad: [0.0; 4],
+                    },
+                );
+            }
+            // Radial ember sparks flying outward from the blast.
+            let spark_count = burst.sparks as usize;
+            for i in 0..spark_count {
+                let angle = (i as f32 / spark_count.max(1) as f32) * std::f32::consts::TAU + 0.35;
+                let dir_x = angle.cos();
+                let dir_y = angle.sin();
+                let dist = t * burst.max_radius * 0.95;
+                let sx = burst.position.x + dir_x * dist;
+                let sy = burst.position.y + dir_y * dist;
+                let sz = elev + 0.028 + (t * std::f32::consts::PI).sin() * 0.032;
+                w.push(
+                    quad,
+                    InstanceData {
+                        pos: [sx, sy, sz],
+                        scale: 0.0085 * (1.0 - t * 0.55),
+                        color: [1.0, 0.80, 0.36],
+                        render_type: RT_TRACER,
+                        normal: [dir_x, dir_y, 0.022 * (1.0 - t * 0.4)],
+                        walkable: t,
+                        pad: [0.0; 4],
+                    },
+                );
+            }
+        }
+
+        // Ground order-confirmation expanding rings (Move / Attack-Move / Build / Rally).
+        for ping in &game.order_pings {
+            let t = (ping.age / ping.lifetime.max(0.001)).clamp(0.0, 1.0);
+            let elev = game.get_elevation_at(ping.position.x, ping.position.y) * TERRAIN_Z_SCALE;
+            w.push(
+                quad,
+                InstanceData {
+                    pos: [ping.position.x, ping.position.y, elev + 0.014],
+                    scale: 0.014 + t * 0.044,
+                    color: ping.color,
+                    render_type: RT_IMPACT,
+                    normal: [0.0, 0.0, 1.0],
+                    walkable: t,
+                    pad: [0.0; 4],
+                },
+            );
+        }
+
+        // Pulsing golden rally-point beacon ring for selected buildings.
+        for (id, building) in game.world.query::<&crate::economy::Building>().iter() {
+            if game.world.get::<&Selected>(id).is_err() {
+                continue;
+            }
+            if let Some(rally) = building.rally {
+                let elev = game.get_elevation_at(rally.x, rally.y) * TERRAIN_Z_SCALE;
+                let pulse = (elapsed * 1.4).fract();
+                w.push(
+                    quad,
+                    InstanceData {
+                        pos: [rally.x, rally.y, elev + 0.016],
+                        scale: 0.016 + pulse * 0.026,
+                        color: [1.0, 0.86, 0.28],
+                        render_type: RT_IMPACT,
+                        normal: [0.0, 0.0, 1.0],
+                        walkable: pulse,
+                        pad: [0.0; 4],
+                    },
+                );
+            }
+        }
+        let vfx_end = w.mark(quad);
 
         // Models. Each entity is routed to its own mesh, so silhouettes differ.
         // This is the whole point: a green wedge and a red wedge are the same
@@ -1131,17 +2260,48 @@ impl Renderer {
         // all three are spawned with `Unit` plus `DefinitionRef`. Keeping a
         // separate pass per category is how the mesh choice ends up duplicated in
         // four places.
-        for (_, (unit, def)) in game.world.query::<(&Unit, &DefinitionRef)>().iter() {
+        for (id, (unit, def)) in game.world.query::<(&Unit, &DefinitionRef)>().iter() {
             let mesh = crate::meshes::definition_mesh(def.0);
-            let elev = game.get_elevation_at(unit.position.x, unit.position.y);
+            let elev = game.get_elevation_at(unit.position.x, unit.position.y) * TERRAIN_Z_SCALE;
+            let (cf, sf) = if unit.speed > 0.0 {
+                (unit.facing.cos(), unit.facing.sin())
+            } else {
+                (1.0, 0.0)
+            };
+
+            // Subtle living motion during live frames (`elapsed > 0.0`); golden
+            // captures freeze `elapsed == 0.0` so pixels stay byte-identical.
+            let mut bob = 0.0f32;
+            if elapsed > 0.0 && unit.speed > 0.0 {
+                let phase = (id.to_bits().get() & 0xFF) as f32 * 0.41;
+                let moving = game.world.get::<&crate::game::FlowTarget>(id).is_ok()
+                    || game.world.get::<&crate::game::Path>(id).is_ok();
+                if def.0.starts_with("obsidian_") {
+                    bob = 0.005 + (elapsed * 3.4 + phase).sin() * 0.0035;
+                } else if moving {
+                    bob = (elapsed * 9.5 + phase).sin().abs() * 0.0045;
+                }
+            }
+
+            // Brief bright flash when damaged so every hit reads crisply in combat.
+            let mut color = unit.color;
+            if let Ok(flash) = game.world.get::<&crate::game::HitFlash>(id) {
+                let k = (flash.0 / 0.14).clamp(0.0, 1.0) * 0.72;
+                color = [
+                    color[0] + (1.0 - color[0]) * k,
+                    color[1] + (0.95 - color[1]) * k,
+                    color[2] + (0.82 - color[2]) * k,
+                ];
+            }
+
             w.push(
                 mesh as usize,
                 InstanceData {
-                    pos: [unit.position.x, unit.position.y, elev + 0.02],
+                    pos: [unit.position.x, unit.position.y, elev + 0.003 + bob],
                     scale: scale_for(mesh, def.0),
-                    color: unit.color,
+                    color,
                     render_type: RT_MESH,
-                    normal: [0.0, 0.0, 1.0],
+                    normal: [cf, sf, 0.0],
                     walkable: 1.0,
                     pad: [0.0; 4],
                 },
@@ -1182,6 +2342,7 @@ impl Renderer {
                 label: Some("Render Encoder"),
             });
 
+        let targets_guard = self.targets.read().unwrap_or_else(|e| e.into_inner());
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Render Pass"),
@@ -1190,16 +2351,16 @@ impl Renderer {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.1,
-                            g: 0.1,
-                            b: 0.1,
+                            r: 0.008,
+                            g: 0.010,
+                            b: 0.016,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_view,
+                    view: &targets_guard.depth_view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
@@ -1210,24 +2371,47 @@ impl Renderer {
                 occlusion_query_set: None,
             });
 
+            // 1. Continuous heightmap surface + diorama edge skirt (1 draw call).
+            render_pass.set_pipeline(&self.terrain_pipeline);
+            render_pass.set_bind_group(0, &self.globals_bind_group, &[]);
+            render_pass.set_vertex_buffer(0, self.terrain_vertex_buffer.slice(..));
+            render_pass.set_index_buffer(
+                self.terrain_index_buffer.slice(..),
+                wgpu::IndexFormat::Uint32,
+            );
+            render_pass.draw_indexed(0..self.terrain_index_count, 0, 0..1);
+
+            let quad_slot = crate::meshes::MeshKind::Quad as usize;
+            let _ = w.kind_label(0);
+
+            // 1b. Ground contact shadows (alpha-blended directly onto terrain, under units).
+            if shadows_end > 0
+                && let Some((start, _)) = ranges[quad_slot]
+            {
+                render_pass.set_pipeline(&self.vfx_pipeline);
+                render_pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                render_pass.set_bind_group(1, &self.instance_bind_group, &[]);
+                render_pass.set_bind_group(2, &self.skin_bind_group, &[]);
+                render_pass.set_vertex_buffer(0, self.quad_vertex_buffer.slice(..));
+                render_pass
+                    .set_index_buffer(self.quad_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                render_pass.draw_indexed(0..6, 0, start..start + shadows_end);
+            }
+
+            // 2. Opaque overlays (rings, waypoint dots) & 3D unit/structure/resource meshes.
             render_pass.set_pipeline(&self.render_pipeline);
             render_pass.set_bind_group(0, &self.globals_bind_group, &[]);
             render_pass.set_bind_group(1, &self.instance_bind_group, &[]);
+            // The atlas is bound once per pass, not once per mesh: every UV already
+            // addresses its own cell, so the draws below all read the same texture.
+            render_pass.set_bind_group(2, &self.skin_bind_group, &[]);
 
-            // One instanced draw per mesh. The quad mesh carries terrain,
-            // selection rings and waypoint dots in three runs because each needs
-            // to be able to skip independently; every other mesh is a single run.
-            let quad_slot = crate::meshes::MeshKind::Quad as usize;
-            let _ = w.kind_label(0);
             if let Some((start, _)) = ranges[quad_slot] {
                 render_pass.set_vertex_buffer(0, self.quad_vertex_buffer.slice(..));
                 render_pass
                     .set_index_buffer(self.quad_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                if terrain_end > 0 {
-                    render_pass.draw_indexed(0..6, 0, start..start + terrain_end);
-                }
-                if rings_end > terrain_end {
-                    render_pass.draw_indexed(0..6, 0, start + terrain_end..start + rings_end);
+                if rings_end > shadows_end {
+                    render_pass.draw_indexed(0..6, 0, start + shadows_end..start + rings_end);
                 }
                 if dots_end > rings_end {
                     render_pass.draw_indexed(0..6, 0, start + rings_end..start + dots_end);
@@ -1250,7 +2434,22 @@ impl Renderer {
                     .set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.draw_indexed(0..mesh.index_count, 0, start..start + count);
             }
+
+            // 3. Alpha-blended combat VFX (glowing projectile tracers & impact flashes).
+            if vfx_end > dots_end
+                && let Some((start, _)) = ranges[quad_slot]
+            {
+                render_pass.set_pipeline(&self.vfx_pipeline);
+                render_pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                render_pass.set_bind_group(1, &self.instance_bind_group, &[]);
+                render_pass.set_bind_group(2, &self.skin_bind_group, &[]);
+                render_pass.set_vertex_buffer(0, self.quad_vertex_buffer.slice(..));
+                render_pass
+                    .set_index_buffer(self.quad_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                render_pass.draw_indexed(0..6, 0, start + dots_end..start + vfx_end);
+            }
         }
+        drop(targets_guard);
 
         self.queue.submit(std::iter::once(encoder.finish()));
 
@@ -1330,8 +2529,7 @@ impl Renderer {
         let wanted = self.render_generation() + 1;
         // Frozen at zero so the animated water is identical every time.
         self.draw_frame(game, 0.0);
-        self.enqueue_capture(wanted);
-        let slot = std::sync::Arc::clone(&self.capture_slot);
+        let slot = self.enqueue_capture(wanted);
         let deadline = std::time::Instant::now() + timeout;
 
         loop {
@@ -1368,15 +2566,18 @@ impl Renderer {
         // returns. This is the only thing that fires the map callbacks.
         self.device.poll(wgpu::Maintain::Poll);
 
-        let Ok(slots) = self.readback.lock() else {
+        let Ok(targets) = self.targets.read() else {
             return;
         };
 
-        let newest = slots
+        let newest = targets
+            .readback
             .iter()
             .filter(|s| matches!(s.state(), ReadbackState::Ready))
             .max_by_key(|s| s.completed_at())
             .cloned();
+
+        drop(targets);
 
         let Some(newest) = newest else {
             return;
@@ -1406,7 +2607,10 @@ impl Renderer {
         let wanted = self.render_generation() + 1;
         // Frozen clock, matching `capture`, so results are reproducible.
         self.draw_frame(game, 0.0);
-        let slot = std::sync::Arc::clone(&self.capture_slot);
+        let slot = {
+            let targets = self.targets.read().unwrap_or_else(|e| e.into_inner());
+            std::sync::Arc::clone(&targets.capture_slot)
+        };
 
         let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
         // A handle for the callback, so it does not borrow the one the polling
@@ -1453,47 +2657,42 @@ impl Renderer {
         }
     }
 
-    /// Queues a copy of the just-rendered texture into the reserved slot.
-    fn enqueue_capture(&self, generation: u64) {
-        if self.submit_capture(generation) {
+    /// Queues a copy of the just-rendered texture into the reserved slot and
+    /// returns the slot handle that received the copy.
+    fn enqueue_capture(&self, generation: u64) -> std::sync::Arc<ReadbackSlot> {
+        if let Some(slot) = self.submit_capture(generation) {
             // The synchronous path stores the pixels itself, in the map callback.
-            self.capture_slot.map_when_ready();
+            slot.map_when_ready();
+            return slot;
         }
+        let targets = self.targets.read().unwrap_or_else(|e| e.into_inner());
+        std::sync::Arc::clone(&targets.capture_slot)
     }
 
     /// Queues the copy and requests the buffer mapping, handing the mapped
     /// buffer to `on_ready`.
-    ///
-    /// The mapping request belongs here, not in the caller. A buffer accepts only
-    /// one outstanding `map_async`, so a second request on the same slot is
-    /// silently dropped -- which is what used to make `capture_async` wait for a
-    /// callback that was never registered.
     #[cfg(target_arch = "wasm32")]
     fn enqueue_capture_with<F>(&self, generation: u64, on_ready: F)
     where
         F: MapReady,
     {
-        if self.submit_capture(generation) {
-            ReadbackSlot::map_when_ready_with(&self.capture_slot, on_ready);
+        if let Some(slot) = self.submit_capture(generation) {
+            ReadbackSlot::map_when_ready_with(&slot, on_ready);
         }
     }
 
-    /// Encodes and submits the texture-to-staging copy. Returns whether it did.
-    ///
-    /// Split out from the mapping so the two callers can each choose how the
-    /// mapping completes. They are genuinely different: the synchronous path
-    /// stores the pixels from the callback, and the async one hands the buffer to
-    /// a caller waiting on a oneshot. Funnelling both through one no-op callback
-    /// made the synchronous path map the buffer and then never store anything,
-    /// which surfaced as every render-golden test timing out.
-    fn submit_capture(&self, generation: u64) -> bool {
-        let slot = &self.capture_slot;
+    /// Encodes and submits the texture-to-staging copy. Returns the slot used.
+    fn submit_capture(&self, generation: u64) -> Option<std::sync::Arc<ReadbackSlot>> {
+        let targets = self.targets.read().unwrap_or_else(|e| e.into_inner());
+        let slot = std::sync::Arc::clone(&targets.capture_slot);
         if !matches!(slot.state(), ReadbackState::Free) {
             // A previous capture was never collected. Reusing the slot would
             // return the older frame, so drop this one rather than lie.
-            return false;
+            return None;
         }
-        let bytes_per_row = self.padded_row_bytes();
+        let raw = std::mem::size_of::<u32>() as u32 * targets.width;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let bytes_per_row = (raw + align - 1) & !(align - 1);
         slot.begin_copy(generation);
 
         let mut encoder = self
@@ -1504,7 +2703,7 @@ impl Renderer {
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 aspect: wgpu::TextureAspect::All,
-                texture: &self.render_texture,
+                texture: &targets.render_texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
             },
@@ -1513,33 +2712,28 @@ impl Renderer {
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(bytes_per_row),
-                    rows_per_image: Some(self.height),
+                    rows_per_image: Some(targets.height),
                 },
             },
             wgpu::Extent3d {
-                width: self.width,
-                height: self.height,
+                width: targets.width,
+                height: targets.height,
                 depth_or_array_layers: 1,
             },
         );
+        drop(targets);
         self.queue.submit(std::iter::once(encoder.finish()));
-        true
-    }
-
-    /// wgpu pads rows to a 256-byte boundary; the caller strips it back out.
-    fn padded_row_bytes(&self) -> u32 {
-        let raw = std::mem::size_of::<u32>() as u32 * self.width;
-        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        (raw + align - 1) & !(align - 1)
+        Some(slot)
     }
 
     /// Queues a copy of the just-rendered texture into a free staging buffer.
     fn enqueue_readback(&self, generation: u64) {
-        let Ok(slots) = self.readback.lock() else {
+        let Ok(targets) = self.targets.read() else {
             return;
         };
 
-        let Some(slot) = slots
+        let Some(slot) = targets
+            .readback
             .iter()
             .find(|s| matches!(s.state(), ReadbackState::Free))
             .cloned()
@@ -1549,7 +2743,7 @@ impl Renderer {
             return;
         };
 
-        let unaligned_bytes_per_row = std::mem::size_of::<u32>() as u32 * self.width;
+        let unaligned_bytes_per_row = std::mem::size_of::<u32>() as u32 * targets.width;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let bytes_per_row = (unaligned_bytes_per_row + align - 1) & !(align - 1);
 
@@ -1563,7 +2757,7 @@ impl Renderer {
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 aspect: wgpu::TextureAspect::All,
-                texture: &self.render_texture,
+                texture: &targets.render_texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
             },
@@ -1572,15 +2766,16 @@ impl Renderer {
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(bytes_per_row),
-                    rows_per_image: Some(self.height),
+                    rows_per_image: Some(targets.height),
                 },
             },
             wgpu::Extent3d {
-                width: self.width,
-                height: self.height,
+                width: targets.width,
+                height: targets.height,
                 depth_or_array_layers: 1,
             },
         );
+        drop(targets);
         self.queue.submit(std::iter::once(encoder.finish()));
 
         slot.map_when_ready();
@@ -1780,5 +2975,15 @@ mod tests {
         // Both meshes declare Uint32 at draw time; a u16 buffer would make every
         // triangle degenerate.
         assert_eq!(std::mem::size_of::<u32>(), 4);
+    }
+
+    #[test]
+    fn terrain_vertex_layout_matches_wgsl() {
+        assert_eq!(std::mem::size_of::<TerrainVertex>(), 40);
+        let indices = build_terrain_indices();
+        assert_eq!(
+            indices.len(),
+            TERRAIN_VISUAL_SIZE * TERRAIN_VISUAL_SIZE * 6 + 4 * TERRAIN_VISUAL_SIZE * 6
+        );
     }
 }

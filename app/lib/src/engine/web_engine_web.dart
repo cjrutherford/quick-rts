@@ -199,8 +199,10 @@ class WebEngineApi implements RustLibApi {
       // the browser console, which `tools/verify_web.mjs` captures.
       if (polls < 3 || polls % 20 == 0) {
         // ignore: avoid_print
-        print('[renderer] poll $polls after '
-            '${DateTime.now().difference(started).inMilliseconds}ms: $status');
+        print(
+          '[renderer] poll $polls after '
+          '${DateTime.now().difference(started).inMilliseconds}ms: $status',
+        );
       }
       polls++;
       if (status.contains('"ready":true')) return;
@@ -213,7 +215,8 @@ class WebEngineApi implements RustLibApi {
       // clock's message includes the last status seen.
       final detail = RegExp(r'"detail":"([^"]*)"').firstMatch(status)?.group(1) ?? '';
       if (detail.isNotEmpty) lastDetail = detail;
-      final failed = detail.contains('failed') ||
+      final failed =
+          detail.contains('failed') ||
           detail.contains('no suitable') ||
           detail.contains('error');
       if (failed) {
@@ -229,6 +232,10 @@ class WebEngineApi implements RustLibApi {
       'This build needs WebGPU; check chrome://gpu.',
     );
   }
+
+  @override
+  bool crateApiResizeRenderer({required int width, required int height}) =>
+      _call<bool>('resizeRenderer', [width, height]);
 
   @override
   Future<void> crateApiUpdateGame() async {
@@ -380,6 +387,7 @@ class WebEngineApi implements RustLibApi {
             goldRemaining: (m['gold_remaining'] as num).toInt(),
             resourceType: (m['resource_type'] as num).toInt(),
             resourceRemaining: (m['resource_remaining'] as num).toInt(),
+            defId: m['def_id'] as String? ?? '',
           );
         })
         .toList(growable: false);
@@ -691,4 +699,72 @@ class WebEngineApi implements RustLibApi {
 
   @override
   String crateApiTakeMissionMessage() => _call<String>('takeMissionMessage');
+
+  // --- Authoring & Publishing Platform API -------------------------------
+
+  @override
+  String crateApiSpawnUnitByDefId({
+    required String defId,
+    required double x,
+    required double y,
+  }) => _call<String>('spawnUnitByDefId', [defId, x, y]);
+
+  @override
+  void crateApiSelectAnyAt({required double x, required double y}) =>
+      _invoke('selectAnyAt', [x, y]);
+
+  @override
+  void crateApiSelectAnyArea({
+    required double x1,
+    required double y1,
+    required double x2,
+    required double y2,
+  }) => _invoke('selectAnyArea', [x1, y1, x2, y2]);
+
+  @override
+  String crateApiGetContentJson() => _call<String>('getContentJson');
+
+  @override
+  String crateApiUpsertUnitDefinitionJson({required String unitJson}) =>
+      _call<String>('upsertUnitDefinitionJson', [unitJson]);
+
+  @override
+  String crateApiDeleteUnitDefinition({required String defId}) =>
+      _call<String>('deleteUnitDefinition', [defId]);
+
+  @override
+  String crateApiSetProductionRulesJson({required String rulesJson}) =>
+      _call<String>('setProductionRulesJson', [rulesJson]);
+
+  @override
+  void crateApiResetContentDefaults() => _invoke('resetContentDefaults');
+
+  @override
+  String crateApiExportCurrentMissionJson({required String metaJson}) =>
+      _call<String>('exportCurrentMissionJson', [metaJson]);
+
+  @override
+  String crateApiPlaytestMissionJson({required String missionJson}) =>
+      _call<String>('playtestMissionJson', [missionJson]);
+
+  @override
+  String crateApiInstallCampaignJson({required String campaignJson}) =>
+      _call<String>('installCampaignJson', [campaignJson]);
+
+  @override
+  void crateApiResetCampaignToDefault() => _invoke('resetCampaignToDefault');
+
+  @override
+  String crateApiGetActiveCampaignMetaJson() =>
+      _call<String>('getActiveCampaignMetaJson');
+
+  @override
+  String crateApiGetMissionMarkersJson() => _call<String>('getMissionMarkersJson');
+
+  @override
+  String crateApiGetMissionDocumentJson({required int index}) =>
+      _call<String>('getMissionDocumentJson', [index]);
+
+  @override
+  String crateApiDrainAudioEventsJson() => _call<String>('drainAudioEventsJson');
 }

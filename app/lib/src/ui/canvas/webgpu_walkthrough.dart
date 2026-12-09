@@ -62,22 +62,36 @@ class WebgpuWalkthrough extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.warning_amber_rounded,
-                        size: 18, color: StudioColors.amber),
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      size: 18,
+                      color: StudioColors.amber,
+                    ),
                     const SizedBox(width: 8),
-                    Text('This build needs WebGPU',
-                        style: _title),
+                    Text('This build needs WebGPU', style: _title),
                   ],
                 ),
                 const SizedBox(height: 10),
                 Text(_reason, style: _body),
                 const SizedBox(height: 16),
-                _step(context, 1, 'Open chrome://flags',
-                    'Copy the address below and paste it into your browser bar.'),
-                _step(context, 2, 'Turn on Experimental WebGPU support',
-                    'That is the only setting required. No Vulkan flags, no command line.'),
-                _step(context, 3, 'Restart your browser, then reload this page',
-                    'The setting does not apply to a tab that is already open.'),
+                _step(
+                  context,
+                  1,
+                  'Open chrome://flags',
+                  'Copy the address below and paste it into your browser bar.',
+                ),
+                _step(
+                  context,
+                  2,
+                  'Turn on Experimental WebGPU support',
+                  'That is the only setting required. No Vulkan flags, no command line.',
+                ),
+                _step(
+                  context,
+                  3,
+                  'Restart your browser, then reload this page',
+                  'The setting does not apply to a tab that is already open.',
+                ),
                 const SizedBox(height: 14),
                 _AddressCopy(),
                 const SizedBox(height: 14),
@@ -161,8 +175,7 @@ class WebgpuWalkthrough extends StatelessWidget {
               borderRadius: BorderRadius.circular(9),
               border: Border.all(color: StudioColors.borderStrong),
             ),
-            child: Text('$n',
-                style: _stepNum),
+            child: Text('$n', style: _stepNum),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -234,14 +247,10 @@ class _AddressCopy extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Expanded(
-            child: Text('chrome://flags', style: WebgpuWalkthrough._mono),
-          ),
+          Expanded(child: Text('chrome://flags', style: WebgpuWalkthrough._mono)),
           TextButton.icon(
             onPressed: () async {
-              await Clipboard.setData(
-                const ClipboardData(text: 'chrome://flags'),
-              );
+              await Clipboard.setData(const ClipboardData(text: 'chrome://flags'));
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(

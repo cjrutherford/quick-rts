@@ -311,7 +311,8 @@ impl GameState {
         let cost_gold = def.cost_gold;
         let cost_aether = def.cost_aether;
         let build_time = def.build_time;
-        let stable_id: &'static str = table.require(def_id).id.as_str();
+        let stable_id: &'static str = content::intern_id(&def.id);
+        drop(table);
 
         if let Ok(mut b) = self.world.get::<&mut Building>(building) {
             b.queue.push(ProductionItem {
@@ -345,9 +346,9 @@ impl GameState {
             });
         };
 
-        let def = content::content().require(item.def_id);
-        let built_fraction = if def.build_time > 0.0 {
-            ((def.build_time - item.remaining) / def.build_time).clamp(0.0, 1.0)
+        let build_time = content::content().require(item.def_id).build_time;
+        let built_fraction = if build_time > 0.0 {
+            ((build_time - item.remaining) / build_time).clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -369,12 +370,19 @@ impl GameState {
     }
 
     pub fn set_rally_point(&mut self, building: hecs::Entity, x: f32, y: f32) -> ProductionRequest {
-        match self.world.get::<&mut Building>(building) {
+        let ok = match self.world.get::<&mut Building>(building) {
             Ok(mut b) => {
                 b.rally = Some(Vec3::new(x, y, 0.0));
-                ProductionRequest::Accepted
+                true
             }
-            Err(_) => ProductionRequest::Refused(ProductionError::NoSuchBuilding),
+            Err(_) => false,
+        };
+        if ok {
+            self.push_order_ping(Vec3::new(x, y, 0.0), [1.0, 0.85, 0.30]);
+            self.push_audio("order_move", 0, false);
+            ProductionRequest::Accepted
+        } else {
+            ProductionRequest::Refused(ProductionError::NoSuchBuilding)
         }
     }
 
@@ -403,8 +411,11 @@ impl GameState {
     fn structure_at(&self, x: f32, y: f32, radius: f32) -> bool {
         let center = Vec3::new(x, y, 0.0);
         let mut hit = false;
+        let table = content::content();
         for (_, (other, def_ref)) in self.world.query::<(&Unit, &DefinitionRef)>().iter() {
-            let def = content::content().require(def_ref.0);
+            let Some(def) = table.get(def_ref.0) else {
+                continue;
+            };
             if !def.is_structure() {
                 continue;
             }
@@ -440,8 +451,11 @@ impl GameState {
         self.player_gold -= def.cost_gold;
         self.player_gold_spent += def.cost_gold as u64;
         self.player_aether -= def.cost_aether;
-        let stable_id: &'static str = table.require(def_id).id.as_str();
+        let stable_id: &'static str = content::intern_id(&def.id);
+        drop(table);
         self.spawn_definition(stable_id, x, y, Some(Building::new(stable_id)));
+        self.push_order_ping(Vec3::new(x, y, 0.0), [0.35, 0.96, 0.85]);
+        self.push_audio("build_placed", 0, true);
         ProductionRequest::Accepted
     }
 
@@ -542,8 +556,8 @@ impl GameState {
             .world
             .get::<&DefinitionRef>(collector)
             .ok()
-            .and_then(|d| content::content().get(d.0))
-            .map(|d| d.is_structure())
+            .map(|d| d.0)
+            .and_then(|id| content::content().get(id).map(|def| def.is_structure()))
             .unwrap_or(false);
 
         if is_structure {
@@ -591,9 +605,9 @@ impl GameState {
             return false;
         }
 
-        let def = content::content().require(def_id);
+        let def_radius = content::content().require(def_id).radius;
         let (cx, cy) = self.world_to_grid(pos);
-        let r = footprint_radius_cells(def.radius);
+        let r = footprint_radius_cells(def_radius);
 
         // Despawn first, and only release the footprint if it actually worked.
         //
@@ -704,6 +718,8 @@ impl GameState {
             _ => self.nearest_walkable_near(def_id),
         };
         self.spawn_definition(def_id, spawn_at.x, spawn_at.y, None);
+        self.push_order_ping(spawn_at, [0.35, 1.0, 0.55]);
+        self.push_audio("unit_trained", 0, false);
     }
 
     /// Somewhere legal to appear, used when the rally is blocked.
@@ -1006,9 +1022,11 @@ impl GameState {
 
         // Apply, after all reads.
         for (id, goal, path) in set_path {
-            // Replace rather than append: an existing path for a different
-            // destination is exactly what strands units. Record what this route
-            // was for so `needs_route` can tell "in progress" from "obsolete".
+            // Replace rather than append: an existing path or leftover FlowTarget
+            // for a different destination is exactly what strands workers in a
+            // tug-of-war. Record what this route was for so `needs_route` can
+            // tell "in progress" from "obsolete".
+            let _ = self.world.remove_one::<crate::game::FlowTarget>(id);
             let _ = self.world.insert_one(id, crate::game::Path(path));
             let _ = self.world.insert_one(id, crate::game::RouteGoal(goal));
         }
@@ -1070,7 +1088,9 @@ impl GameState {
             .ok()
             .map(|u| self.escape_radius_cells(u.position))
             .unwrap_or(0);
-        escape as f32 * cell + HANDOFF_SLACK_CELLS * cell
+        // Cover the diagonal corners of the Chebyshev escape ring as well as
+        // orthogonal faces so a worker approaching a corner can always unload.
+        escape as f32 * std::f32::consts::SQRT_2 * cell + HANDOFF_SLACK_CELLS * cell
     }
 
     /// Nearest friendly refinery, used by workers and by the UI preview.

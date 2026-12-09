@@ -23,6 +23,9 @@ tools/*.log
 #   cd tools/rts-cli && go build -o ../../rts .
 /rts
 
+# Runtime auto-saved campaign drafts inside local project folders.
+app/projects/*/campaign_draft.json
+
 # Editor and OS noise.
 .DS_Store
 *.swp

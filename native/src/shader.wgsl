@@ -17,6 +17,8 @@ struct VertexOutput {
     @location(0) color: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) local_xy: vec2<f32>,
+    // Skin coordinates, already mapped into this mesh's atlas cell by the CPU.
+    @location(6) uv: vec2<f32>,
     @location(3) @interpolate(flat) render_type: f32,
     // World position, needed for distance fog and the water surface ripple.
     // Interpolated rather than recomputed from the instance buffer, because a
@@ -55,16 +57,30 @@ struct InstanceData {
 
 @group(1) @binding(0) var<storage, read> instances: array<InstanceData>;
 
+// The unit skin atlas: every mesh kind owns a cell in one shared texture.
+//
+// One texture for the battlefield rather than one per mesh, because every mesh
+// is drawn from the same bind group -- switching textures per mesh would mean a
+// bind group change per draw call, and the instanced draw is the thing that
+// keeps a hundred units at one draw each.
+@group(2) @binding(0) var skin_sampler: sampler;
+@group(2) @binding(1) var skin_atlas: texture_2d<f32>;
+
 const RT_MESH: f32 = 0.0;
 const RT_RING: f32 = 1.0;
 const RT_DOT: f32 = 2.0;
 const RT_TERRAIN: f32 = 3.0;
+const RT_TRACER: f32 = 4.0;
+const RT_IMPACT: f32 = 5.0;
+const RT_SHADOW: f32 = 6.0;
 
 const LIGHT_DIR: vec3<f32> = vec3<f32>(-0.4099, 0.5009, 0.7627);
+const BACK_LIGHT_DIR: vec3<f32> = vec3<f32>(0.5944, -0.5944, 0.5416);
 
-// Distant terrain fades toward this, matching the editor's background so the
-// map edge dissolves into the app rather than stopping at a hard line.
-const FOG_COLOR: vec3<f32> = vec3<f32>(0.055, 0.062, 0.086);
+// Distant terrain fades toward this, matching the dark obsidian studio canvas
+// clear colour `(0.008, 0.010, 0.016)` linear (~#161922 sRGB) so the diorama
+// dissolves smoothly into the Studio shell.
+const FOG_COLOR: vec3<f32> = vec3<f32>(0.008, 0.010, 0.016);
 
 // ---------------------------------------------------------------------------
 // Ground detail
@@ -173,25 +189,57 @@ fn vs_main(model: VertexInput, @builtin(instance_index) index: u32) -> VertexOut
     let inst = instances[index];
     var out: VertexOutput;
 
-    let world_pos = vec3<f32>(
-        model.position.x * inst.scale + inst.pos.x,
-        model.position.y * inst.scale + inst.pos.y,
-        model.position.z * inst.scale + inst.pos.z
-    );
+    var world_pos: vec3<f32>;
+    var world_normal: vec3<f32> = model.normal;
+    if (inst.render_type == RT_TRACER) {
+        // Orient the quad along the bolt's XY travel direction so `local_xy.x`
+        // runs tail->head (half-length in `inst.normal.z`) and `local_xy.y`
+        // spans its glowing width (`inst.scale`).
+        let raw_dir = inst.normal.xy;
+        let dir_len = max(length(raw_dir), 0.0001);
+        let fwd = raw_dir / dir_len;
+        let right = vec2<f32>(-fwd.y, fwd.x);
+        let half_len = inst.normal.z;
+        let offset_xy = fwd * (model.position.x * half_len) + right * (model.position.y * inst.scale);
+        world_pos = vec3<f32>(
+            inst.pos.x + offset_xy.x,
+            inst.pos.y + offset_xy.y,
+            inst.pos.z + model.position.z
+        );
+    } else if (inst.render_type == RT_MESH) {
+        // Rotate unit meshes around Z by facing `(cos, sin)` carried in `inst.normal.xy`.
+        let fl = length(inst.normal.xy);
+        let cf = select(1.0, inst.normal.x / max(fl, 0.0001), fl > 0.01);
+        let sf = select(0.0, inst.normal.y / max(fl, 0.0001), fl > 0.01);
+        let rx = model.position.x * cf - model.position.y * sf;
+        let ry = model.position.x * sf + model.position.y * cf;
+        world_pos = vec3<f32>(
+            rx * inst.scale + inst.pos.x,
+            ry * inst.scale + inst.pos.y,
+            model.position.z * inst.scale + inst.pos.z
+        );
+        world_normal = vec3<f32>(
+            model.normal.x * cf - model.normal.y * sf,
+            model.normal.x * sf + model.normal.y * cf,
+            model.normal.z
+        );
+    } else {
+        world_pos = vec3<f32>(
+            model.position.x * inst.scale + inst.pos.x,
+            model.position.y * inst.scale + inst.pos.y,
+            model.position.z * inst.scale + inst.pos.z
+        );
+    }
 
     out.clip_position = globals.view_proj * vec4<f32>(world_pos, 1.0);
     out.local_xy = model.position.xy;
+    out.uv = model.tex_coords;
     out.render_type = inst.render_type;
-    out.normal = model.normal;
+    out.normal = world_normal;
     out.world_pos = world_pos;
     out.is_water = inst.walkable;
 
     if (inst.render_type == RT_TERRAIN) {
-        // The floor is low on purpose. It was 0.55, which compressed the entire
-        // lighting range into the top half and made a snow-capped mountain render
-        // as a flat grey blob -- the shading contrast *is* the height cue, and
-        // clamping it away costs more legibility than it buys. Still far from
-        // black, so a slope facing away does not vanish.
         let diffuse = clamp(dot(normalize(inst.normal), LIGHT_DIR), 0.38, 1.0);
         out.color = inst.color * diffuse;
     } else {
@@ -201,12 +249,205 @@ fn vs_main(model: VertexInput, @builtin(instance_index) index: u32) -> VertexOut
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// Connected heightmap terrain pipeline
+// ---------------------------------------------------------------------------
+//
+// Draws the continuous indexed (MAP_SIZE+1)x(MAP_SIZE+1) surface mesh plus its
+// solid edge skirt in one draw call, eliminating the stair-step gaps that
+// instanced flat quads produced along steep hills and shorelines.
+
+struct TerrainVertexInput {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) color: vec3<f32>,
+    @location(3) is_water: f32,
+};
+
+struct TerrainVertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) color: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) world_pos: vec3<f32>,
+    @location(3) is_water: f32,
+};
+
+@vertex
+fn vs_terrain(v: TerrainVertexInput) -> TerrainVertexOutput {
+    var out: TerrainVertexOutput;
+    out.clip_position = globals.view_proj * vec4<f32>(v.position, 1.0);
+    out.color = v.color;
+    out.normal = v.normal;
+    out.world_pos = v.position;
+    out.is_water = v.is_water;
+    return out;
+}
+
+@fragment
+fn fs_terrain(in: TerrainVertexOutput) -> @location(0) vec4<f32> {
+    let n = normalize(in.normal);
+    let wp = in.world_pos.xy;
+    let t = globals.time.x;
+
+    // Solid diorama bedrock edge skirt: stratified dark geological cutaway
+    // fading cleanly into the dark studio obsidian void.
+    if (in.is_water < -0.5) {
+        let strata_band = 0.5 + 0.5 * sin(in.world_pos.z * 85.0 + value_noise(wp * 24.0) * 4.5);
+        let grain = value_noise(vec2<f32>(wp.x * 32.0 + wp.y * 32.0, in.world_pos.z * 72.0));
+        let ndl = max(dot(n, LIGHT_DIR), 0.0);
+        let skirt_light = vec3<f32>(0.24, 0.27, 0.34) + vec3<f32>(0.72, 0.70, 0.68) * ndl;
+        var skirt = in.color * skirt_light * (0.78 + strata_band * 0.20 + grain * 0.14);
+        let depth_fade = smoothstep(-0.02, -0.14, in.world_pos.z);
+        skirt = mix(skirt, FOG_COLOR, depth_fade * 0.65);
+        skirt = mix(skirt, FOG_COLOR, fog_amount(in.world_pos));
+        return vec4<f32>(skirt, 1.0);
+    }
+
+    // -----------------------------------------------------------------------
+    // Land shading: macro fBM + crisp grass/soil clumps + micro-normal relief
+    // + stratified cliff rock faces + damp shoreline sand + alpine snow peaks.
+    // -----------------------------------------------------------------------
+    let detail = ground_detail(wp);
+    let tint = ground_tint(wp);
+    let tufts = value_noise(wp * 38.0) * 0.55 + value_noise(wp * 82.0) * 0.45;
+    let fine_grit = value_noise(wp * 155.0);
+
+    // Finite-difference micro-normal perturbation for tactile sunlit soil & stone.
+    let eps = 0.0045;
+    let h0 = value_noise(wp * 46.0) * 0.7 + value_noise(wp * 96.0) * 0.3;
+    let hx = value_noise((wp + vec2<f32>(eps, 0.0)) * 46.0) * 0.7
+           + value_noise((wp + vec2<f32>(eps, 0.0)) * 96.0) * 0.3;
+    let hy = value_noise((wp + vec2<f32>(0.0, eps)) * 46.0) * 0.7
+           + value_noise((wp + vec2<f32>(0.0, eps)) * 96.0) * 0.3;
+    let land_n = normalize(n + vec3<f32>((h0 - hx) * 0.52, (h0 - hy) * 0.52, 0.0));
+
+    let land_ndl = max(dot(land_n, LIGHT_DIR), 0.0);
+    let land_back = max(dot(land_n, BACK_LIGHT_DIR), 0.0);
+    let hemi = mix(
+        vec3<f32>(0.18, 0.22, 0.30),
+        vec3<f32>(0.34, 0.40, 0.48),
+        clamp(land_n.z * 0.5 + 0.5, 0.0, 1.0)
+    );
+    let land_light = hemi
+        + vec3<f32>(1.08, 1.02, 0.90) * (land_ndl * 0.78)
+        + vec3<f32>(0.52, 0.64, 0.78) * (land_back * 0.14);
+
+    // Subtle elevation-based valley darkening so ridges pop cleanly from lowlands.
+    let elev_ao = clamp(0.84 + in.world_pos.z * 0.65, 0.80, 1.12);
+
+    var land = in.color;
+    land *= (0.74 + detail * 0.36 + (tufts - 0.5) * 0.28 + (fine_grit - 0.5) * 0.12) * elev_ao;
+    land *= mix(
+        vec3<f32>(1.08, 0.99, 0.86),
+        vec3<f32>(0.88, 1.01, 1.08),
+        tint
+    );
+
+    // Stratified cliff faces & fracture seams on steep slopes, harmonised with
+    // each biome's regional geology (red sandstone, dark basalt, glacial slate).
+    let slope = clamp(1.0 - max(n.z, 0.0), 0.0, 1.0);
+    let strata = 0.5 + 0.5 * sin(in.world_pos.z * 115.0 + detail * 5.5 + tufts * 2.4);
+    let crack = smoothstep(
+        0.16,
+        0.56,
+        value_noise(vec2<f32>(wp.x * 46.0 + wp.y * 28.0, in.world_pos.z * 60.0))
+    );
+    let cliff_tint = mix(in.color * 0.80, vec3<f32>(0.36, 0.34, 0.33), 0.38);
+    let cliff_col = cliff_tint * (0.72 + strata * 0.32) * (0.76 + crack * 0.30);
+    land = mix(land, cliff_col, smoothstep(0.16, 0.54, slope));
+
+    // Damp shoreline sand / scorched caldera rim right along the waterline.
+    let wet_shore = smoothstep(0.02, 0.34, in.is_water) * (1.0 - smoothstep(0.36, 0.50, in.is_water));
+    land = mix(land, land * vec3<f32>(0.68, 0.66, 0.60), wet_shore * 0.70);
+
+    // Alpine peak highlight — bright snow on cool/temperate peaks, warm sunlit
+    // rim on arid/volcanic peaks so desert mesas don't turn winter-white.
+    let warm_biome = smoothstep(0.08, 0.25, in.color.r - in.color.b);
+    let peak_tint = mix(vec3<f32>(0.90, 0.94, 0.98), in.color * 1.32, warm_biome);
+    let snow_cap = smoothstep(0.18, 0.24, in.world_pos.z) * smoothstep(0.55, 0.85, land_n.z);
+    land = mix(land, peak_tint * (0.93 + tufts * 0.12), snow_cap * 0.68);
+    land *= land_light;
+
+    // -----------------------------------------------------------------------
+    // Flat theme-aware liquid surface: alpine turquoise->sapphire, emerald bog,
+    // glacial ice-cyan, arcane amethyst, or glowing molten volcanic lava!
+    // -----------------------------------------------------------------------
+    let depth = smoothstep(0.36, 0.86, in.is_water);
+    let is_lava = smoothstep(0.18, 0.32, in.color.r - in.color.b);
+
+    // Water palette derived from the theme's `Biome::Water` vertex albedo.
+    let shallow_water = clamp(in.color * vec3<f32>(0.85, 1.35, 1.12) + vec3<f32>(0.01, 0.04, 0.04), vec3<f32>(0.02), vec3<f32>(0.95));
+    let deep_water = clamp(in.color * vec3<f32>(0.24, 0.32, 0.44), vec3<f32>(0.01), vec3<f32>(0.45));
+    var water = mix(shallow_water, deep_water, depth);
+
+    // Animated underwater caustics shimmering in translucent shallows.
+    let c1 = value_noise(wp * 34.0 + vec2<f32>(t * 0.35, -t * 0.25));
+    let c2 = value_noise(wp * 52.0 + vec2<f32>(-t * 0.28, t * 0.32));
+    let caustic = smoothstep(0.45, 0.84, c1 * c2 * 2.15);
+    water += (shallow_water * 0.85 + vec3<f32>(0.06, 0.12, 0.12)) * caustic * (1.0 - depth) * 0.48;
+
+    // Crossed animated wave swells + fine capillary chop -> perturbed water normal.
+    let p = wp * 24.0;
+    let wdx = cos(p.x * 1.4 + t * 2.1) * 0.11
+            + cos((p.x + p.y) * 2.5 - t * 2.8) * 0.08
+            + (value_noise(wp * 95.0 + vec2<f32>(t * 0.6, -t * 0.4)) - 0.5) * 0.10;
+    let wdy = -sin(p.y * 1.3 - t * 1.7) * 0.11
+            + cos((p.x - p.y) * 2.3 + t * 2.3) * 0.08
+            + (value_noise(wp * 95.0 + vec2<f32>(-t * 0.4, t * 0.6)) - 0.5) * 0.10;
+    let wn = normalize(vec3<f32>(wdx, wdy, 1.0));
+
+    let w_ndl = max(dot(wn, LIGHT_DIR), 0.0);
+    water *= 0.74 + w_ndl * 0.48;
+
+    // Sky reflection + crisp sunlit specular sparkles on wave crests.
+    let view_w = normalize(vec3<f32>(0.0, -0.58, 0.81));
+    let half_w = normalize(LIGHT_DIR + view_w);
+    let fresnel = pow(1.0 - max(dot(wn, view_w), 0.0), 3.2);
+    water = mix(water, shallow_water * 0.72 + vec3<f32>(0.10, 0.16, 0.22), fresnel * 0.34);
+    let sparkle = pow(max(dot(wn, half_w), 0.0), 48.0) * 0.62;
+    water += vec3<f32>(0.90, 0.97, 1.0) * sparkle;
+
+    // Crisp lacy shoreline foam hugging the bank contour.
+    let foam_noise = value_noise(wp * 54.0 + vec2<f32>(t * 0.45, -t * 0.35)) * 0.60
+                   + value_noise(wp * 115.0 - vec2<f32>(t * 0.65, t * 0.40)) * 0.40;
+    let foam_pulse = 0.018 * sin(t * 2.1 + wp.x * 18.0 + wp.y * 15.0);
+    let foam_band = smoothstep(0.33, 0.38, in.is_water + foam_pulse)
+                  * (1.0 - smoothstep(0.39, 0.47, in.is_water + foam_pulse));
+    let foam = smoothstep(0.38, 0.70, foam_noise) * foam_band;
+    let foam_col = mix(vec3<f32>(0.84, 0.93, 0.97), shallow_water + vec3<f32>(0.35), 0.25);
+    water = mix(water, foam_col, foam * 0.72);
+
+    // Volcanic lava shading when the Ashlands theme paints molten caldera lakes.
+    if (is_lava > 0.01) {
+        let crust = value_noise(wp * 26.0 + vec2<f32>(t * 0.12, -t * 0.09)) * 0.62
+                  + value_noise(wp * 64.0 - vec2<f32>(t * 0.18, t * 0.14)) * 0.38;
+        let magma_vein = smoothstep(0.36, 0.76, crust);
+        let cooled_crust = vec3<f32>(0.12, 0.045, 0.035);
+        let molten_core = mix(vec3<f32>(0.95, 0.28, 0.04), vec3<f32>(1.0, 0.78, 0.20), magma_vein);
+        var lava = mix(cooled_crust, molten_core, smoothstep(0.28, 0.72, crust) * (0.55 + depth * 0.45));
+        lava += vec3<f32>(1.0, 0.55, 0.12) * foam_band * (0.45 + foam_noise * 0.55);
+        water = mix(water, lava, is_lava);
+    }
+
+    let water_mix = smoothstep(0.33, 0.43, in.is_water);
+    var final_col = mix(land, water, water_mix);
+    final_col = mix(final_col, FOG_COLOR, fog_amount(in.world_pos));
+    return vec4<f32>(final_col, 1.0);
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    // Sample the unit skin atlas in uniform control flow at the top of the
+    // fragment shader. WGSL/WebGPU rejects `textureSample` inside a branch on
+    // `in.render_type` because fragment inputs are non-uniform, which caused
+    // WebGPU pipeline validation to fail silently and draw solid black.
+    let skin = textureSample(skin_atlas, skin_sampler, in.uv).rgb;
+
     // Selection ring: an annulus, so the selected unit stays visible inside it.
+    // Quad vertices span `[-0.5, 0.5]`, so `* 2.0` maps the circle to `[0, 1]`.
     if (in.render_type == RT_RING) {
-        let r = length(in.local_xy);
-        if (r > 1.0 || r < 0.62) {
+        let r = length(in.local_xy) * 2.0;
+        if (r > 1.0 || r < 0.72) {
             discard;
         }
         return vec4<f32>(in.color, 1.0);
@@ -214,10 +455,56 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Waypoint marker: a filled disc rather than a square.
     if (in.render_type == RT_DOT) {
-        if (length(in.local_xy) > 1.0) {
+        if (length(in.local_xy) * 2.0 > 1.0) {
             discard;
         }
         return vec4<f32>(in.color, 1.0);
+    }
+
+    // Combat projectile bolt: white-hot leading core with a soft glowing tail.
+    if (in.render_type == RT_TRACER) {
+        let ax = in.local_xy.x; // -1 = tail, +1 = leading tip
+        let ay = abs(in.local_xy.y);
+        let tail_fade = smoothstep(-1.0, 0.35, ax);
+        let tip_round = 1.0 - smoothstep(0.65, 1.0, ax);
+        let radial = 1.0 - smoothstep(0.12, 1.0, ay);
+        let core = (1.0 - smoothstep(0.0, 0.42, ay)) * smoothstep(-0.2, 0.65, ax);
+        let alpha = clamp(tail_fade * tip_round * radial, 0.0, 1.0);
+        if (alpha < 0.02) {
+            discard;
+        }
+        let glow = mix(in.color, vec3<f32>(1.0, 1.0, 0.96), core * 0.78);
+        return vec4<f32>(glow, alpha * 0.95);
+    }
+
+    // Soft ground contact shadow under every unit, structure, and resource node.
+    if (in.render_type == RT_SHADOW) {
+        let r = length(in.local_xy);
+        if (r > 1.0) {
+            discard;
+        }
+        let alpha = exp(-r * r * 3.0) * (1.0 - smoothstep(0.65, 1.0, r)) * 0.44;
+        if (alpha < 0.02) {
+            discard;
+        }
+        return vec4<f32>(0.03, 0.04, 0.07, alpha);
+    }
+
+    // Muzzle flash / impact burst ring: bright expanding glow fading over age.
+    if (in.render_type == RT_IMPACT) {
+        let r = length(in.local_xy);
+        let age = clamp(in.is_water, 0.0, 1.0);
+        if (r > 1.0) {
+            discard;
+        }
+        let ring = smoothstep(0.25, 0.72, r) * (1.0 - smoothstep(0.72, 1.0, r));
+        let center_flash = (1.0 - smoothstep(0.0, 0.65, r)) * (1.0 - age);
+        let alpha = clamp((ring * 0.9 + center_flash) * (1.0 - age * 0.85), 0.0, 1.0);
+        if (alpha < 0.02) {
+            discard;
+        }
+        let col = mix(in.color, vec3<f32>(1.0, 0.98, 0.92), center_flash * 0.8);
+        return vec4<f32>(col, alpha);
     }
 
     if (in.render_type == RT_TERRAIN) {
@@ -304,49 +591,32 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     if (in.render_type == RT_MESH) {
         let n = normalize(in.normal);
-        let diffuse = max(dot(n, LIGHT_DIR), 0.45);
+        let ndl = max(dot(n, LIGHT_DIR), 0.0);
+        let back_ndl = max(dot(n, BACK_LIGHT_DIR), 0.0);
 
-        // A cheap specular lobe, and a rim term. Between them they stop a unit
-        // from looking like a flat-coloured cone: the silhouette catches light and
-        // the surface has somewhere for a highlight to go.
-        let view_dir = normalize(globals.camera.xyz - in.world_pos);
+        // 3-point studio lighting: warm sun key + neutral-cool hemisphere + crisp back fill.
+        // Keep the fill near-neutral so authored faction hues (emerald, crimson,
+        // obsidian) stay faithful without drifting toward blue.
+        let hemi = mix(
+            vec3<f32>(0.26, 0.28, 0.30),
+            vec3<f32>(0.44, 0.46, 0.48),
+            clamp(n.z * 0.5 + 0.5, 0.0, 1.0)
+        );
+        let lighting = hemi
+            + vec3<f32>(1.06, 1.02, 0.94) * (ndl * 0.70)
+            + vec3<f32>(0.74, 0.76, 0.80) * (back_ndl * 0.16);
+
+        let view_dir = normalize(globals.camera.xyz - in.world_pos + vec3<f32>(0.0, -0.45, 0.85));
         let half_dir = normalize(LIGHT_DIR + view_dir);
-        let specular = pow(max(dot(n, half_dir), 0.0), 20.0) * 0.34;
-        // The rim term is what stops a unit disappearing into the ground. It was
-        // 0.22 with a cubic falloff, which on a unit a dozen pixels across is
-        // barely a pixel of highlight along one edge -- and a unit you cannot see
-        // is a unit you cannot select or order.
-        let rim = pow(1.0 - max(dot(n, view_dir), 0.0), 2.0) * 0.42;
+        let specular = pow(max(dot(n, half_dir), 0.0), 28.0) * 0.36;
+        let rim = pow(1.0 - max(dot(n, view_dir), 0.0), 2.2) * 0.36;
 
-        var surface = in.color;
+        // Modulate faction albedo by the 128x128 neutral-grey material skin atlas so
+        // armor seams, chitin scales, crystal facets, pine boughs, and rock cracks stay sharp.
+        let surface = in.color * skin;
 
-        // Ground-like meshes get the same world-space texture as the terrain
-        // grid.
-        //
-        // The battlefield is not all terrain quads. Large sand and shallows are
-        // drawn as flat decorative plates with smooth outlines, and those were
-        // falling through to a plain lambert term -- one flat colour each, which
-        // is why the map read as big untextured shapes over a textured grid. The
-        // test is the surface normal, so it keys on "this is ground" rather than
-        // on a list of mesh names that would need editing every time art changes.
-        let flatness = clamp(n.z, 0.0, 1.0);
-        if (flatness > 0.72) {
-            let groundness = smoothstep(0.72, 0.94, flatness);
-            let detail = ground_detail(in.world_pos.xy);
-            let tint = ground_tint(in.world_pos.xy);
-            surface *= mix(1.0, 0.80 + detail * 0.40, groundness);
-            surface *= mix(
-                vec3<f32>(1.0),
-                mix(vec3<f32>(1.07, 0.99, 0.89), vec3<f32>(0.91, 1.00, 1.08), tint),
-                groundness
-            );
-            // Exposed rock on the steep parts of a sloped plate.
-            let slope = 1.0 - flatness;
-            surface = mix(surface, rock_colour(surface, slope, detail), groundness);
-        }
-
-        var lit = surface * diffuse + vec3<f32>(specular) + surface * rim;
-        lit = mix(lit, FOG_COLOR, fog_amount(in.world_pos) * 0.75);
+        var lit = surface * lighting + vec3<f32>(0.98, 0.97, 0.94) * specular + surface * rim;
+        lit = mix(lit, FOG_COLOR, fog_amount(in.world_pos) * 0.72);
         return vec4<f32>(lit, 1.0);
     }
 

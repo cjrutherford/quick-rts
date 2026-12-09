@@ -28,7 +28,8 @@ const CROSS_TARGET_TICKS: u32 = 600;
 //
 // `./rts verify web` asserts this against the browser build on every run, so it
 // cannot be regenerated on one target alone again.
-const CROSS_TARGET_CHECKSUM: &str = "170568AC4173F60F";
+// Regenerated after combat balance pass (armor mitigation, attack_interval, unit stats).
+const CROSS_TARGET_CHECKSUM: &str = "AE351435DAE322EC";
 
 #[test]
 fn scripted_run_matches_cross_target_reference() {

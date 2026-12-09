@@ -164,6 +164,9 @@ class MockRustLibApi extends Fake implements RustLibApi {
   Future<void> crateApiCreateRenderer({required int width, required int height}) async {}
 
   @override
+  bool crateApiResizeRenderer({required int width, required int height}) => true;
+
+  @override
   Future<void> crateApiInitApp() async {}
 
   @override
@@ -192,6 +195,7 @@ class MockRustLibApi extends Fake implements RustLibApi {
       goldRemaining: 0,
       resourceType: 0,
       resourceRemaining: 0,
+      defId: 'vanguard_infantry',
     ),
     UnitBridge(
       id: BigInt.from(2),
@@ -208,6 +212,7 @@ class MockRustLibApi extends Fake implements RustLibApi {
       goldRemaining: 1000,
       resourceType: 1,
       resourceRemaining: 1000,
+      defId: 'gold_mine',
     ),
     UnitBridge(
       id: BigInt.from(3),
@@ -224,6 +229,7 @@ class MockRustLibApi extends Fake implements RustLibApi {
       goldRemaining: 500,
       resourceType: 2,
       resourceRemaining: 500,
+      defId: 'aether_rift',
     ),
   ];
 
@@ -257,6 +263,81 @@ class MockRustLibApi extends Fake implements RustLibApi {
 
   @override
   String crateApiSaveScene() => '{"version":1,"player_gold":500,"player_aether":150}';
+
+  @override
+  String crateApiAppearanceGridJson() => '[]';
+
+  @override
+  String crateApiGetObjectivesJson() => '[]';
+
+  @override
+  String crateApiTakeMissionMessage() => '';
+
+  @override
+  String crateApiDrainDiagnostics() => '[]';
+
+  @override
+  String crateApiGetMissionListJson() => '[]';
+
+  @override
+  String crateApiLoadMission({required int index}) => '{"id":"mock","objectives":[]}';
+
+  @override
+  String crateApiSpawnUnitByDefId({
+    required String defId,
+    required double x,
+    required double y,
+  }) => '';
+
+  @override
+  void crateApiSelectAnyAt({required double x, required double y}) {}
+
+  @override
+  void crateApiSelectAnyArea({
+    required double x1,
+    required double y1,
+    required double x2,
+    required double y2,
+  }) {}
+
+  @override
+  String crateApiGetContentJson() => '{"units":[],"production":[]}';
+
+  @override
+  String crateApiUpsertUnitDefinitionJson({required String unitJson}) => '';
+
+  @override
+  String crateApiDeleteUnitDefinition({required String defId}) => '';
+
+  @override
+  String crateApiSetProductionRulesJson({required String rulesJson}) => '';
+
+  @override
+  void crateApiResetContentDefaults() {}
+
+  @override
+  String crateApiExportCurrentMissionJson({required String metaJson}) =>
+      '{"ok":true,"data":"{}"}';
+
+  @override
+  String crateApiPlaytestMissionJson({required String missionJson}) =>
+      '{"ok":true,"id":"custom","name":"Custom","objectives":[]}';
+
+  @override
+  String crateApiInstallCampaignJson({required String campaignJson}) => '';
+
+  @override
+  void crateApiResetCampaignToDefault() {}
+
+  @override
+  String crateApiGetActiveCampaignMetaJson() =>
+      '{"custom":false,"id":"vanguard_chronicles","title":"Vanguard Chronicles","author":"Quick-RTS","version":"0.1.0","description":"","missionCount":5}';
+
+  @override
+  String crateApiGetMissionMarkersJson() => '[]';
+
+  @override
+  String crateApiGetMissionDocumentJson({required int index}) => '';
 
   @override
   bool crateApiLoadScene({required String jsonStr}) => true;
