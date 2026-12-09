@@ -1147,7 +1147,7 @@ impl Renderer {
             backends: if cfg!(target_arch = "wasm32") {
                 wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL
             } else {
-                wgpu::Backends::GL
+                wgpu::Backends::PRIMARY | wgpu::Backends::GL
             },
             ..Default::default()
         });
@@ -1777,7 +1777,7 @@ impl Renderer {
     }
 
     pub fn get_gl_texture_id(&self) -> u32 {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(target_os = "linux")]
         {
             use wgpu_hal::gles::TextureInner;
             let targets = self.targets.read().unwrap_or_else(|e| e.into_inner());
@@ -1798,7 +1798,7 @@ impl Renderer {
                     })
             }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(not(target_os = "linux"))]
         {
             0
         }

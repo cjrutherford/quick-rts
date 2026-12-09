@@ -1,0 +1,82 @@
+name: Deploy Landing Page & Web App (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-pages:
+    name: Build Landing Page + Web Game & Studio
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust WASM toolchain & wasm-pack
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+          command -v wasm-pack >/dev/null || curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.41.9
+          cache: true
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Build and stage WASM engine
+        run: |
+          (cd native && wasm-pack build --target web --out-dir pkg --out-name native --no-default-features --release)
+          mkdir -p app/web/pkg
+          cp native/pkg/native.js native/pkg/native_bg.wasm native/pkg/package.json app/web/pkg/
+
+      - name: Build Web Standalone Game (/play/)
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build web --release --no-wasm-dry-run --base-href /quick-rts/play/ --dart-define=MODE=game
+          mkdir -p ../pages_dist/play
+          cp -r build/web/* ../pages_dist/play/
+
+      - name: Build Web Designer Studio (/studio/)
+        working-directory: app
+        run: |
+          flutter build web --release --no-wasm-dry-run --base-href /quick-rts/studio/ --dart-define=MODE=editor
+          mkdir -p ../pages_dist/studio
+          cp -r build/web/* ../pages_dist/studio/
+
+      - name: Copy landing page and favicon
+        run: |
+          cp site/index.html pages_dist/index.html
+          cp favicon.png favicon.svg pages_dist/ || true
+          touch pages_dist/.nojekyll
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages_dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build-pages
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

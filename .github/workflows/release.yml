@@ -1,0 +1,183 @@
+name: Cross-Platform Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.0)"
+        required: true
+        default: "v0.2.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build Linux (x64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust & Linux desktop deps
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.41.9
+          cache: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Build CLI and package Linux Editor & Game
+        run: |
+          (cd tools/rts-cli && go build -o ../../rts .)
+          mkdir -p dist
+          ./rts package editor linux
+          tar -czf dist/quick-rts-editor-linux-x64.tar.gz -C app/build/linux/x64/release bundle
+          ./rts package game linux
+          tar -czf dist/quick-rts-game-linux-x64.tar.gz -C app/build/linux/x64/release bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/*
+
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Ensure pinned Rust toolchain
+        shell: bash
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.41.9
+          cache: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Build CLI and package Windows Editor & Game
+        shell: pwsh
+        run: |
+          Push-Location tools/rts-cli
+          go build -o ../../rts.exe .
+          Pop-Location
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          ./rts.exe package editor windows
+          Compress-Archive -Path app/build/windows/x64/runner/Release/* -DestinationPath dist/quick-rts-editor-windows-x64.zip -Force
+          ./rts.exe package game windows
+          Compress-Archive -Path app/build/windows/x64/runner/Release/* -DestinationPath dist/quick-rts-game-windows-x64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/*
+
+  build-macos:
+    name: Build macOS (Apple Silicon)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Ensure pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.41.9
+          cache: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Build CLI and package macOS Editor & Game
+        run: |
+          (cd tools/rts-cli && go build -o ../../rts .)
+          mkdir -p dist
+          ./rts package editor macos
+          ditto -c -k --sequesterRsrc --keepParent app/build/macos/Build/Products/Release/app.app dist/quick-rts-editor-macos-arm64.zip
+          ./rts package game macos
+          ditto -c -k --sequesterRsrc --keepParent app/build/macos/Build/Products/Release/app.app dist/quick-rts-game-macos-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/*
+
+  build-web:
+    name: Build Web (WASM + WebGPU)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust WASM toolchain & wasm-pack
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+          command -v wasm-pack >/dev/null || curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.41.9
+          cache: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Build CLI and package Web Editor & Game
+        run: |
+          (cd tools/rts-cli && go build -o ../../rts .)
+          mkdir -p dist
+          ./rts package editor web
+          (cd app/build/web && zip -qr ../../../dist/quick-rts-editor-web.zip .)
+          ./rts package game web
+          (cd app/build/web && zip -qr ../../../dist/quick-rts-game-web.zip .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-web
+          path: dist/*
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-linux, build-windows, build-macos, build-web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Compute SHA-256 checksums and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+          gh release create "$TAG" dist/* \
+            --title "Quick-RTS $TAG" \
+            --notes "Cross-platform release of **Quick-RTS** (Studio Designer & Standalone 10-Mission RTS Campaign) for Linux, Windows, macOS, and Web (WASM + WebGPU).
+
+          ### Downloads
+          - **Linux (x64):** \`quick-rts-editor-linux-x64.tar.gz\` / \`quick-rts-game-linux-x64.tar.gz\`
+          - **Windows (x64):** \`quick-rts-editor-windows-x64.zip\` / \`quick-rts-game-windows-x64.zip\`
+          - **macOS (Apple Silicon):** \`quick-rts-editor-macos-arm64.zip\` / \`quick-rts-game-macos-arm64.zip\`
+          - **Web (WASM + WebGPU):** \`quick-rts-editor-web.zip\` / \`quick-rts-game-web.zip\` (or play live at https://cjrutherford.github.io/quick-rts/)" \
+            --latest

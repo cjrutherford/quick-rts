@@ -46,17 +46,17 @@ func main() {
 		release()
 	case "package":
 		if len(os.Args) < 3 {
-			fmt.Println("Usage: rts package [editor|game] [linux|web]")
-			fmt.Println("       rts package campaign <path.rtscampaign> [linux|web]")
+			fmt.Println("Usage: rts package [editor|game] [linux|windows|macos|web]")
+			fmt.Println("       rts package campaign <path.rtscampaign> [linux|windows|macos|web]")
 			return
 		}
 		if os.Args[2] == "campaign" {
 			if len(os.Args) < 4 {
-				fmt.Println("Usage: rts package campaign <path.rtscampaign> [linux|web]")
+				fmt.Println("Usage: rts package campaign <path.rtscampaign> [linux|windows|macos|web]")
 				return
 			}
 			bundlePath := os.Args[3]
-			target := "linux"
+			target := defaultDesktopTarget()
 			if len(os.Args) > 4 {
 				target = os.Args[4]
 			}
@@ -64,7 +64,7 @@ func main() {
 			return
 		}
 		mode := os.Args[2]
-		target := "linux"
+		target := defaultDesktopTarget()
 		if len(os.Args) > 3 {
 			target = os.Args[3]
 		}
@@ -83,8 +83,8 @@ func printHelp() {
 	fmt.Println("  rts gen               - Generate Rust/Dart bridge code")
 	fmt.Println("  rts verify [linux|web|all] - Run the browser/desktop parity checks")
 	fmt.Println("  rts dev [linux|web] [editor|game] - Run in development mode")
-	fmt.Println("  rts package [editor|game] [linux|web] - Package for distribution")
-	fmt.Println("  rts package campaign <file.rtscampaign> [linux|web] - Package standalone game with custom campaign")
+	fmt.Println("  rts package [editor|game] [linux|windows|macos|web] - Package for distribution")
+	fmt.Println("  rts package campaign <file.rtscampaign> [linux|windows|macos|web] - Package standalone game with custom campaign")
 	fmt.Println("  rts migrate <path>... - Upgrade .rtsmap/.rtsmission files to the current format")
 	fmt.Println("  rts release          - Stage a versioned, checksummed release")
 }
@@ -243,11 +243,40 @@ func stageWasm() error {
 // ship a months-old engine. flutter_rust_bridge's content-hash check is what
 // catches that, and it fails with a message that does not mention build
 // staleness at all.
-func buildAndInstallEngine(mode string) bool {
-	return buildEngineProfile(true)
+func defaultDesktopTarget() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "windows"
+	case "darwin":
+		return "macos"
+	default:
+		return "linux"
+	}
 }
 
-func buildEngineProfile(release bool) bool {
+func engineLibPaths(target string, release bool) (srcRel, dstRel string) {
+	profile := "debug"
+	winProfile := "Debug"
+	macProfile := "Debug"
+	if release {
+		profile = "release"
+		winProfile = "Release"
+		macProfile = "Release"
+	}
+	switch target {
+	case "windows":
+		return filepath.Join("target", profile, "native.dll"),
+			filepath.Join("..", "app", "build", "windows", "x64", "runner", winProfile, "native.dll")
+	case "macos":
+		return filepath.Join("target", profile, "libnative.dylib"),
+			filepath.Join("..", "app", "build", "macos", "Build", "Products", macProfile, "app.app", "Contents", "Frameworks", "libnative.dylib")
+	default:
+		return filepath.Join("target", profile, "libnative.so"),
+			filepath.Join("..", "app", "build", "linux", "x64", profile, "bundle", "lib", "libnative.so")
+	}
+}
+
+func buildAndInstallEngineForTarget(target string, release bool) bool {
 	if err := os.Chdir("native"); err != nil {
 		fmt.Printf("Error: %v\n", err)
 		return false
@@ -264,7 +293,7 @@ func buildEngineProfile(release bool) bool {
 		return false
 	}
 
-	src := filepath.Join("target", profile, "libnative.so")
+	src, dst := engineLibPaths(target, release)
 	data, err := os.ReadFile(src)
 	if err != nil {
 		os.Chdir("..")
@@ -272,7 +301,6 @@ func buildEngineProfile(release bool) bool {
 		return false
 	}
 
-	dst := filepath.Join("..", "app", "build", "linux", "x64", profile, "bundle", "lib", "libnative.so")
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		os.Chdir("..")
 		fmt.Printf("Error: creating bundle lib directory: %v\n", err)
@@ -284,8 +312,16 @@ func buildEngineProfile(release bool) bool {
 		return false
 	}
 	os.Chdir("..")
-	fmt.Printf("Installed Rust engine (%s) -> %s (%d bytes)\n", profile, dst, len(data))
+	fmt.Printf("Installed Rust engine (%s/%s) -> %s (%d bytes)\n", target, profile, dst, len(data))
 	return true
+}
+
+func buildAndInstallEngine(mode string) bool {
+	return buildEngineProfile(true)
+}
+
+func buildEngineProfile(release bool) bool {
+	return buildAndInstallEngineForTarget(defaultDesktopTarget(), release)
 }
 
 func buildWasm(release bool) bool {
@@ -428,8 +464,8 @@ func check() {
 }
 
 func pkg(mode, target string) {
-	if target != "linux" && target != "web" {
-		fmt.Printf("Unsupported target %q. Supported: linux, web.\n", target)
+	if target != "linux" && target != "windows" && target != "macos" && target != "web" {
+		fmt.Printf("Unsupported target %q. Supported: linux, windows, macos, web.\n", target)
 		return
 	}
 
@@ -441,27 +477,35 @@ func pkg(mode, target string) {
 		}
 		os.Chdir("app")
 		run("flutter", "build", "web", "--release", "--no-wasm-dry-run", "--dart-define=MODE="+mode)
+		os.Chdir("..")
 		fmt.Println("\nPackaging complete. Artifacts in app/build/web/")
 		return
 	}
 
-	// Must run before `flutter build`, which overwrites the bundle directory.
-	if !buildAndInstallEngine(mode) {
+	// Must run before `flutter build`, which can initialize or overwrite bundle dirs.
+	if !buildAndInstallEngineForTarget(target, true) {
 		return
 	}
 	os.Chdir("app")
-	run("flutter", "build", "linux", "--release", "--dart-define=MODE="+mode)
+	run("flutter", "build", target, "--release", "--dart-define=MODE="+mode)
 
-	// `flutter build` leaves unknown files in the bundle but does not refresh a
-	// stale engine, so install again and verify what actually shipped.
+	// Re-install engine after `flutter build` so the bundle is guaranteed to ship
+	// the freshly compiled shared library (`libnative.so`, `native.dll`, or `libnative.dylib`).
 	if err := os.Chdir(".."); err == nil {
-		if !buildAndInstallEngine(mode) {
+		if !buildAndInstallEngineForTarget(target, true) {
 			return
 		}
 	} else {
 		return
 	}
-	fmt.Println("\nPackaging complete. Artifacts in app/build/linux/x64/release/bundle/")
+	switch target {
+	case "windows":
+		fmt.Println("\nPackaging complete. Artifacts in app/build/windows/x64/runner/Release/")
+	case "macos":
+		fmt.Println("\nPackaging complete. Artifacts in app/build/macos/Build/Products/Release/app.app/")
+	default:
+		fmt.Println("\nPackaging complete. Artifacts in app/build/linux/x64/release/bundle/")
+	}
 }
 
 // pkgCampaign builds a standalone game runtime and bundles a user-authored
@@ -476,9 +520,14 @@ func pkgCampaign(bundlePath, target string) {
 
 	name := filepath.Base(bundlePath)
 	var dstDir string
-	if target == "web" {
+	switch target {
+	case "web":
 		dstDir = filepath.Join("app", "build", "web", "campaigns")
-	} else {
+	case "windows":
+		dstDir = filepath.Join("app", "build", "windows", "x64", "runner", "Release", "campaigns")
+	case "macos":
+		dstDir = filepath.Join("app", "build", "macos", "Build", "Products", "Release", "app.app", "Contents", "Resources", "campaigns")
+	default:
 		dstDir = filepath.Join("app", "build", "linux", "x64", "release", "bundle", "campaigns")
 	}
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {

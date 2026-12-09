@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quick-RTS — Cross-Platform RTS Designer Studio &amp; Campaign Engine</title>
+  <meta name="description" content="Design your own real-time strategy campaigns, custom units, and multi-biome battlefields — then publish and play on Linux, Windows, macOS, and WebGPU." />
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --surface: #131822;
+      --surface-alt: #1b2230;
+      --border: #263044;
+      --text: #e6ecf5;
+      --muted: #93a1b8;
+      --emerald: #34d399;
+      --emerald-dim: rgba(52, 211, 153, 0.14);
+      --crimson: #f87171;
+      --violet: #a78bfa;
+      --amber: #fbbf24;
+      --cyan: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: radial-gradient(circle at 20% 0%, #162235 0%, var(--bg) 55%);
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+    a { color: inherit; text-decoration: none; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+    /* Nav */
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(11, 14, 20, 0.85);
+      backdrop-filter: blur(10px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 64px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      font-size: 15px;
+    }
+    .brand-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+      background: linear-gradient(135deg, var(--emerald), var(--cyan));
+      box-shadow: 0 0 12px rgba(52, 211, 153, 0.7);
+    }
+    .nav-links {
+      display: flex;
+      gap: 20px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .nav-links a:hover { color: var(--text); }
+
+    /* Hero */
+    .hero {
+      padding: 72px 0 48px;
+      text-align: center;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--emerald-dim);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      color: var(--emerald);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: 22px;
+    }
+    h1 {
+      font-size: clamp(2.2rem, 5vw, 3.6rem);
+      font-weight: 850;
+      letter-spacing: -0.025em;
+      line-height: 1.1;
+      margin-bottom: 18px;
+    }
+    h1 span {
+      background: linear-gradient(90deg, var(--emerald), var(--cyan), var(--violet));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .hero p {
+      max-width: 680px;
+      margin: 0 auto 30px;
+      color: var(--muted);
+      font-size: 17px;
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 13px 22px;
+      border-radius: 10px;
+      font-weight: 700;
+      font-size: 14px;
+      border: 1px solid transparent;
+      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-primary {
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #04130d;
+      box-shadow: 0 8px 24px rgba(16, 185, 129, 0.25);
+    }
+    .btn-secondary {
+      background: var(--surface-alt);
+      border-color: var(--border);
+      color: var(--text);
+    }
+    .btn-secondary:hover { border-color: var(--violet); }
+    .btn-outline {
+      background: transparent;
+      border-color: var(--border);
+      color: var(--muted);
+    }
+    .btn-outline:hover { color: var(--text); border-color: var(--muted); }
+
+    /* WebGPU probe banner */
+    .webgpu-banner {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 12px 16px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+      text-align: left;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .webgpu-banner.ok {
+      border-color: rgba(52, 211, 153, 0.4);
+      background: rgba(16, 185, 129, 0.08);
+      color: #c6f6e5;
+    }
+    .webgpu-banner.warn {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: rgba(251, 191, 36, 0.08);
+      color: #fde68a;
+    }
+    .webgpu-banner code {
+      background: rgba(0, 0, 0, 0.35);
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 12px;
+    }
+
+    /* Sections */
+    section { padding: 52px 0; border-top: 1px solid rgba(38, 48, 68, 0.65); }
+    .section-title {
+      font-size: 24px;
+      font-weight: 800;
+      margin-bottom: 8px;
+    }
+    .section-sub {
+      color: var(--muted);
+      font-size: 14px;
+      margin-bottom: 28px;
+    }
+
+    /* Cards Grid */
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+      gap: 16px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card h3 { font-size: 16px; font-weight: 750; }
+    .card p { font-size: 13.5px; color: var(--muted); }
+    .tag {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+    }
+    .tag.emerald { color: var(--emerald); }
+    .tag.crimson { color: var(--crimson); }
+    .tag.violet { color: var(--violet); }
+    .tag.cyan { color: var(--cyan); }
+    .tag.amber { color: var(--amber); }
+
+    .dl-links {
+      margin-top: auto;
+      padding-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .dl-btn {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      font-weight: 650;
+    }
+    .dl-btn:hover { border-color: var(--emerald); color: var(--emerald); }
+    .dl-btn span { color: var(--muted); font-weight: 500; font-size: 11px; }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-top: 28px;
+    }
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      text-align: center;
+    }
+    .stat strong {
+      display: block;
+      font-size: 26px;
+      font-weight: 850;
+      color: var(--text);
+    }
+    .stat span { font-size: 12px; color: var(--muted); }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0 40px;
+      color: var(--muted);
+      font-size: 13px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        QUICK-RTS
+      </div>
+      <nav class="nav-links">
+        <a href="#downloads">Downloads</a>
+        <a href="#factions">Factions</a>
+        <a href="#features">Studio &amp; Engine</a>
+        <a href="https://github.com/cjrutherford/quick-rts" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero" style="border-top: none;">
+      <div class="pill" id="release-pill">Rust WGPU + Flutter · Open Source RTS Platform</div>
+      <h1>Design &amp; Publish Your Own <span>Real-Time Strategy</span> Campaigns</h1>
+      <p>
+        Inspired by the WarCraft III World Editor era. Sculpt multi-biome 3D battlefields,
+        forge custom units, script multi-mission stories, and publish standalone builds for
+        Linux, Windows, macOS, and WebGPU — powered by one deterministic 60 Hz Rust engine.
+      </p>
+
+      <div class="cta-row">
+        <a class="btn btn-primary" href="./play/">&#9654; Play 10-Mission Campaign (Web)</a>
+        <a class="btn btn-secondary" href="./studio/">&#9881; Open Designer Studio (Web)</a>
+        <a class="btn btn-outline" href="#downloads">&#11015; Desktop Releases</a>
+      </div>
+
+      <div class="webgpu-banner" id="webgpu-status">
+        <span>&#9889;</span>
+        <div>Checking your browser's WebGPU adapter&hellip;</div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><strong>10</strong><span>Story Missions</span></div>
+        <div class="stat"><strong>6</strong><span>Regional Biomes</span></div>
+        <div class="stat"><strong>3</strong><span>Asymmetric Factions</span></div>
+        <div class="stat"><strong>22</strong><span>3D Procedural Meshes</span></div>
+        <div class="stat"><strong>60 Hz</strong><span>Deterministic Rust ECS</span></div>
+      </div>
+    </section>
+
+    <section id="downloads">
+      <h2 class="section-title">Desktop &amp; Web Releases</h2>
+      <p class="section-sub" id="release-sub">
+        Download the full <strong>Studio Designer</strong> or the lightweight <strong>Standalone Game</strong>
+        for your platform. Every release is built automatically from source with SHA-256 checksums.
+      </p>
+
+      <div class="grid-4">
+        <div class="card">
+          <div class="tag emerald">Linux · x86-64</div>
+          <h3>Linux Desktop</h3>
+          <p>Native Vulkan/GLES WGPU 3D renderer. Ubuntu 24.04+ (glibc 2.39+).</p>
+          <div class="dl-links">
+            <a class="dl-btn" href="https://github.com/cjrutherford/quick-rts/releases/latest/download/quick-rts-editor-linux-x64.tar.gz">
+              Studio Editor <span>.tar.gz</span>
+            </a>
+            <a class="dl-btn" href="https://github.com/cjrutherford/quick-rts/releases/latest/download/quick-rts-game-linux-x64.tar.gz">
+              Standalone Game <span>.tar.gz</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="tag cyan">Windows · x86-64</div>
+          <h3>Windows Desktop</h3>
+          <p>Native DirectX 12 / Vulkan WGPU 3D renderer. Portable zip with <code>native.dll</code>.</p>
+          <div class="dl-links">
+            <a class="dl-btn" href="https://github.com/cjrutherford/quick-rts/releases/latest/download/quick-rts-editor-windows-x64.zip">
+              Studio Editor <span>.zip</span>
+            </a>
+            <a class="dl-btn" href="https://github.com/cjrutherford/quick-rts/releases/latest/download/quick-rts-game-windows-x64.zip">
+              Standalone Game <span>.zip</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="tag violet">macOS · Apple Silicon</div>
+          <h3>macOS Desktop</h3>
+          <p>Native Metal WGPU 3D renderer packaged as a self-contained <code>.app</code> bundle.</p>
+          <div class="dl-links">
+            <a class="dl-btn" href="https://github.com/cjrutherford/quick-rts/releases/latest/download/quick-rts-editor-macos-arm64.zip">
+              Studio Editor <span>.zip</span>
+            </a>
+            <a class="dl-btn" href="https://github.com/cjrutherford/quick-rts/releases/latest/download/quick-rts-game-macos-arm64.zip">
+              Standalone Game <span>.zip</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="tag amber">Browser · WASM + WebGPU</div>
+          <h3>Web Build</h3>
+          <p>Zero-install WebGPU build running the exact same deterministic Rust engine.</p>
+          <div class="dl-links">
+            <a class="dl-btn" href="./play/">Launch Campaign <span>live</span></a>
+            <a class="dl-btn" href="./studio/">Launch Studio <span>live</span></a>
+          </div>
+        </div>
+      </div>
+
+      <p style="margin-top: 16px; font-size: 13px; color: var(--muted);">
+        Browse all builds, release notes, and <code>SHA256SUMS.txt</code> on
+        <a href="https://github.com/cjrutherford/quick-rts/releases" style="color: var(--emerald); text-decoration: underline;">
+          GitHub Releases
+        </a>.
+      </p>
+    </section>
+
+    <section id="factions">
+      <h2 class="section-title">Three Asymmetric Factions · Ten Story Missions</h2>
+      <p class="section-sub">
+        Battle across Alpine Valleys, Redrock Badlands, Mire Swamps, Obsidian Wastes,
+        Frostspire Glaciers, and the Volcanic Ashlands with true 3-way faction combat.
+      </p>
+      <div class="grid-3">
+        <div class="card">
+          <div class="tag emerald">Alliance 0 · Playable</div>
+          <h3>The Iron Vanguard</h3>
+          <p>
+            Disciplined combined-arms expeditionary corps. Features Commander tactical
+            <code>+20%</code> damage aura, Solar Paladin radiant heal pulse, long-range
+            anti-armor Tech Weapons, splash-damage Ironclad Siege Tanks, and field-repairing Harvesters.
+          </p>
+        </div>
+        <div class="card">
+          <div class="tag crimson">Alliance 1 · Hostile Brood</div>
+          <h3>The Crimson Swarm</h3>
+          <p>
+            Fast, aggressive biological packs built for flanking and numerical overwhelm.
+            Rapid-attacking Mites, Spawnlings, armored Broodlings, shock Ravagers, and fortified Brood Hatcheries.
+          </p>
+        </div>
+        <div class="card">
+          <div class="tag violet">Alliance 2 · Ancient Conclave</div>
+          <h3>The Obsidian Order</h3>
+          <p>
+            High-armor crystalline war constructs and long-range beam monoliths. Sentinels,
+            heavy Wardens, splash-firing Obsidian Colossi, Guardians, and Resonance Obelisks.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <h2 class="section-title">Built for RTS Creators &amp; Players</h2>
+      <p class="section-sub">
+        Every unit, faction, biome, and campaign chapter is data-driven — edit live in Studio without recompiling Rust.
+      </p>
+      <div class="grid-3">
+        <div class="card">
+          <div class="tag cyan">Authoring Studio</div>
+          <h3>Unit Forge &amp; Campaign Sequencer</h3>
+          <p>
+            Sculpt 128&times;128 smooth terrain, lakes, and cliffs; paint 6 regional biomes;
+            create custom units &amp; production rules in Unit Forge; script objectives &amp; timed waves;
+            and export portable <code>.rtscampaign</code> bundles.
+          </p>
+        </div>
+        <div class="card">
+          <div class="tag emerald">Tactical Gameplay</div>
+          <h3>Fog of War, Control Groups &amp; Skirmish AI</h3>
+          <p>
+            GPU-accelerated 64&times;64 Fog of War synced to the tactical minimap,
+            <code>Ctrl+1..9</code> / <code>1..9</code> squad control groups (double-tap to center),
+            <code>Space</code> alert jump, flow-field pathfinding, and an autonomous Skirmish AI opponent.
+          </p>
+        </div>
+        <div class="card">
+          <div class="tag violet">Engine &amp; Audio</div>
+          <h3>Deterministic Rust + Procedural SFX</h3>
+          <p>
+            Cross-target verified 60 Hz ECS checksums across native and WASM, 1024&times;1024
+            procedural material atlas, multi-spark combat explosions, 3D rally beacons, and a
+            zero-dependency procedural WebAudio / PCM sound engine.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container">
+    <span>Quick-RTS · Rust + WGPU + Flutter</span>
+    <span>
+      <a href="https://github.com/cjrutherford/quick-rts">Source Code</a> &middot;
+      <a href="https://github.com/cjrutherford/quick-rts/releases">Releases</a> &middot;
+      <a href="https://github.com/cjrutherford/quick-rts/actions">CI Status</a>
+    </span>
+  </footer>
+
+  <script>
+    (async function checkWebGpu() {
+      const el = document.getElementById('webgpu-status');
+      try {
+        if (!navigator.gpu) {
+          el.className = 'webgpu-banner warn';
+          el.innerHTML = '<span>&#9888;</span><div><strong>WebGPU not detected in this browser.</strong> Use Chrome/Edge on Windows or macOS, or download a native Desktop build below.</div>';
+          return;
+        }
+        const adapter = await navigator.gpu.requestAdapter();
+        if (adapter) {
+          const info = adapter.info || {};
+          const label = [info.vendor, info.architecture].filter(Boolean).join(' · ') || 'Hardware GPU';
+          el.className = 'webgpu-banner ok';
+          el.innerHTML = '<span>&#10004;</span><div><strong>WebGPU Ready (' + label + ').</strong> You can launch the 3D Campaign or Designer Studio directly in this browser tab.</div>';
+        } else {
+          el.className = 'webgpu-banner warn';
+          el.innerHTML = '<span>&#9888;</span><div><strong>WebGPU API found, but no GPU adapter was returned.</strong> On Linux Chrome, enable <code>chrome://flags/#enable-unsafe-webgpu</code> and relaunch — or grab the native Linux build below.</div>';
+        }
+      } catch (e) {
+        el.className = 'webgpu-banner warn';
+        el.innerHTML = '<span>&#9888;</span><div>Could not probe WebGPU (' + String(e) + '). Native Desktop builds are available below.</div>';
+      }
+    })();
+
+    fetch('https://api.github.com/repos/cjrutherford/quick-rts/releases/latest')
+      .then(r => r.ok ? r.json() : null)
+      .then(rel => {
+        if (!rel || !rel.tag_name) return;
+        const pill = document.getElementById('release-pill');
+        pill.textContent = 'Latest Release ' + rel.tag_name + ' · Rust WGPU + Flutter';
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>
