@@ -17,6 +17,8 @@ struct InstanceInput {
     @location(3) pos_scale: vec4<f32>,
     @location(4) color_type: vec4<f32>,
     @location(5) normal_walk: vec4<f32>,
+    // Team accent: `xyz` colour, `w` = 1 when the skin's accent mask applies.
+    @location(7) accent: vec4<f32>,
 };
 
 struct VertexOutput {
@@ -34,6 +36,7 @@ struct VertexOutput {
     // 1.0 on a water cell. Carried through so the fragment stage can animate
     // the surface without knowing anything about terrain.
     @location(5) @interpolate(flat) is_water: f32,
+    @location(7) @interpolate(flat) accent: vec4<f32>,
 };
 
 struct Globals {
@@ -254,6 +257,7 @@ fn vs_main(model: VertexInput, inst: InstanceInput) -> VertexOutput {
     out.normal = world_normal;
     out.world_pos = world_pos;
     out.is_water = inst_walkable;
+    out.accent = inst.accent;
 
     if (inst_render_type == RT_TERRAIN) {
         let diffuse = clamp(dot(normalize(inst_normal), LIGHT_DIR), 0.38, 1.0);
@@ -457,7 +461,14 @@ fn fs_terrain(in: TerrainVertexOutput) -> @location(0) vec4<f32> {
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Sample textures in uniform control flow at the top of the fragment shader
     // so WebGPU validation stays satisfied across every render_type branch.
-    let skin = textureSample(skin_atlas, skin_sampler, in.uv).rgb;
+    let skin_texel = textureSample(skin_atlas, skin_sampler, in.uv);
+    let skin = skin_texel.rgb;
+    // Alpha channel = team accent mask (0 body material, 1 accent trim).
+    // Distance boost: view_extent.x is the visible half-extent (1.0 = whole map,
+    // ~0.1 = close-up). Zoomed out, grow the mask (lower threshold) and brighten
+    // the accent so a ~13px unit still reads its team.
+    let far = smoothstep(0.12, 0.7, globals.view_extent.x);
+    let accent_mask = smoothstep(0.35 - 0.3 * far, 0.65 - 0.3 * far, skin_texel.a);
     let fow_vis = fog_of_war_sample(in.world_pos.xy);
 
     // Selection ring: an annulus, so the selected unit stays visible inside it.
@@ -630,9 +641,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
         // Modulate faction albedo by the 128x128 neutral-grey material skin atlas so
         // armor seams, chitin scales, crystal facets, pine boughs, and rock cracks stay sharp.
-        let surface = in.color * skin;
+        //
+        // Body is a desaturated, slightly darkened version of the faction tone;
+        // the accent mask repaints trim/banners/cores in the team colour. Instances
+        // with accent.w == 0 (resources, props) keep the plain single-tint look.
+        var surface = in.color * skin;
+        var glow = vec3<f32>(0.0);
+        if (in.accent.w > 0.5) {
+            let lum = dot(in.color, vec3<f32>(0.299, 0.587, 0.114));
+            let body = mix(vec3<f32>(lum), in.color, 0.28) * 0.86 * skin;
+            let trim = in.accent.xyz * (0.62 + skin * 0.75) * (1.0 + 0.35 * far);
+            surface = mix(body, trim, accent_mask);
+            // Slight self-illumination so the team colour reads at whole-map zoom.
+            glow = in.accent.xyz * (0.20 + 0.45 * far) * accent_mask;
+        }
 
-        var lit = surface * lighting + vec3<f32>(0.98, 0.97, 0.94) * specular + surface * rim;
+        var lit = surface * lighting + vec3<f32>(0.98, 0.97, 0.94) * specular + surface * rim + glow;
         lit = mix(lit, FOG_COLOR, fog_amount(in.world_pos) * 0.72);
         lit = apply_fog_of_war(lit, fow_vis);
         return vec4<f32>(lit, 1.0);

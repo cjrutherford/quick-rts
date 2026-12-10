@@ -1066,7 +1066,6 @@ extension StudioCommands on StudioController {
       log('Campaign validation failed: $err');
       return err;
     }
-    project.campaignCompleted = [];
     await refreshCampaignMeta(notify: false);
     await refreshCampaign();
     showBriefing(true);
@@ -1112,7 +1111,6 @@ extension StudioCommands on StudioController {
     await refreshContentCatalog(notify: false);
     await refreshCampaignMeta(notify: false);
     await refreshCampaign();
-    project.campaignCompleted = [];
     log('Activated campaign "${activeCampaignMeta.title}".');
     notifyStateChanged();
     return null;
@@ -1132,6 +1130,7 @@ extension StudioCommands on StudioController {
       final raw = await engine.activeCampaignMetaJson();
       if (raw.isEmpty) return;
       activeCampaignMeta = CampaignMeta.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      project.activeCampaignId = activeCampaignMeta.id;
       if (notify) notifyStateChanged();
     } catch (_) {}
   }

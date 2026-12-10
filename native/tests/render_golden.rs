@@ -385,12 +385,21 @@ fn selection_ring_is_hollow() {
             eprintln!("note: could not write reference PNG: {e}");
         }
 
-        // The ring is violet [0.55, 0.36, 0.96]; its centre must show the
-        // emerald unit beneath it rather than violet.
-        let is_violet =
-            |c: [u8; 3]| c[2] as i32 > c[1] as i32 + 30 && c[2] as i32 > c[0] as i32 + 30;
-        let is_emerald =
-            |c: [u8; 3]| c[1] as i32 > c[0] as i32 + 30 && c[1] as i32 > c[2] as i32 + 15;
+        // The ring is violet [0.55, 0.36, 0.96]; its centre must show the unit
+        // beneath it rather than violet. Units now render a desaturated faction
+        // body with team-colour accents (no longer pure emerald), so "the unit is
+        // visible" means: not violet, and distinct from the bare terrain.
+        let is_violet = |c: [u8; 3]| {
+            // Violet has red above green; the azure team accent has green above red.
+            c[2] as i32 > c[1] as i32 + 30 && c[2] as i32 > c[0] as i32 + 30 && c[0] > c[1]
+        };
+        let ground_at = |x: usize, y: usize| {
+            let o = (y * WIDTH as usize + x) * 4;
+            [bytes[o], bytes[o + 1], bytes[o + 2]]
+        };
+        let ground = ground_at(200, 300);
+        let differs_from_ground =
+            |c: [u8; 3]| (0..3).any(|i| (c[i] as i32 - ground[i] as i32).abs() > 12);
 
         let centre = (WIDTH as usize / 2, HEIGHT as usize / 2);
         let mut centre_px = [0u8; 3];
@@ -418,7 +427,7 @@ fn selection_ring_is_hollow() {
         );
 
         assert!(
-            is_emerald(centre_px),
+            !is_violet(centre_px) && differs_from_ground(centre_px),
             "selection ring is opaque: the pixel at the unit's centre is {:?}, \
              which means the ring is being drawn as a filled quad instead of an \
              annulus and is hiding the unit",

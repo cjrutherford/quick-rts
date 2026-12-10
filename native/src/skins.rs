@@ -673,7 +673,45 @@ impl Skin {
         }
 
         let l = v.clamp(0.0, 255.0) as u8;
-        (l, l, l, 255)
+        (l, l, l, self.accent_alpha(x, y))
+    }
+
+    /// Team-accent mask, stored in the atlas alpha channel: 255 where the shader
+    /// should paint the team colour (trim, shoulder pads, banners, carapace
+    /// markings, crystal cores), 0 for body material. Alpha is free for this: the
+    /// mesh pipeline never alpha-blends skin texels, the shader reads only
+    /// `.rgb` + this mask, and the mip blit copies all four channels.
+    /// Terrain-like skins (rock, foliage) have no accent region.
+    fn accent_alpha(&self, x: u32, y: u32) -> u8 {
+        if self.blank {
+            return 0;
+        }
+        let fx = x as f32 / CELL_PX as f32;
+        let fy = y as f32 / CELL_PX as f32;
+        let on = match self.style {
+            // Shoulder/chest band across the upper plate row plus a vertical stripe.
+            MaterialStyle::ArmorPlate => {
+                (20..40).contains(&y) || ((52..76).contains(&x) && y < 104)
+            }
+            // The caution-chevron band and a lower banner strip.
+            MaterialStyle::Industrial => {
+                (10..30).contains(&y) || (92..112).contains(&y) && (6..122).contains(&x)
+            }
+            // A glossy ridge stripe down the carapace plus spotting.
+            MaterialStyle::Chitin => {
+                let arch = ((fx - 0.5) * (fx - 0.5) * 44.0) as i32;
+                let wave = ((y as i32 + arch).rem_euclid(20)) as u32;
+                let spot = ((x / 6).wrapping_mul(31) ^ (y / 6).wrapping_mul(17)) % 19;
+                (6..12).contains(&wave) && (fy > 0.2) || spot <= 1
+            }
+            // Glowing core diamond and the outer energy ring.
+            MaterialStyle::Crystal => {
+                let m = (fx - 0.5).abs() + (fy - 0.5).abs();
+                m < 0.15 || (m - 0.30).abs() < 0.03
+            }
+            MaterialStyle::MineralRock | MaterialStyle::Foliage => false,
+        };
+        if on { 255 } else { 0 }
     }
 }
 
@@ -722,7 +760,6 @@ mod tests {
             let x = ((u0 + du * 0.5) * ATLAS_PX as f32) as u32;
             let y = ((v0 + dv * 0.5) * ATLAS_PX as f32) as u32;
             let o = ((y * ATLAS_PX + x) * 4) as usize;
-            assert_eq!(px[o + 3], 255, "cell {kind} UV sampled transparent pixel");
             assert!(
                 px[o] > 40,
                 "cell {kind} UV sampled dark/blank pixel {}",
@@ -799,15 +836,48 @@ mod tests {
 
     #[test]
     fn skins_are_neutral_so_faction_tint_lands() {
-        // Non-grey texels would fight the instance colour and read as a fixed
-        // faction regardless of allegiance. Only the cells the mesh table
-        // actually claims are checked; the tail of the grid is deliberately blank.
+        // Luminance stays neutral grey so team/faction colour is the only hue;
+        // alpha is the accent mask, so it must be strictly binary (0 or 255).
         for kind in 1..crate::meshes::MeshKind::all().len() {
             let skin = Skin::for_index(kind);
-            let (r, g, b, a) = skin.shade(CELL_PX / 3, CELL_PX / 3);
-            assert_eq!(a, 255, "skin {kind} should be opaque");
-            assert_eq!(r, g, "skin {kind} is not neutral in red");
-            assert_eq!(g, b, "skin {kind} is not neutral in green");
+            for y in (0..CELL_PX).step_by(7) {
+                for x in (0..CELL_PX).step_by(5) {
+                    let (r, g, b, a) = skin.shade(x, y);
+                    assert_eq!(r, g, "skin {kind} is not neutral in red");
+                    assert_eq!(g, b, "skin {kind} is not neutral in green");
+                    assert!(a == 0 || a == 255, "skin {kind} mask must be binary");
+                }
+            }
+        }
+    }
+
+    fn accent_fraction(kind: usize) -> f32 {
+        let skin = Skin::for_index(kind);
+        let mut n = 0u32;
+        for y in 0..CELL_PX {
+            for x in 0..CELL_PX {
+                if skin.shade(x, y).3 > 127 {
+                    n += 1;
+                }
+            }
+        }
+        n as f32 / (CELL_PX * CELL_PX) as f32
+    }
+
+    #[test]
+    fn unit_and_structure_skins_have_a_minority_accent_region() {
+        // Resource node (6), pine (20) and boulder (21) are not team-coloured.
+        for kind in 1..crate::meshes::MeshKind::all().len() {
+            let f = accent_fraction(kind);
+            if matches!(kind, 6 | 20 | 21) {
+                assert_eq!(f, 0.0, "skin {kind} must have no accent region");
+            } else {
+                assert!(
+                    (0.08..=0.40).contains(&f),
+                    "skin {kind} accent covers {:.1}% of the cell",
+                    f * 100.0
+                );
+            }
         }
     }
 }

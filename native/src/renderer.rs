@@ -147,6 +147,43 @@ struct InstanceData {
     pad: [f32; 4],
 }
 
+/// Team accent palette: the colour painted onto a skin's accent mask (trim,
+/// shoulder pads, banners, carapace markings, crystal cores). Body material stays
+/// a desaturated faction tone, so this is what says "whose unit is that".
+///
+/// Chosen to stay clear of the UI colours: the selection ring is violet
+/// `[0.55, 0.36, 0.96]` and waypoints are cyan `[0, 0.8, 1.0]`, so the player is a
+/// deep azure rather than cyan, and no team uses violet.
+pub const TEAM_ACCENT_PLAYER: [f32; 3] = [0.10, 0.45, 1.00]; // azure
+pub const TEAM_ACCENT_ENEMY_1: [f32; 3] = [1.00, 0.10, 0.12]; // crimson
+pub const TEAM_ACCENT_ENEMY_2: [f32; 3] = [1.00, 0.62, 0.05]; // amber
+
+/// Accent colour for an alliance, or `None` for neutral things (resource nodes,
+/// alliance 3+) that keep their plain look.
+pub fn team_accent(alliance: u8) -> Option<[f32; 3]> {
+    match alliance {
+        0 => Some(TEAM_ACCENT_PLAYER),
+        1 => Some(TEAM_ACCENT_ENEMY_1),
+        2 => Some(TEAM_ACCENT_ENEMY_2),
+        _ => None,
+    }
+}
+
+/// Instance `pad` for a model: `xyz` = accent colour, `w` = 1 when the shader
+/// should split body/accent via the skin mask, 0 for the legacy single-tint look.
+/// `flash` (0..1) blends the accent toward the same hit-flash white as the body.
+fn accent_pad(alliance: Option<u8>, flash: f32) -> [f32; 4] {
+    match alliance.and_then(team_accent) {
+        Some(c) => [
+            c[0] + (1.0 - c[0]) * flash,
+            c[1] + (0.95 - c[1]) * flash,
+            c[2] + (0.82 - c[2]) * flash,
+            1.0,
+        ],
+        None => [0.0; 4],
+    }
+}
+
 const RT_MESH: f32 = 0.0;
 const RT_RING: f32 = 1.0;
 const RT_DOT: f32 = 2.0;
@@ -1641,6 +1678,11 @@ impl Renderer {
                     shader_location: 5,
                     format: wgpu::VertexFormat::Float32x4,
                 },
+                wgpu::VertexAttribute {
+                    offset: 48,
+                    shader_location: 7,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
             ],
         };
 
@@ -2534,11 +2576,12 @@ impl Renderer {
         // separate pass per category is how the mesh choice ends up duplicated in
         // four places.
         for (id, (unit, def)) in game.world.query::<(&Unit, &DefinitionRef)>().iter() {
-            let alliance = game
+            let team = game
                 .world
                 .get::<&crate::game::CombatStats>(id)
                 .map(|s| s.alliance)
-                .unwrap_or(0);
+                .ok();
+            let alliance = team.unwrap_or(0);
             if game.fog_of_war_enabled && (alliance == 1 || alliance == 2) {
                 let visible = if unit.speed > 0.0 {
                     game.is_visible_to_player(unit.position)
@@ -2573,8 +2616,10 @@ impl Renderer {
 
             // Brief bright flash when damaged so every hit reads crisply in combat.
             let mut color = unit.color;
+            let mut flash_k = 0.0;
             if let Ok(flash) = game.world.get::<&crate::game::HitFlash>(id) {
                 let k = (flash.0 / 0.14).clamp(0.0, 1.0) * 0.72;
+                flash_k = k;
                 color = [
                     color[0] + (1.0 - color[0]) * k,
                     color[1] + (0.95 - color[1]) * k,
@@ -2591,7 +2636,7 @@ impl Renderer {
                     render_type: RT_MESH,
                     normal: [cf, sf, 0.0],
                     walkable: 1.0,
-                    pad: [0.0; 4],
+                    pad: accent_pad(team, flash_k),
                 },
             );
         }
@@ -3266,6 +3311,26 @@ impl ReadbackSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn teams_get_distinct_accents_and_neutrals_none() {
+        let p = team_accent(0).unwrap();
+        let e1 = team_accent(1).unwrap();
+        let e2 = team_accent(2).unwrap();
+        assert!(p != e1 && p != e2 && e1 != e2);
+        assert!(team_accent(3).is_none());
+        // Selection violet and waypoint cyan must not be a team colour.
+        for c in [p, e1, e2] {
+            assert!(c != [0.0, 0.8, 1.0] && c != [0.55, 0.36, 0.96]);
+        }
+        // Instance padding: same definition, different alliance, different accent.
+        assert_ne!(accent_pad(Some(0), 0.0), accent_pad(Some(1), 0.0));
+        assert_eq!(accent_pad(None, 0.0), [0.0; 4]);
+        assert_eq!(accent_pad(Some(3), 0.5), [0.0; 4]);
+        // Hit flash lifts the accent toward white.
+        assert!(accent_pad(Some(1), 0.7)[1] > accent_pad(Some(1), 0.0)[1]);
+        assert_eq!(accent_pad(Some(0), 0.0)[3], 1.0);
+    }
 
     #[test]
     fn instance_layout_matches_wgsl_stride() {

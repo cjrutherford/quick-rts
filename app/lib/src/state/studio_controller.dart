@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../audio/sound_engine.dart';
 import '../data/authoring_models.dart';
 import '../data/project_store.dart';
+import '../data/save_store.dart';
 import '../engine/game_engine.dart';
 import '../rust/bridge.dart/api.dart';
 import 'frame_signal.dart';
@@ -40,8 +41,9 @@ enum EditorTool {
 /// inspector and the log panel sixty times a second — and did so even while
 /// paused. See [FrameSignal] for how the two tiers of notification are split.
 class StudioController extends ChangeNotifier {
-  StudioController({GameEngine? engine, bool? isWeb})
+  StudioController({GameEngine? engine, bool? isWeb, SaveStore? saveStore})
     : engine = engine ?? GameEngine(),
+      _saveStore = saveStore,
       isWeb = isWeb ?? kIsWeb;
 
   final GameEngine engine;
@@ -170,7 +172,8 @@ class StudioController extends ChangeNotifier {
   /// Whether the controls reference dialog is open (guards double-open on F10).
   bool controlsReferenceOpen = false;
 
-  late final ProjectStore project = ProjectStore(engine);
+  final SaveStore? _saveStore;
+  late final ProjectStore project = ProjectStore(engine, saveStore: _saveStore);
   final FrameSignal frame = FrameSignal();
 
   /// Free-play scenarios the engine can actually load.
@@ -521,6 +524,7 @@ class StudioController extends ChangeNotifier {
 
   Future<void> init() async {
     project.bindLog(log);
+    await project.loadSave();
     // Engine-side diagnostics land in the same log, so a failure raised before
     // any user action is still visible.
     GameEngine.onDiagnostic = log;

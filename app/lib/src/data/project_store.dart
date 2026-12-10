@@ -8,6 +8,8 @@ import '../coords.dart';
 import '../errors.dart';
 import '../map_payload.dart';
 import 'authoring_models.dart';
+import 'player_save.dart';
+import 'save_store.dart';
 
 /// Project-scoped state and file IO.
 ///
@@ -15,9 +17,13 @@ import 'authoring_models.dart';
 /// failure rather than pretending, because the old implementation swallowed
 /// exceptions and showed a success dialog for writes that never happened.
 class ProjectStore extends ChangeNotifier {
-  ProjectStore(this._engine);
+  ProjectStore(this._engine, {SaveStore? saveStore})
+    : saveStore = saveStore ?? createSaveStore();
 
   final GameEngine _engine;
+
+  /// Where player progress lives (see [PlayerSave]).
+  final SaveStore saveStore;
 
   static const String defaultFolder = 'projects/default_project';
   static const String defaultPackageName = 'custom_battle';
@@ -31,18 +37,24 @@ class ProjectStore extends ChangeNotifier {
   List<Map<String, dynamic>> assets = [];
   List<String> scenes = [];
 
-  /// Mission ids the player has finished.
-  ///
-  /// Persisted in the project rather than in engine state so campaign progress
-  /// survives a reload the way scene and asset data does. Unlock rules live in
-  /// the mission documents; this is only the record of what was beaten.
-  List<String> campaignCompleted = [];
+  /// Player progress. Platform-neutral and stored via [saveStore], not in
+  /// project.json (legacy project.json fields are migrated on load).
+  PlayerSave save = PlayerSave();
+  Future<bool>? _saveLoaded;
+  bool _legacyMigrated = false;
+
+  /// Id of the campaign whose progress [campaignCompleted] reads and writes.
+  /// Kept in step with the engine's active campaign by the controller.
+  String activeCampaignId = CampaignMeta.builtInFallback.id;
+
+  /// Mission ids finished in the active campaign. Unlock rules live in the
+  /// mission documents; this is only the record of what was beaten.
+  List<String> get campaignCompleted => save.completed(activeCampaignId);
+  set campaignCompleted(List<String> ids) => save.setCompleted(activeCampaignId, ids);
 
   /// Whether the player has finished or skipped the Basic Training tutorial.
-  ///
-  /// Persisted beside campaign progress; on web (or with no project folder
-  /// loaded) it lives for the session only.
-  bool tutorialDone = false;
+  bool get tutorialDone => save.tutorialDone;
+  set tutorialDone(bool v) => save.tutorialDone = v;
   Map<String, dynamic>? selectedAsset;
 
   bool get isSupported => !kIsWeb;
@@ -84,10 +96,7 @@ class ProjectStore extends ChangeNotifier {
       final data = jsonDecode(await projectFile.readAsString()) as Map<String, dynamic>;
       folder = path;
       scenes = List<String>.from(data['scenes'] as List? ?? const []);
-      campaignCompleted = List<String>.from(
-        data['campaignCompleted'] as List? ?? const [],
-      );
-      tutorialDone = data['tutorialDone'] == true;
+      await _migrateLegacy(data);
       assets = List<Map<String, dynamic>>.from(
         (data['assets'] as List? ?? const []).map(
           (e) => Map<String, dynamic>.from(e as Map),
@@ -110,8 +119,10 @@ class ProjectStore extends ChangeNotifier {
       final data = jsonDecode(await projectFile.readAsString()) as Map<String, dynamic>;
       data['scenes'] = scenes;
       data['assets'] = assets;
-      data['campaignCompleted'] = campaignCompleted;
-      data['tutorialDone'] = tutorialDone;
+      if (_legacyMigrated) {
+        data.remove('campaignCompleted');
+        data.remove('tutorialDone');
+      }
       await projectFile.writeAsString(jsonEncode(data));
       return true;
     } catch (e) {
@@ -154,21 +165,75 @@ class ProjectStore extends ChangeNotifier {
     log('Unregistered asset from library.');
   }
 
-  /// Persist campaign progress on its own.
-  ///
-  /// Called when a mission is won. A no-op on web, where there is no project
-  /// folder to write to -- progress then lives for the session, which is the
-  /// honest limit of a browser build.
+  /// Persist campaign progress. Works on every platform via [saveStore].
   Future<void> persistCampaign() async {
-    if (!isSupported) return;
-    await _writeConfig();
-    log('Saved campaign progress.');
+    if (await _persistSave()) log('Saved campaign progress.');
   }
 
-  /// Persist the tutorial-done flag. Session-only on web.
-  Future<void> persistTutorial() async {
-    if (!isSupported || folder.isEmpty) return;
-    await _writeConfig();
+  /// Persist the tutorial-done flag.
+  Future<void> persistTutorial() => _persistSave();
+
+  // --- player save -------------------------------------------------------
+
+  /// Loads the player save once (idempotent). Never throws.
+  Future<void> loadSave() => _saveLoaded ??= _loadSave();
+
+  Future<bool> _loadSave() async {
+    try {
+      save = await saveStore.load();
+      log('Player save loaded from ${saveStore.description}.');
+    } catch (e) {
+      save = PlayerSave();
+      log('Could not read player save ($e); starting fresh.');
+    }
+    return true;
+  }
+
+  Future<bool> _persistSave() async {
+    await loadSave();
+    save.touch();
+    try {
+      if (await saveStore.save(save)) return true;
+    } catch (_) {}
+    log('Could not persist progress to ${saveStore.description}; kept for this session only.');
+    return false;
+  }
+
+  /// Folds pre-SaveStore progress from project.json into the save (union).
+  Future<void> _migrateLegacy(Map<String, dynamic> data) async {
+    final hasLegacy = data.containsKey('campaignCompleted') || data.containsKey('tutorialDone');
+    if (!hasLegacy) return;
+    await loadSave();
+    final legacy = (data['campaignCompleted'] as List? ?? const []).whereType<String>();
+    var changed = save.mergeCompleted(CampaignMeta.builtInFallback.id, legacy);
+    if (data['tutorialDone'] == true && !save.tutorialDone) {
+      save.tutorialDone = true;
+      changed = true;
+    }
+    // Only stop carrying the legacy fields once they are safely in the save.
+    _legacyMigrated = changed ? await _persistSave() : true;
+    if (changed) log('Migrated progress from project.json into the player save.');
+    notifyListeners();
+  }
+
+  /// The save as portable JSON text.
+  Future<String> exportSave() async {
+    await loadSave();
+    return save.encode(pretty: true);
+  }
+
+  /// Replaces the current save with [raw] after validation. Returns null on
+  /// success or a human-readable reason on rejection (save left untouched).
+  Future<String?> importSave(String raw) async {
+    await loadSave();
+    String? problem;
+    final incoming = PlayerSave.parseStrict(raw, onError: (m) => problem = m);
+    if (incoming == null) return problem ?? 'Invalid save.';
+    save.replaceWith(incoming);
+    final ok = await _persistSave();
+    notifyListeners();
+    log(ok ? 'Imported save.' : 'Imported save for this session (storage unavailable).');
+    return null;
   }
 
   void selectAsset(Map<String, dynamic>? asset) {

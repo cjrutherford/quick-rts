@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../state/studio_controller.dart';
 import '../shared.dart';
+import 'save_dialog.dart';
 import 'tutorial_overlay.dart';
 
 /// One row of the controls list.
@@ -186,6 +187,12 @@ class ControlsReferenceDialog extends StatelessWidget {
                     },
                     icon: const Icon(Icons.school, size: 16),
                     label: const Text('Basic Training'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => showSaveDialog(context, controller),
+                    icon: const Icon(Icons.save_alt, size: 16),
+                    label: const Text('Save data'),
                   ),
                   const Spacer(),
                   FilledButton(
