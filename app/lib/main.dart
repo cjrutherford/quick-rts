@@ -16,6 +16,8 @@ import 'src/ui/editor/production_panel.dart';
 import 'src/ui/editor/status_bar.dart';
 import 'src/ui/editor/toolbar.dart';
 import 'src/ui/game/briefing.dart';
+import 'src/ui/game/controls_reference.dart';
+import 'src/ui/game/tutorial_overlay.dart';
 import 'src/ui/game/game_hud.dart';
 import 'src/ui/game/outcome_overlay.dart';
 import 'src/ui/shared.dart';
@@ -275,6 +277,7 @@ class _StudioViewState extends State<StudioView> {
             const SingleActivator(LogicalKeyboardKey.f3): _AttackMoveIntent(),
             const SingleActivator(LogicalKeyboardKey.f4): _CentreIntent(),
             const SingleActivator(LogicalKeyboardKey.f5): _WholeMapIntent(),
+            const SingleActivator(LogicalKeyboardKey.f10): _ControlsIntent(),
             const SingleActivator(LogicalKeyboardKey.keyZ, shift: true): _ZoomOutIntent(),
             const SingleActivator(LogicalKeyboardKey.keyZ, control: true): _UndoIntent(),
             const SingleActivator(LogicalKeyboardKey.keyY, control: true): _RedoIntent(),
@@ -344,6 +347,14 @@ class _StudioViewState extends State<StudioView> {
               _WholeMapIntent: CallbackAction<_WholeMapIntent>(
                 onInvoke: (_) {
                   _controller.toggleMaxZoom();
+                  return null;
+                },
+              ),
+              _ControlsIntent: CallbackAction<_ControlsIntent>(
+                onInvoke: (_) {
+                  if (_controller.isGameMode) {
+                    showControlsReference(context, _controller);
+                  }
                   return null;
                 },
               ),
@@ -424,6 +435,7 @@ class _StudioViewState extends State<StudioView> {
                                       children: [
                                         CanvasView(controller: _controller),
                                         OutcomeOverlay(controller: _controller),
+                                        TutorialOverlay(controller: _controller),
                                         if (_controller.missionComplete)
                                           MissionCompleteScreen(controller: _controller),
                                       ],
@@ -601,6 +613,10 @@ class _StopIntent extends Intent {
 
 class _WholeMapIntent extends Intent {
   const _WholeMapIntent();
+}
+
+class _ControlsIntent extends Intent {
+  const _ControlsIntent();
 }
 
 class _CentreIntent extends Intent {

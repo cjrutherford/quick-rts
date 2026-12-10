@@ -37,6 +37,12 @@ class ProjectStore extends ChangeNotifier {
   /// survives a reload the way scene and asset data does. Unlock rules live in
   /// the mission documents; this is only the record of what was beaten.
   List<String> campaignCompleted = [];
+
+  /// Whether the player has finished or skipped the Basic Training tutorial.
+  ///
+  /// Persisted beside campaign progress; on web (or with no project folder
+  /// loaded) it lives for the session only.
+  bool tutorialDone = false;
   Map<String, dynamic>? selectedAsset;
 
   bool get isSupported => !kIsWeb;
@@ -81,6 +87,7 @@ class ProjectStore extends ChangeNotifier {
       campaignCompleted = List<String>.from(
         data['campaignCompleted'] as List? ?? const [],
       );
+      tutorialDone = data['tutorialDone'] == true;
       assets = List<Map<String, dynamic>>.from(
         (data['assets'] as List? ?? const []).map(
           (e) => Map<String, dynamic>.from(e as Map),
@@ -104,6 +111,7 @@ class ProjectStore extends ChangeNotifier {
       data['scenes'] = scenes;
       data['assets'] = assets;
       data['campaignCompleted'] = campaignCompleted;
+      data['tutorialDone'] = tutorialDone;
       await projectFile.writeAsString(jsonEncode(data));
       return true;
     } catch (e) {
@@ -155,6 +163,12 @@ class ProjectStore extends ChangeNotifier {
     if (!isSupported) return;
     await _writeConfig();
     log('Saved campaign progress.');
+  }
+
+  /// Persist the tutorial-done flag. Session-only on web.
+  Future<void> persistTutorial() async {
+    if (!isSupported || folder.isEmpty) return;
+    await _writeConfig();
   }
 
   void selectAsset(Map<String, dynamic>? asset) {

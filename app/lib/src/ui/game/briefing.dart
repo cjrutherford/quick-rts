@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../engine/game_engine.dart';
 import '../../state/studio_controller.dart';
 import '../shared.dart';
+import 'controls_reference.dart';
 
 /// Mission briefing, shown before a mission starts.
 ///
@@ -391,6 +392,24 @@ class _BriefingScreenState extends State<BriefingScreen> {
                 child: const Text('Back to editor'),
               ),
             const Spacer(),
+            if (mission.index == 0 && widget.controller.isUnlocked(mission)) ...[
+              Checkbox(
+                value: widget.controller.guidedTutorial,
+                onChanged: (v) =>
+                    setState(() => widget.controller.guidedTutorial = v ?? false),
+              ),
+              const Text(
+                'Guided Basic Training',
+                style: TextStyle(color: StudioColors.textPrimary, fontSize: 12),
+              ),
+              const SizedBox(width: 12),
+            ],
+            OutlinedButton.icon(
+              onPressed: () => showControlsReference(context, widget.controller),
+              icon: const Icon(Icons.keyboard, size: 16),
+              label: const Text('Controls'),
+            ),
+            const SizedBox(width: 12),
             FilledButton.icon(
               onPressed: widget.controller.isUnlocked(mission)
                   ? () => widget.controller.startMission(mission.index)

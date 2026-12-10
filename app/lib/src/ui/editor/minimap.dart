@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../coords.dart';
 import '../../rust/bridge.dart/api.dart' show UnitBridge;
 import '../../state/studio_controller.dart';
+import '../../state/tutorial.dart';
 import '../shared.dart';
 
 /// Navigable minimap.
@@ -74,6 +75,7 @@ class Minimap extends StatelessWidget {
   void _centreOn(Offset local, Size box) {
     final world = WorldCoords.mapToWorld(local, box);
     controller.focusCamera(world.dx, world.dy);
+    controller.tutorial.observe(TutorialEvent.minimapJump);
   }
 
   void _orderTo(Offset local, Size box) {

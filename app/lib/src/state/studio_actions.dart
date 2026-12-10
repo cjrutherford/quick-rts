@@ -158,6 +158,9 @@ extension StudioCommands on StudioController {
     }
     invalidateScene();
     await _refreshNow();
+    if (selectedUnits.any((u) => u.alliance == 0)) {
+      tutorial.observe(TutorialEvent.select);
+    }
     log('Selected at (${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)})');
   }
 
@@ -169,11 +172,17 @@ extension StudioCommands on StudioController {
     }
     invalidateScene();
     await _refreshNow();
+    if (selectedUnits.any((u) => u.alliance == 0)) {
+      tutorial.observe(TutorialEvent.boxSelect);
+    }
     log('Box selected ${selectedUnits.length} unit(s).');
   }
 
   Future<void> moveSelected(double x, double y) async {
+    // Classify the click from state before the order, for the tutorial only.
+    final tutorialEvent = tutorial.active ? _classifyRightClick(x, y) : null;
     await engine.handleInput('move', x, y);
+    if (tutorialEvent != null) tutorial.observe(tutorialEvent);
     orderPing = OrderPing(x, y, DateTime.now());
     invalidateScene();
     await _refreshNow();
@@ -361,6 +370,7 @@ extension StudioCommands on StudioController {
     placementAllowed = false;
     placementReason = '';
     log('Built ${structure.name} for $paid.');
+    tutorial.observe(TutorialEvent.placeStructure);
     _statusStale = true;
     _sceneDirty = true;
     notifyStateChanged();
@@ -389,6 +399,7 @@ extension StudioCommands on StudioController {
       log('Cannot train ${unit.name}: $refusal.');
     } else {
       log('Queued ${unit.name} at ${building.name}.');
+      tutorial.observe(TutorialEvent.trainUnit);
     }
     _statusStale = true;
     _sceneDirty = true;
@@ -517,11 +528,13 @@ extension StudioCommands on StudioController {
   Future<void> panCamera(double dx, double dy) async {
     if (dx == 0 && dy == 0) return;
     _adoptCamera(await engine.panCamera(dx, dy));
+    tutorial.observe(TutorialEvent.cameraPan);
   }
 
   /// Zoom toward a world point, so the position under the cursor stays put.
   Future<void> zoomCamera(double factor, double focusX, double focusY) async {
     _adoptCamera(await engine.zoomCamera(factor, focusX, focusY));
+    tutorial.observe(TutorialEvent.cameraZoom);
   }
 
   /// Centre the view on a world point. Minimap clicks and "jump to base".
@@ -545,6 +558,7 @@ extension StudioCommands on StudioController {
   /// silently swallowed.
   Future<void> commandStop() async {
     final n = await engine.orderStop();
+    if (n > 0) tutorial.observe(TutorialEvent.stop);
     log(n == 0 ? 'Stop: nothing selected.' : 'Stop: $n unit(s).');
     _sceneDirty = true;
     notifyStateChanged();
@@ -552,6 +566,7 @@ extension StudioCommands on StudioController {
 
   Future<void> commandHold() async {
     final n = await engine.orderHold();
+    if (n > 0) tutorial.observe(TutorialEvent.hold);
     log(n == 0 ? 'Hold: nothing selected.' : 'Hold: $n unit(s).');
     _sceneDirty = true;
     notifyStateChanged();
@@ -559,6 +574,7 @@ extension StudioCommands on StudioController {
 
   Future<void> commandAttackMove(double x, double y) async {
     final n = await engine.orderAttackMove(x, y);
+    if (n > 0) tutorial.observe(TutorialEvent.attackMove);
     log(n == 0 ? 'Attack-move: nothing selected.' : 'Attack-move: $n unit(s).');
     _sceneDirty = true;
     notifyStateChanged();
@@ -568,6 +584,7 @@ extension StudioCommands on StudioController {
 
   Future<void> selectAddAt(double x, double y) async {
     await engine.selectAddAt(x, y);
+    tutorial.observe(TutorialEvent.select);
     _sceneDirty = true;
     notifyStateChanged();
   }
@@ -580,12 +597,14 @@ extension StudioCommands on StudioController {
 
   Future<void> selectAddArea(double x1, double y1, double x2, double y2) async {
     await engine.selectAddArea(x1, y1, x2, y2);
+    tutorial.observe(TutorialEvent.boxSelect);
     _sceneDirty = true;
     notifyStateChanged();
   }
 
   Future<void> selectSameTypeAt(double x, double y) async {
     await engine.selectSameTypeAt(x, y);
+    tutorial.observe(TutorialEvent.select);
     _sceneDirty = true;
     notifyStateChanged();
   }
@@ -635,6 +654,32 @@ extension StudioCommands on StudioController {
     }
   }
 
+  /// Restart Basic Training from step one (controls reference / HUD button).
+  /// Only meaningful while a mission is running.
+  void replayTutorial() {
+    if (!isGameMode) return;
+    tutorial.restart();
+  }
+
+  /// Which right-click order the tutorial should credit, judged from the
+  /// current selection and what is under the cursor. Approximate on purpose:
+  /// it only drives the coach, never the order itself.
+  TutorialEvent? _classifyRightClick(double x, double y) {
+    final selected = selectedUnits.where((u) => u.alliance == 0).toList();
+    if (selected.isEmpty) return null;
+    const reach2 = 0.07 * 0.07;
+    bool near(UnitBridge u) =>
+        (u.x - x) * (u.x - x) + (u.y - y) * (u.y - y) <= reach2;
+    final hasWorker = selected.any((u) => u.defId.contains('worker'));
+    if (hasWorker && units.any((u) => (u.alliance == 3 || u.alliance == 4) && near(u))) {
+      return TutorialEvent.gather;
+    }
+    if (units.any((u) => (u.alliance == 1 || u.alliance == 2) && near(u))) {
+      return TutorialEvent.attackOrder;
+    }
+    return TutorialEvent.move;
+  }
+
   Future<void> startMission(int index) async {
     // Read the catalogue first so the HUD can be titled from the document
     // rather than from whatever the editor dropdown happened to hold.
@@ -679,11 +724,17 @@ extension StudioCommands on StudioController {
     _sceneDirty = true;
     _statusStale = true;
     log('Mission ${index + 1} started.');
+    if (index == 0 && guidedTutorial) {
+      tutorial.restart();
+    } else {
+      tutorial.deactivate();
+    }
     notifyStateChanged();
   }
 
   /// Leave the mission and go back to the studio editor.
   void exitMission() {
+    tutorial.deactivate();
     isPlaying = false;
     isGameMode = false;
     updateFogOfWar(false);

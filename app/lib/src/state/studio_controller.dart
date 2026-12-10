@@ -13,6 +13,7 @@ import '../engine/game_engine.dart';
 import '../rust/bridge.dart/api.dart';
 import 'frame_signal.dart';
 import 'pixel_surface.dart';
+import 'tutorial.dart';
 
 part 'studio_actions.dart';
 
@@ -86,6 +87,7 @@ class StudioController extends ChangeNotifier {
         .toSet();
     if (ids.isEmpty) return;
     controlGroups[slot] = ids;
+    tutorial.observe(TutorialEvent.assignGroup);
     sound.playEvent('order_hold');
     log('Assigned ${ids.length} unit(s) to Control Group $slot.');
     notifyListeners();
@@ -113,6 +115,7 @@ class StudioController extends ChangeNotifier {
     }
     controlGroups[slot] = aliveIds.toSet();
     await engine.selectEntityIds(aliveIds);
+    tutorial.observe(TutorialEvent.recallGroup);
     invalidateScene();
 
     final now = DateTime.now();
@@ -140,10 +143,32 @@ class StudioController extends ChangeNotifier {
     final a = lastAlert;
     if (a == null) return;
     await StudioCommands(this).focusCamera(a.x, a.y);
+    tutorial.observe(TutorialEvent.alertJump);
     sound.playEvent('order_move');
   }
 
   final bool isWeb;
+
+  /// In-game "Basic Training" coach; see [TutorialCoach].
+  late final TutorialCoach tutorial = TutorialCoach(onDone: _onTutorialDone);
+
+  /// Briefing toggle: run the guided tutorial when mission 1 starts.
+  /// `null` until the player touches it, then it follows [guidedTutorial].
+  bool? _guidedTutorialChoice;
+  bool get guidedTutorial => _guidedTutorialChoice ?? !project.tutorialDone;
+  set guidedTutorial(bool v) {
+    _guidedTutorialChoice = v;
+    notifyListeners();
+  }
+
+  void _onTutorialDone() {
+    project.tutorialDone = true;
+    _guidedTutorialChoice = false;
+    project.persistTutorial();
+  }
+
+  /// Whether the controls reference dialog is open (guards double-open on F10).
+  bool controlsReferenceOpen = false;
 
   late final ProjectStore project = ProjectStore(engine);
   final FrameSignal frame = FrameSignal();

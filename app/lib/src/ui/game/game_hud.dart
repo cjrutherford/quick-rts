@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/studio_controller.dart';
 import '../shared.dart';
+import 'controls_reference.dart';
 
 /// Standalone player HUD.
 ///
@@ -210,6 +211,13 @@ class GameHud extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               ),
             ),
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: 'Controls (F10)',
+            onPressed: () => showControlsReference(context, controller),
+            icon: const Icon(Icons.help_outline, size: 18, color: StudioColors.textPrimary),
+            visualDensity: VisualDensity.compact,
           ),
           if (!controller.isStandaloneGameBuild) ...[
             const SizedBox(width: 8),
