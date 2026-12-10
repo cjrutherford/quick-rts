@@ -31,31 +31,115 @@ String? _detectPlayer() {
   return null;
 }
 
-String _cueKey(String kind, int alliance, bool heavy) {
+String _cueKey(String kind, int alliance, bool heavy, String voice) {
+  if (kind.startsWith('order_') && voice.isNotEmpty) return '${kind}_$voice';
   if (kind == 'weapon_fire') return 'fire_${alliance}_${heavy ? 1 : 0}';
   if (kind == 'unit_death') return 'death_${heavy ? 1 : 0}';
   return kind;
 }
 
-String? _ensureWavFile(String kind, int alliance, bool heavy) {
-  final key = _cueKey(kind, alliance, heavy);
+String? _ensureWavFile(String kind, int alliance, bool heavy, String voice) {
+  final key = _cueKey(kind, alliance, heavy, voice);
   final existing = _wavCache[key];
   if (existing != null && File(existing).existsSync()) return existing;
 
-  final dir = Directory('${Directory.systemTemp.path}/quick_rts_sfx_v1');
+  final dir = Directory('${Directory.systemTemp.path}/quick_rts_sfx_v2');
   if (!dir.existsSync()) {
     dir.createSync(recursive: true);
   }
   final path = '${dir.path}/$key.wav';
   if (!File(path).existsSync()) {
-    final samples = _synthesizeCue(kind, alliance, heavy);
+    final samples = _synthesizeCue(kind, alliance, heavy, voice);
     File(path).writeAsBytesSync(_encodeWav16(samples), flush: true);
   }
   _wavCache[key] = path;
   return path;
 }
 
-Float64List _synthesizeCue(String kind, int alliance, bool heavy) {
+/// Faction-voiced order acknowledgement, or null for the default sound.
+/// Vanguard = radio click + chirp, Swarm = rapid irregular chittering,
+/// Obsidian = crystal chime with harmonics.
+Float64List? _voicedOrder(String kind, String voice) {
+  Float64List chime(double f, double dur, double gain, double delay) => _delayed(
+    delay,
+    _mix([
+      _sweep(dur, f, f, gain),
+      _sweep(dur * 0.8, f * 2, f * 2, gain * 0.45),
+      _sweep(dur * 0.6, f * 3, f * 3, gain * 0.22),
+    ]),
+  );
+  Float64List pips(
+    List<double> freqs,
+    List<double> delays,
+    double dur,
+    double gain, {
+    bool saw = false,
+  }) => _mix([
+    for (int i = 0; i < freqs.length; i++)
+      _delayed(delays[i], _sweep(dur, freqs[i], freqs[i] * 1.06, gain, saw: saw)),
+  ]);
+  Float64List chirp(Float64List click, List<Float64List> notes) =>
+      _mix([click, ...notes]);
+
+  switch (voice) {
+    case 'vanguard':
+      final click = _noiseBurst(0.02, 0.22, lpAlpha: 0.6);
+      return switch (kind) {
+        'order_move' => chirp(click, [
+          _delayed(0.025, _sweep(0.05, 700, 900, 0.22, square: true)),
+        ]),
+        'order_attack' => chirp(click, [
+          _delayed(0.025, _sweep(0.045, 600, 900, 0.22, square: true)),
+          _delayed(0.08, _sweep(0.05, 900, 620, 0.22, square: true)),
+        ]),
+        'order_gather' => chirp(click, [
+          _delayed(0.025, _sweep(0.05, 520, 620, 0.30)),
+          _delayed(0.085, _sweep(0.06, 620, 780, 0.30)),
+        ]),
+        'order_stop' => chirp(click, [
+          _delayed(0.025, _sweep(0.075, 520, 340, 0.22, square: true)),
+        ]),
+        _ => chirp(click, [
+          _delayed(0.025, _sweep(0.05, 440, 440, 0.30)),
+          _delayed(0.085, _sweep(0.065, 330, 330, 0.30)),
+        ]),
+      };
+    case 'swarm':
+      return switch (kind) {
+        'order_move' => pips(
+          [2100, 2600, 2300, 2900],
+          [0, 0.035, 0.07, 0.115],
+          0.03,
+          0.26,
+        ),
+        'order_attack' => pips(
+          [1800, 2400, 1500, 2700, 2000],
+          [0, 0.03, 0.055, 0.09, 0.115],
+          0.028,
+          0.22,
+          saw: true,
+        ),
+        'order_gather' => pips([1400, 1900, 1600], [0, 0.05, 0.09], 0.04, 0.28),
+        'order_stop' => pips([2400, 2000, 1600], [0, 0.04, 0.08], 0.035, 0.26),
+        _ => pips([1200, 1250], [0, 0.07], 0.05, 0.22, saw: true),
+      };
+    case 'obsidian':
+      return switch (kind) {
+        'order_move' => chime(880, 0.26, 0.30, 0),
+        'order_attack' => _mix([chime(660, 0.22, 0.30, 0), chime(990, 0.30, 0.28, 0.09)]),
+        'order_gather' => _mix([chime(784, 0.22, 0.28, 0), chime(988, 0.28, 0.28, 0.10)]),
+        'order_stop' => chime(587, 0.36, 0.30, 0),
+        _ => chime(440, 0.40, 0.30, 0),
+      };
+  }
+  return null;
+}
+
+Float64List _synthesizeCue(String kind, int alliance, bool heavy, String voice) {
+  if (kind.startsWith('order_') && voice.isNotEmpty) {
+    final voiced = _voicedOrder(kind, voice);
+    if (voiced != null) return voiced;
+  }
   switch (kind) {
     case 'weapon_fire':
       if (alliance == 0 && heavy) {
@@ -102,6 +186,23 @@ Float64List _synthesizeCue(String kind, int alliance, bool heavy) {
       ]);
     case 'order_hold':
       return _sweep(0.075, 480, 320, 0.32);
+    case 'order_stop':
+      return _mix([
+        _sweep(0.09, 520, 280, 0.30),
+        _delayed(0.07, _sweep(0.07, 400, 240, 0.24)),
+      ]);
+    case 'order_gather':
+      return _mix([
+        _sweep(0.06, 560, 700, 0.30),
+        _delayed(0.065, _sweep(0.07, 700, 880, 0.30)),
+      ]);
+    case 'ui_select':
+      return _sweep(0.03, 1000, 1100, 0.14);
+    case 'ui_error':
+      return _mix([
+        _sweep(0.15, 130, 112, 0.30, square: true),
+        _sweep(0.15, 65, 56, 0.22, saw: true),
+      ]);
     case 'build_placed':
       return _mix([
         _sweep(0.18, 165, 92, 0.50),
@@ -249,10 +350,10 @@ Uint8List _encodeWav16(Float64List samples) {
   return buf.buffer.asUint8List();
 }
 
-void playCue(String kind, int alliance, bool heavy, double volume) {
+void playCue(String kind, int alliance, bool heavy, double volume, [String voice = '']) {
   final player = _detectPlayer();
   if (player == null || _activeProcesses >= 6) return;
-  final path = _ensureWavFile(kind, alliance, heavy);
+  final path = _ensureWavFile(kind, alliance, heavy, voice);
   if (path == null) return;
 
   final args = switch (player) {

@@ -40,6 +40,7 @@ fn custom_paladin_def() -> UnitDefinition {
         immobile: false,
         max_collectors: None,
         collector_def: None,
+        barks: Default::default(),
     }
 }
 

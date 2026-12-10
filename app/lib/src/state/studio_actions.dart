@@ -161,6 +161,7 @@ extension StudioCommands on StudioController {
     if (selectedUnits.any((u) => u.alliance == 0)) {
       tutorial.observe(TutorialEvent.select);
     }
+    playSelectionFeedback();
     log('Selected at (${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)})');
   }
 
@@ -175,12 +176,14 @@ extension StudioCommands on StudioController {
     if (selectedUnits.any((u) => u.alliance == 0)) {
       tutorial.observe(TutorialEvent.boxSelect);
     }
+    playSelectionFeedback();
     log('Box selected ${selectedUnits.length} unit(s).');
   }
 
   Future<void> moveSelected(double x, double y) async {
     // Classify the click from state before the order, for the tutorial only.
     final tutorialEvent = tutorial.active ? _classifyRightClick(x, y) : null;
+    if (!selectedUnits.any((u) => u.alliance == 0)) playErrorFeedback();
     await engine.handleInput('move', x, y);
     if (tutorialEvent != null) tutorial.observe(tutorialEvent);
     orderPing = OrderPing(x, y, DateTime.now());
@@ -360,6 +363,7 @@ extension StudioCommands on StudioController {
     final refusal = await engine.placeStructure(structure.defId, x, y);
     if (refusal.isNotEmpty) {
       placementReason = refusal;
+      playErrorFeedback();
       log('Cannot build ${structure.name}: $refusal.');
       notifyStateChanged();
       return false;
@@ -396,6 +400,7 @@ extension StudioCommands on StudioController {
   Future<void> queueUnit(BuildingState building, ProductionOption unit) async {
     final refusal = await engine.queueProduction(building.entityBits, unit.defId);
     if (refusal.isNotEmpty) {
+      playErrorFeedback();
       log('Cannot train ${unit.name}: $refusal.');
     } else {
       log('Queued ${unit.name} at ${building.name}.');
@@ -436,6 +441,7 @@ extension StudioCommands on StudioController {
   /// Order a worker onto a specific mine or rift.
   Future<void> assignWorker(BigInt worker, BigInt node, String nodeName) async {
     final ok = await engine.assignWorkerToNode(worker, node);
+    if (!ok) playErrorFeedback();
     log(ok ? 'Worker ordered to $nodeName.' : 'Could not assign that worker.');
     _sceneDirty = true;
     notifyStateChanged();
@@ -559,6 +565,7 @@ extension StudioCommands on StudioController {
   Future<void> commandStop() async {
     final n = await engine.orderStop();
     if (n > 0) tutorial.observe(TutorialEvent.stop);
+    if (n == 0) playErrorFeedback();
     log(n == 0 ? 'Stop: nothing selected.' : 'Stop: $n unit(s).');
     _sceneDirty = true;
     notifyStateChanged();
@@ -567,6 +574,7 @@ extension StudioCommands on StudioController {
   Future<void> commandHold() async {
     final n = await engine.orderHold();
     if (n > 0) tutorial.observe(TutorialEvent.hold);
+    if (n == 0) playErrorFeedback();
     log(n == 0 ? 'Hold: nothing selected.' : 'Hold: $n unit(s).');
     _sceneDirty = true;
     notifyStateChanged();
@@ -575,6 +583,7 @@ extension StudioCommands on StudioController {
   Future<void> commandAttackMove(double x, double y) async {
     final n = await engine.orderAttackMove(x, y);
     if (n > 0) tutorial.observe(TutorialEvent.attackMove);
+    if (n == 0) playErrorFeedback();
     log(n == 0 ? 'Attack-move: nothing selected.' : 'Attack-move: $n unit(s).');
     _sceneDirty = true;
     notifyStateChanged();
@@ -584,6 +593,8 @@ extension StudioCommands on StudioController {
 
   Future<void> selectAddAt(double x, double y) async {
     await engine.selectAddAt(x, y);
+    units = await engine.unitList();
+    playSelectionFeedback();
     tutorial.observe(TutorialEvent.select);
     _sceneDirty = true;
     notifyStateChanged();
@@ -597,6 +608,8 @@ extension StudioCommands on StudioController {
 
   Future<void> selectAddArea(double x1, double y1, double x2, double y2) async {
     await engine.selectAddArea(x1, y1, x2, y2);
+    units = await engine.unitList();
+    playSelectionFeedback();
     tutorial.observe(TutorialEvent.boxSelect);
     _sceneDirty = true;
     notifyStateChanged();
@@ -604,6 +617,8 @@ extension StudioCommands on StudioController {
 
   Future<void> selectSameTypeAt(double x, double y) async {
     await engine.selectSameTypeAt(x, y);
+    units = await engine.unitList();
+    playSelectionFeedback();
     tutorial.observe(TutorialEvent.select);
     _sceneDirty = true;
     notifyStateChanged();

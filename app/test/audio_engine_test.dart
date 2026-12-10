@@ -40,4 +40,44 @@ void main() {
       engine.dispose();
     });
   });
+
+  group('AudioCue.parseBatch', () {
+    test('tolerates missing voice/unit and reads them when present', () {
+      final cues = AudioCue.parseBatch(
+        '[{"kind":"order_move","alliance":0,"heavy":false},'
+        '{"kind":"order_stop","alliance":0,"heavy":false,'
+        '"voice":"swarm","unit":"swarm_mite"},'
+        '{"kind":"","alliance":0},"junk",{"kind":"order_hold"}]',
+      );
+      expect(cues.map((c) => c.kind), ['order_move', 'order_stop', 'order_hold']);
+      expect(cues[0].voice, '');
+      expect(cues[0].unit, '');
+      expect(cues[1].voice, 'swarm');
+      expect(cues[1].unit, 'swarm_mite');
+      expect(cues[2].alliance, 0);
+    });
+
+    test('malformed payloads yield no cues', () {
+      expect(AudioCue.parseBatch(''), isEmpty);
+      expect(AudioCue.parseBatch('{bad'), isEmpty);
+      expect(AudioCue.parseBatch('{"a":1}'), isEmpty);
+    });
+
+    test('voiced, ui and new order cues play without throwing', () {
+      final engine = RtsSoundEngine();
+      for (final kind in [
+        'order_move',
+        'order_attack',
+        'order_gather',
+        'order_stop',
+        'order_hold',
+        'ui_select',
+        'ui_error',
+      ]) {
+        for (final voice in ['', 'vanguard', 'swarm', 'obsidian']) {
+          expect(() => engine.playEvent(kind, voice: voice), returnsNormally);
+        }
+      }
+    });
+  });
 }

@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 
 import '../audio/sound_engine.dart';
+import 'barks.dart';
 import '../data/authoring_models.dart';
 import '../data/project_store.dart';
 import '../data/save_store.dart';
@@ -49,6 +50,53 @@ class StudioController extends ChangeNotifier {
   final GameEngine engine;
   final RtsSoundEngine sound = RtsSoundEngine();
   String _lastAudioGameStatus = 'PLAYING';
+
+  /// Chooses text barks for order and selection cues (presentation only).
+  final BarkPicker barks = BarkPicker();
+  String? _barkText;
+  DateTime? _barkShownAt;
+  static const Duration _barkLifetime = Duration(seconds: 4);
+
+  /// Shows the bark for [cueKind] (`order_move`, `ui_select`, ...) spoken by
+  /// the unit with definition [unitId] in the mission message banner.
+  /// A no-op when the cue has no bark, the unit has none, or the cooldown holds.
+  void showBark(String cueKind, String unitId) {
+    final key = barkKeyForCue(cueKind);
+    if (key == null || unitId.isEmpty) return;
+    final def = unitDefinitions.where((d) => d.id == unitId).firstOrNull;
+    final text = barks.pick(def, key);
+    if (text == null) return;
+    missionMessage = text;
+    _barkText = text;
+    _barkShownAt = DateTime.now();
+    notifyListeners();
+  }
+
+  /// Soft blip (and a select bark) when a selection action left units selected.
+  void playSelectionFeedback() {
+    final selected = selectedUnits;
+    if (selected.isEmpty) return;
+    sound.playEvent('ui_select');
+    final mine = selected.where((u) => u.alliance == 0 && u.defId.isNotEmpty);
+    if (mine.isNotEmpty) showBark('ui_select', mine.first.defId);
+  }
+
+  /// Low buzz for a refused or impossible command.
+  void playErrorFeedback() => sound.playEvent('ui_error');
+
+  void _expireBark() {
+    final shown = _barkShownAt;
+    if (shown == null) return;
+    if (missionMessage != _barkText) {
+      _barkShownAt = null;
+      return;
+    }
+    if (DateTime.now().difference(shown) > _barkLifetime) {
+      missionMessage = null;
+      _barkText = null;
+      _barkShownAt = null;
+    }
+  }
 
   bool get soundEnabled => sound.enabled;
 
@@ -726,6 +774,7 @@ class StudioController extends ChangeNotifier {
       supply = await engine.supplyState();
       // Objectives move every tick, so they ride the same pull as the rest.
       objectives = await engine.objectives();
+      _expireBark();
       final message = await engine.takeMissionMessage();
       if (message.isNotEmpty) missionMessage = message;
 
@@ -907,7 +956,11 @@ class StudioController extends ChangeNotifier {
   Future<void> _drainAudioEvents() async {
     try {
       final raw = await engine.drainAudioEventsJson();
-      sound.playBatchJson(raw);
+      final cues = AudioCue.parseBatch(raw);
+      for (final cue in cues) {
+        if (cue.unit.isNotEmpty) showBark(cue.kind, cue.unit);
+      }
+      sound.playCues(cues);
     } catch (_) {
       // Never let audio draining disrupt the frame loop or fake-engine tests.
     }
