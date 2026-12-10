@@ -106,13 +106,37 @@ void main() {
           if (a is SingleActivator) bound.add(a.trigger);
         }
       }
-      for (final group in controlGroups) {
-        for (final e in group.entries) {
-          if (e.bound != null) {
-            expect(bound, contains(e.bound), reason: '${e.keys} (${e.action})');
+      for (final section in controlSections) {
+        for (final group in section.groups) {
+          for (final e in group.entries) {
+            if (e.bound != null) {
+              expect(
+                bound,
+                contains(e.bound),
+                reason: '${section.title}: ${e.keys} (${e.action})',
+              );
+            }
           }
         }
       }
+    });
+
+    test('editor section lists its keyboard bindings', () {
+      final bound = editorControlGroups
+          .expand((g) => g.entries)
+          .map((e) => e.bound)
+          .whereType<LogicalKeyboardKey>()
+          .toSet();
+      expect(
+        bound,
+        containsAll([
+          LogicalKeyboardKey.keyZ,
+          LogicalKeyboardKey.keyY,
+          LogicalKeyboardKey.delete,
+          LogicalKeyboardKey.f4,
+          LogicalKeyboardKey.f5,
+        ]),
+      );
     });
 
     test('covers the required groups', () {

@@ -61,7 +61,9 @@ class QuickRtsApp extends StatelessWidget {
         title: 'Quick-RTS Studio',
         debugShowCheckedModeBanner: false,
         theme: buildStudioTheme(),
-        home: EngineUnavailable(error: error, isWeb: kIsWeb),
+        home: ControlsHotkeyScope(
+          child: EngineUnavailable(error: error, isWeb: kIsWeb),
+        ),
       );
     }
     return MaterialApp(
@@ -153,6 +155,12 @@ class EngineUnavailable extends StatelessWidget {
                     fontSize: 12,
                     height: 1.5,
                   ),
+                ),
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  onPressed: () => showControlsReference(context, null),
+                  icon: const Icon(Icons.keyboard, size: 16),
+                  label: const Text('Controls (F10)'),
                 ),
               ],
             ),
@@ -251,210 +259,218 @@ class _StudioViewState extends State<StudioView> {
           return MaterialApp(
             debugShowCheckedModeBanner: false,
             theme: buildStudioTheme(),
-            home: BriefingScreen(controller: _controller),
+            home: ControlsHotkeyScope(
+              controller: _controller,
+              child: BriefingScreen(controller: _controller),
+            ),
           );
         }
-        return Shortcuts(
-          // Escape backs out of placement. Without this the only way out is the
-          // panel button, and a mode that swallows the left mouse button must
-          // not be able to trap the pointer.
-          shortcuts: <ShortcutActivator, Intent>{
-            const SingleActivator(LogicalKeyboardKey.escape): _CancelPlacementIntent(),
-            // Camera pan, by physical key code so it works regardless of layout.
-            const SingleActivator(LogicalKeyboardKey.keyW): _PanIntent(87),
-            const SingleActivator(LogicalKeyboardKey.keyS): _PanIntent(83),
-            const SingleActivator(LogicalKeyboardKey.keyA): _PanIntent(65),
-            const SingleActivator(LogicalKeyboardKey.keyD): _PanIntent(68),
-            const SingleActivator(LogicalKeyboardKey.arrowUp): _PanIntent(38),
-            const SingleActivator(LogicalKeyboardKey.arrowDown): _PanIntent(40),
-            const SingleActivator(LogicalKeyboardKey.arrowLeft): _PanIntent(37),
-            const SingleActivator(LogicalKeyboardKey.arrowRight): _PanIntent(39),
-            // Commands, on the function row so nothing collides with WASD pan.
-            // These must match the keys printed on the command card; a card that
-            // advertises a shortcut which does nothing is worse than no card.
-            const SingleActivator(LogicalKeyboardKey.f1): _StopIntent(),
-            const SingleActivator(LogicalKeyboardKey.f2): _HoldIntent(),
-            const SingleActivator(LogicalKeyboardKey.f3): _AttackMoveIntent(),
-            const SingleActivator(LogicalKeyboardKey.f4): _CentreIntent(),
-            const SingleActivator(LogicalKeyboardKey.f5): _WholeMapIntent(),
-            const SingleActivator(LogicalKeyboardKey.f10): _ControlsIntent(),
-            const SingleActivator(LogicalKeyboardKey.keyZ, shift: true): _ZoomOutIntent(),
-            const SingleActivator(LogicalKeyboardKey.keyZ, control: true): _UndoIntent(),
-            const SingleActivator(LogicalKeyboardKey.keyY, control: true): _RedoIntent(),
-            const SingleActivator(LogicalKeyboardKey.delete): _DeleteSelectedIntent(),
-            const SingleActivator(LogicalKeyboardKey.space): _AlertJumpIntent(),
-            // Classic RTS Control Groups: Ctrl+1..9 assigns, 1..9 recalls
-            // (double-tap centers camera on the squad).
-            for (var i = 0; i < 9; i++) ...{
-              SingleActivator(_digitKeys[i], control: true): _AssignGroupIntent(i + 1),
-              SingleActivator(_digitKeys[i]): _RecallGroupIntent(i + 1),
+        return ControlsHotkeyScope(
+          controller: _controller,
+          child: Shortcuts(
+            // Escape backs out of placement. Without this the only way out is the
+            // panel button, and a mode that swallows the left mouse button must
+            // not be able to trap the pointer.
+            shortcuts: <ShortcutActivator, Intent>{
+              const SingleActivator(LogicalKeyboardKey.escape): _CancelPlacementIntent(),
+              // Camera pan, by physical key code so it works regardless of layout.
+              const SingleActivator(LogicalKeyboardKey.keyW): _PanIntent(87),
+              const SingleActivator(LogicalKeyboardKey.keyS): _PanIntent(83),
+              const SingleActivator(LogicalKeyboardKey.keyA): _PanIntent(65),
+              const SingleActivator(LogicalKeyboardKey.keyD): _PanIntent(68),
+              const SingleActivator(LogicalKeyboardKey.arrowUp): _PanIntent(38),
+              const SingleActivator(LogicalKeyboardKey.arrowDown): _PanIntent(40),
+              const SingleActivator(LogicalKeyboardKey.arrowLeft): _PanIntent(37),
+              const SingleActivator(LogicalKeyboardKey.arrowRight): _PanIntent(39),
+              // Commands, on the function row so nothing collides with WASD pan.
+              // These must match the keys printed on the command card; a card that
+              // advertises a shortcut which does nothing is worse than no card.
+              const SingleActivator(LogicalKeyboardKey.f1): _StopIntent(),
+              const SingleActivator(LogicalKeyboardKey.f2): _HoldIntent(),
+              const SingleActivator(LogicalKeyboardKey.f3): _AttackMoveIntent(),
+              const SingleActivator(LogicalKeyboardKey.f4): _CentreIntent(),
+              const SingleActivator(LogicalKeyboardKey.f5): _WholeMapIntent(),
+              const SingleActivator(LogicalKeyboardKey.keyZ, shift: true):
+                  _ZoomOutIntent(),
+              const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
+                  _UndoIntent(),
+              const SingleActivator(LogicalKeyboardKey.keyY, control: true):
+                  _RedoIntent(),
+              const SingleActivator(LogicalKeyboardKey.delete): _DeleteSelectedIntent(),
+              const SingleActivator(LogicalKeyboardKey.space): _AlertJumpIntent(),
+              // Classic RTS Control Groups: Ctrl+1..9 assigns, 1..9 recalls
+              // (double-tap centers camera on the squad).
+              for (var i = 0; i < 9; i++) ...{
+                SingleActivator(_digitKeys[i], control: true): _AssignGroupIntent(i + 1),
+                SingleActivator(_digitKeys[i]): _RecallGroupIntent(i + 1),
+              },
             },
-          },
-          child: Actions(
-            actions: {
-              _UndoIntent: CallbackAction<_UndoIntent>(
-                onInvoke: (_) {
-                  if (!_controller.isGameMode) _controller.undo();
-                  return null;
-                },
-              ),
-              _RedoIntent: CallbackAction<_RedoIntent>(
-                onInvoke: (_) {
-                  if (!_controller.isGameMode) _controller.redo();
-                  return null;
-                },
-              ),
-              _DeleteSelectedIntent: CallbackAction<_DeleteSelectedIntent>(
-                onInvoke: (_) {
-                  if (!_controller.isGameMode && _controller.selectedUnits.isNotEmpty) {
-                    _controller.despawnSelected();
-                  }
-                  return null;
-                },
-              ),
-              _CancelPlacementIntent: CallbackAction<_CancelPlacementIntent>(
-                onInvoke: (_) {
-                  if (_controller.isPlacingStructure) {
-                    _controller.cancelPlacementIfActive();
-                  }
-                  return null;
-                },
-              ),
-              _PanIntent: CallbackAction<_PanIntent>(
-                onInvoke: (intent) {
-                  _onPanIntent(intent);
-                  return null;
-                },
-              ),
-              _HoldIntent: CallbackAction<_HoldIntent>(
-                onInvoke: (_) {
-                  _controller.commandHold();
-                  return null;
-                },
-              ),
-              _AttackMoveIntent: CallbackAction<_AttackMoveIntent>(
-                onInvoke: (_) {
-                  _controller.armAttackMove();
-                  return null;
-                },
-              ),
-              _StopIntent: CallbackAction<_StopIntent>(
-                onInvoke: (_) {
-                  _controller.commandStop();
-                  return null;
-                },
-              ),
-              _WholeMapIntent: CallbackAction<_WholeMapIntent>(
-                onInvoke: (_) {
-                  _controller.toggleMaxZoom();
-                  return null;
-                },
-              ),
-              _ControlsIntent: CallbackAction<_ControlsIntent>(
-                onInvoke: (_) {
-                  if (_controller.isGameMode) {
-                    showControlsReference(context, _controller);
-                  }
-                  return null;
-                },
-              ),
-              _CentreIntent: CallbackAction<_CentreIntent>(
-                onInvoke: (_) {
-                  _controller.focusCamera(0, 0);
-                  return null;
-                },
-              ),
-              _AlertJumpIntent: CallbackAction<_AlertJumpIntent>(
-                onInvoke: (_) {
-                  if (_controller.isGameMode && _controller.lastAlert != null) {
-                    _controller.jumpToLastAlert();
-                  }
-                  return null;
-                },
-              ),
-              _AssignGroupIntent: CallbackAction<_AssignGroupIntent>(
-                onInvoke: (intent) {
-                  if (_controller.isGameMode || _controller.isPlaying) {
-                    _controller.assignControlGroup(intent.slot);
-                  }
-                  return null;
-                },
-              ),
-              _RecallGroupIntent: CallbackAction<_RecallGroupIntent>(
-                onInvoke: (intent) {
-                  if (_controller.isGameMode || _controller.isPlaying) {
-                    _controller.recallControlGroup(intent.slot);
-                  }
-                  return null;
-                },
-              ),
-              _ZoomOutIntent: CallbackAction<_ZoomOutIntent>(
-                onInvoke: (_) {
-                  _controller.zoomCamera(0.8, _controller.camX, _controller.camY);
-                  return null;
-                },
-              ),
-            },
-            child: Focus(
-              autofocus: true,
-              child: Scaffold(
-                backgroundColor: StudioColors.background,
-                body: Column(
-                  children: [
-                    Expanded(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (!_controller.isGameMode) LeftPanel(controller: _controller),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (_controller.isGameMode)
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      GameHud(controller: _controller),
-                                      // Objectives and wave announcements sit
-                                      // over the field, not in a menu: the
-                                      // player should not have to open anything
-                                      // to find out what the mission wants.
-                                      Padding(
-                                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
-                                        child: ObjectivePanel(controller: _controller),
-                                      ),
-                                    ],
-                                  )
-                                else
-                                  EditorToolbar(controller: _controller),
-                                Expanded(
-                                  child: Container(
-                                    color: StudioColors.sunken,
-                                    child: Stack(
-                                      fit: StackFit.expand,
+            child: Actions(
+              actions: {
+                _UndoIntent: CallbackAction<_UndoIntent>(
+                  onInvoke: (_) {
+                    if (!_controller.isGameMode) _controller.undo();
+                    return null;
+                  },
+                ),
+                _RedoIntent: CallbackAction<_RedoIntent>(
+                  onInvoke: (_) {
+                    if (!_controller.isGameMode) _controller.redo();
+                    return null;
+                  },
+                ),
+                _DeleteSelectedIntent: CallbackAction<_DeleteSelectedIntent>(
+                  onInvoke: (_) {
+                    if (!_controller.isGameMode && _controller.selectedUnits.isNotEmpty) {
+                      _controller.despawnSelected();
+                    }
+                    return null;
+                  },
+                ),
+                _CancelPlacementIntent: CallbackAction<_CancelPlacementIntent>(
+                  onInvoke: (_) {
+                    if (_controller.isPlacingStructure) {
+                      _controller.cancelPlacementIfActive();
+                    }
+                    return null;
+                  },
+                ),
+                _PanIntent: CallbackAction<_PanIntent>(
+                  onInvoke: (intent) {
+                    _onPanIntent(intent);
+                    return null;
+                  },
+                ),
+                _HoldIntent: CallbackAction<_HoldIntent>(
+                  onInvoke: (_) {
+                    _controller.commandHold();
+                    return null;
+                  },
+                ),
+                _AttackMoveIntent: CallbackAction<_AttackMoveIntent>(
+                  onInvoke: (_) {
+                    _controller.armAttackMove();
+                    return null;
+                  },
+                ),
+                _StopIntent: CallbackAction<_StopIntent>(
+                  onInvoke: (_) {
+                    _controller.commandStop();
+                    return null;
+                  },
+                ),
+                _WholeMapIntent: CallbackAction<_WholeMapIntent>(
+                  onInvoke: (_) {
+                    _controller.toggleMaxZoom();
+                    return null;
+                  },
+                ),
+                _CentreIntent: CallbackAction<_CentreIntent>(
+                  onInvoke: (_) {
+                    _controller.focusCamera(0, 0);
+                    return null;
+                  },
+                ),
+                _AlertJumpIntent: CallbackAction<_AlertJumpIntent>(
+                  onInvoke: (_) {
+                    if (_controller.isGameMode && _controller.lastAlert != null) {
+                      _controller.jumpToLastAlert();
+                    }
+                    return null;
+                  },
+                ),
+                _AssignGroupIntent: CallbackAction<_AssignGroupIntent>(
+                  onInvoke: (intent) {
+                    if (_controller.isGameMode || _controller.isPlaying) {
+                      _controller.assignControlGroup(intent.slot);
+                    }
+                    return null;
+                  },
+                ),
+                _RecallGroupIntent: CallbackAction<_RecallGroupIntent>(
+                  onInvoke: (intent) {
+                    if (_controller.isGameMode || _controller.isPlaying) {
+                      _controller.recallControlGroup(intent.slot);
+                    }
+                    return null;
+                  },
+                ),
+                _ZoomOutIntent: CallbackAction<_ZoomOutIntent>(
+                  onInvoke: (_) {
+                    _controller.zoomCamera(0.8, _controller.camX, _controller.camY);
+                    return null;
+                  },
+                ),
+              },
+              child: Focus(
+                autofocus: true,
+                child: Scaffold(
+                  backgroundColor: StudioColors.background,
+                  body: Column(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (!_controller.isGameMode)
+                              LeftPanel(controller: _controller),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (_controller.isGameMode)
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        CanvasView(controller: _controller),
-                                        OutcomeOverlay(controller: _controller),
-                                        TutorialOverlay(controller: _controller),
-                                        if (_controller.missionComplete)
-                                          MissionCompleteScreen(controller: _controller),
+                                        GameHud(controller: _controller),
+                                        // Objectives and wave announcements sit
+                                        // over the field, not in a menu: the
+                                        // player should not have to open anything
+                                        // to find out what the mission wants.
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            10,
+                                            8,
+                                            10,
+                                            0,
+                                          ),
+                                          child: ObjectivePanel(controller: _controller),
+                                        ),
                                       ],
+                                    )
+                                  else
+                                    EditorToolbar(controller: _controller),
+                                  Expanded(
+                                    child: Container(
+                                      color: StudioColors.sunken,
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          CanvasView(controller: _controller),
+                                          OutcomeOverlay(controller: _controller),
+                                          TutorialOverlay(controller: _controller),
+                                          if (_controller.missionComplete)
+                                            MissionCompleteScreen(
+                                              controller: _controller,
+                                            ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                ),
-                                CommandCard(controller: _controller),
-                                StatusBar(controller: _controller),
-                              ],
+                                  CommandCard(controller: _controller),
+                                  StatusBar(controller: _controller),
+                                ],
+                              ),
                             ),
-                          ),
-                          if (!_controller.isGameMode)
-                            Inspector(controller: _controller)
-                          else
-                            _GameTacticalRail(controller: _controller),
-                        ],
+                            if (!_controller.isGameMode)
+                              Inspector(controller: _controller)
+                            else
+                              _GameTacticalRail(controller: _controller),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -613,10 +629,6 @@ class _StopIntent extends Intent {
 
 class _WholeMapIntent extends Intent {
   const _WholeMapIntent();
-}
-
-class _ControlsIntent extends Intent {
-  const _ControlsIntent();
 }
 
 class _CentreIntent extends Intent {

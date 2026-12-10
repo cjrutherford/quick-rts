@@ -169,9 +169,6 @@ class StudioController extends ChangeNotifier {
     project.persistTutorial();
   }
 
-  /// Whether the controls reference dialog is open (guards double-open on F10).
-  bool controlsReferenceOpen = false;
-
   final SaveStore? _saveStore;
   late final ProjectStore project = ProjectStore(engine, saveStore: _saveStore);
   final FrameSignal frame = FrameSignal();
