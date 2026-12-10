@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../data/authoring_models.dart';
+import '../../state/barks.dart';
 import '../../state/studio_controller.dart';
 import '../shared.dart';
 import 'asset_library_tab.dart';
@@ -288,6 +289,9 @@ class _UnitEditorFormState extends State<_UnitEditorForm> {
   late final TextEditingController _supplyProvided;
   late final TextEditingController _buildTime;
 
+  /// One multiline field per order kind; one bark per line.
+  late final Map<String, TextEditingController> _barks;
+
   late String _faction;
   late String _role;
   late String _kind;
@@ -314,6 +318,10 @@ class _UnitEditorFormState extends State<_UnitEditorForm> {
     _supply = TextEditingController(text: '${u.supply}');
     _supplyProvided = TextEditingController(text: '${u.supplyProvided}');
     _buildTime = TextEditingController(text: u.buildTime.toStringAsFixed(1));
+    _barks = {
+      for (final kind in kBarkKinds)
+        kind: TextEditingController(text: (u.barks[kind] ?? const []).join('\n')),
+    };
     _faction = UnitDefModel.allFactions.contains(u.faction) ? u.faction : 'vanguard';
     _role = UnitDefModel.allRoles.contains(u.role) ? u.role : 'infantry';
     _kind = UnitDefModel.allKinds.contains(u.kind) ? u.kind : 'infantry';
@@ -342,6 +350,9 @@ class _UnitEditorFormState extends State<_UnitEditorForm> {
     ]) {
       ctrl.dispose();
     }
+    for (final ctrl in _barks.values) {
+      ctrl.dispose();
+    }
     super.dispose();
   }
 
@@ -367,6 +378,11 @@ class _UnitEditorFormState extends State<_UnitEditorForm> {
       color: [_r, _g, _b],
       radius: _immobile ? 0.14 : 0.055,
       immobile: _immobile,
+      barks: {
+        for (final e in _barks.entries)
+          if (parseBarkLines(e.value.text).isNotEmpty)
+            e.key: parseBarkLines(e.value.text),
+      },
     );
 
     final err = await widget.controller.saveUnitDefinition(updated);
@@ -539,6 +555,15 @@ class _UnitEditorFormState extends State<_UnitEditorForm> {
                   activeColor: Colors.blue,
                   onChanged: (v) => setState(() => _b = v),
                 ),
+                if (!_immobile) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Barks (one line each; shown when ordered or selected)',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final kind in kBarkKinds) _barkField(kind),
+                ],
               ],
             ),
           ),
@@ -553,6 +578,27 @@ class _UnitEditorFormState extends State<_UnitEditorForm> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _barkField(String kind) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: TextField(
+        key: ValueKey('bark-$kind'),
+        controller: _barks[kind],
+        minLines: 2,
+        maxLines: 5,
+        style: const TextStyle(fontSize: 11, color: Colors.white),
+        decoration: InputDecoration(
+          labelText: '${kind[0].toUpperCase()}${kind.substring(1)} barks',
+          labelStyle: const TextStyle(fontSize: 10, color: StudioColors.textMuted),
+          isDense: true,
+          filled: true,
+          fillColor: StudioColors.surface,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(4)),
+        ),
       ),
     );
   }

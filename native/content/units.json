@@ -25,7 +25,39 @@
         0.55
       ],
       "radius": 0.028,
-      "immobile": false
+      "immobile": false,
+      "barks": {
+        "move": [
+          "Moving out.",
+          "On my way.",
+          "Copy that, relocating.",
+          "Rolling."
+        ],
+        "attack": [
+          "Weapons hot!",
+          "Engaging hostiles.",
+          "Contact, opening fire!",
+          "Going in."
+        ],
+        "stop": [
+          "Standing by.",
+          "Holding fire.",
+          "Ceasing movement.",
+          "Awaiting orders."
+        ],
+        "hold": [
+          "Holding position.",
+          "Digging in.",
+          "Dug in, ready.",
+          "Not moving."
+        ],
+        "select": [
+          "Ready.",
+          "Awaiting orders.",
+          "Go ahead, command.",
+          "Reporting in."
+        ]
+      }
     },
     {
       "id": "vanguard_worker",
@@ -51,7 +83,45 @@
         0.5
       ],
       "radius": 0.024,
-      "immobile": false
+      "immobile": false,
+      "barks": {
+        "move": [
+          "Headed out.",
+          "Roger, moving.",
+          "On the move, boss.",
+          "Hauling over."
+        ],
+        "gather": [
+          "Heading to the deposit.",
+          "Time to dig.",
+          "Gold, here I come.",
+          "Back to the mine."
+        ],
+        "stop": [
+          "Tools down.",
+          "Standing by.",
+          "Work paused.",
+          "Idling."
+        ],
+        "hold": [
+          "Staying put.",
+          "Parked.",
+          "Not going anywhere.",
+          "Holding here."
+        ],
+        "select": [
+          "Harvester ready.",
+          "Need something mined?",
+          "Reporting for work.",
+          "Yes, sir?"
+        ],
+        "attack": [
+          "Defending the site!",
+          "I'll swing a wrench!",
+          "Get back!",
+          "Weapons free, I guess!"
+        ]
+      }
     },
     {
       "id": "vanguard_infantry",
@@ -77,7 +147,39 @@
         0.2
       ],
       "radius": 0.024,
-      "immobile": false
+      "immobile": false,
+      "barks": {
+        "move": [
+          "Moving out.",
+          "On my way.",
+          "Copy that, relocating.",
+          "Rolling."
+        ],
+        "attack": [
+          "Weapons hot!",
+          "Engaging hostiles.",
+          "Contact, opening fire!",
+          "Going in."
+        ],
+        "stop": [
+          "Standing by.",
+          "Holding fire.",
+          "Ceasing movement.",
+          "Awaiting orders."
+        ],
+        "hold": [
+          "Holding position.",
+          "Digging in.",
+          "Dug in, ready.",
+          "Not moving."
+        ],
+        "select": [
+          "Ready.",
+          "Awaiting orders.",
+          "Go ahead, command.",
+          "Reporting in."
+        ]
+      }
     },
     {
       "id": "vanguard_scout",
@@ -103,7 +205,39 @@
         0.45
       ],
       "radius": 0.024,
-      "immobile": false
+      "immobile": false,
+      "barks": {
+        "move": [
+          "Moving out.",
+          "On my way.",
+          "Copy that, relocating.",
+          "Rolling."
+        ],
+        "attack": [
+          "Weapons hot!",
+          "Engaging hostiles.",
+          "Contact, opening fire!",
+          "Going in."
+        ],
+        "stop": [
+          "Standing by.",
+          "Holding fire.",
+          "Ceasing movement.",
+          "Awaiting orders."
+        ],
+        "hold": [
+          "Holding position.",
+          "Digging in.",
+          "Dug in, ready.",
+          "Not moving."
+        ],
+        "select": [
+          "Ready.",
+          "Awaiting orders.",
+          "Go ahead, command.",
+          "Reporting in."
+        ]
+      }
     },
     {
       "id": "vanguard_tech_weapon",
@@ -129,7 +263,39 @@
         0.95
       ],
       "radius": 0.026,
-      "immobile": false
+      "immobile": false,
+      "barks": {
+        "move": [
+          "Moving out.",
+          "On my way.",
+          "Copy that, relocating.",
+          "Rolling."
+        ],
+        "attack": [
+          "Weapons hot!",
+          "Engaging hostiles.",
+          "Contact, opening fire!",
+          "Going in."
+        ],
+        "stop": [
+          "Standing by.",
+          "Holding fire.",
+          "Ceasing movement.",
+          "Awaiting orders."
+        ],
+        "hold": [
+          "Holding position.",
+          "Digging in.",
+          "Dug in, ready.",
+          "Not moving."
+        ],
+        "select": [
+          "Ready.",
+          "Awaiting orders.",
+          "Go ahead, command.",
+          "Reporting in."
+        ]
+      }
     },
     {
       "id": "vanguard_tank",
@@ -155,7 +321,39 @@
         0.42
       ],
       "radius": 0.032,
-      "immobile": false
+      "immobile": false,
+      "barks": {
+        "move": [
+          "Moving out.",
+          "On my way.",
+          "Copy that, relocating.",
+          "Rolling."
+        ],
+        "attack": [
+          "Weapons hot!",
+          "Engaging hostiles.",
+          "Contact, opening fire!",
+          "Going in."
+        ],
+        "stop": [
+          "Standing by.",
+          "Holding fire.",
+          "Ceasing movement.",
+          "Awaiting orders."
+        ],
+        "hold": [
+          "Holding position.",
+          "Digging in.",
+          "Dug in, ready.",
+          "Not moving."
+        ],
+        "select": [
+          "Ready.",
+          "Awaiting orders.",
+          "Go ahead, command.",
+          "Reporting in."
+        ]
+      }
     },
     {
       "id": "vanguard_paladin",
@@ -181,7 +379,39 @@
         0.22
       ],
       "radius": 0.028,
-      "immobile": false
+      "immobile": false,
+      "barks": {
+        "move": [
+          "Moving out.",
+          "On my way.",
+          "Copy that, relocating.",
+          "Rolling."
+        ],
+        "attack": [
+          "Weapons hot!",
+          "Engaging hostiles.",
+          "Contact, opening fire!",
+          "Going in."
+        ],
+        "stop": [
+          "Standing by.",
+          "Holding fire.",
+          "Ceasing movement.",
+          "Awaiting orders."
+        ],
+        "hold": [
+          "Holding position.",
+          "Digging in.",
+          "Dug in, ready.",
+          "Not moving."
+        ],
+        "select": [
+          "Ready.",
+          "Awaiting orders.",
+          "Go ahead, command.",
+          "Reporting in."
+        ]
+      }
     },
     {
       "id": "swarm_spawnling",
@@ -207,7 +437,39 @@
         0.2
       ],
       "radius": 0.024,
-      "immobile": false
+      "immobile": false,
+      "barks": {
+        "move": [
+          "Skree-skree, moving!",
+          "Scuttling onward.",
+          "The hive flows.",
+          "Click-click, going."
+        ],
+        "attack": [
+          "Rend! Tear!",
+          "Feed the brood!",
+          "Skitter and slay!",
+          "For the Swarm!"
+        ],
+        "stop": [
+          "Clk. Still.",
+          "Brood waits.",
+          "Antennae twitching.",
+          "Frozen, hungry."
+        ],
+        "hold": [
+          "Guarding the nest.",
+          "We hold the ground.",
+          "Bristling, waiting.",
+          "Coiled and ready."
+        ],
+        "select": [
+          "Hssss?",
+          "The hive listens.",
+          "Chitter?",
+          "Hungry."
+        ]
+      }
     },
     {
       "id": "swarm_broodling",
@@ -233,7 +495,39 @@
         0.15
       ],
       "radius": 0.026,
-      "immobile": false
+      "immobile": false,
+      "barks": {
+        "move": [
+          "Skree-skree, moving!",
+          "Scuttling onward.",
+          "The hive flows.",
+          "Click-click, going."
+        ],
+        "attack": [
+          "Rend! Tear!",
+          "Feed the brood!",
+          "Skitter and slay!",
+          "For the Swarm!"
+        ],
+        "stop": [
+          "Clk. Still.",
+          "Brood waits.",
+          "Antennae twitching.",
+          "Frozen, hungry."
+        ],
+        "hold": [
+          "Guarding the nest.",
+          "We hold the ground.",
+          "Bristling, waiting.",
+          "Coiled and ready."
+        ],
+        "select": [
+          "Hssss?",
+          "The hive listens.",
+          "Chitter?",
+          "Hungry."
+        ]
+      }
     },
     {
       "id": "obsidian_sentinel",
@@ -259,7 +553,39 @@
         0.8
       ],
       "radius": 0.026,
-      "immobile": false
+      "immobile": false,
+      "barks": {
+        "move": [
+          "The lattice guides me.",
+          "Drifting as light.",
+          "Along the facets.",
+          "Resonance carries us."
+        ],
+        "attack": [
+          "Shatter them.",
+          "The crystal sings of war.",
+          "Let the prism burn.",
+          "Aether unbound!"
+        ],
+        "stop": [
+          "The song fades.",
+          "Stillness, ordained.",
+          "Crystallised in thought.",
+          "Harmony restored."
+        ],
+        "hold": [
+          "Rooted in stone.",
+          "We stand as obelisks.",
+          "Unbroken, unmoved.",
+          "The facet holds."
+        ],
+        "select": [
+          "I attend.",
+          "The lattice hums.",
+          "Speak, and I shall refract.",
+          "Aether stirs."
+        ]
+      }
     },
     {
       "id": "obsidian_warden",
@@ -285,7 +611,39 @@
         0.9
       ],
       "radius": 0.028,
-      "immobile": false
+      "immobile": false,
+      "barks": {
+        "move": [
+          "The lattice guides me.",
+          "Drifting as light.",
+          "Along the facets.",
+          "Resonance carries us."
+        ],
+        "attack": [
+          "Shatter them.",
+          "The crystal sings of war.",
+          "Let the prism burn.",
+          "Aether unbound!"
+        ],
+        "stop": [
+          "The song fades.",
+          "Stillness, ordained.",
+          "Crystallised in thought.",
+          "Harmony restored."
+        ],
+        "hold": [
+          "Rooted in stone.",
+          "We stand as obelisks.",
+          "Unbroken, unmoved.",
+          "The facet holds."
+        ],
+        "select": [
+          "I attend.",
+          "The lattice hums.",
+          "Speak, and I shall refract.",
+          "Aether stirs."
+        ]
+      }
     },
     {
       "id": "obsidian_tower",
@@ -297,7 +655,7 @@
       "armor": 5.0,
       "speed": 0.0,
       "damage": 16.0,
-      "attack_range": 0.30,
+      "attack_range": 0.3,
       "attack_cooldown": 1.15,
       "sight": 0.55,
       "cost_gold": 0,
@@ -405,7 +763,7 @@
       "armor": 3.0,
       "speed": 0.0,
       "damage": 6.0,
-      "attack_range": 0.20,
+      "attack_range": 0.2,
       "attack_cooldown": 1.1,
       "sight": 0.5,
       "cost_gold": 250,
@@ -483,7 +841,7 @@
       "armor": 4.0,
       "speed": 0.0,
       "damage": 14.0,
-      "attack_range": 0.30,
+      "attack_range": 0.3,
       "attack_cooldown": 0.85,
       "sight": 0.55,
       "cost_gold": 140,
@@ -522,7 +880,39 @@
         0.3
       ],
       "radius": 0.022,
-      "immobile": false
+      "immobile": false,
+      "barks": {
+        "move": [
+          "Skree-skree, moving!",
+          "Scuttling onward.",
+          "The hive flows.",
+          "Click-click, going."
+        ],
+        "attack": [
+          "Rend! Tear!",
+          "Feed the brood!",
+          "Skitter and slay!",
+          "For the Swarm!"
+        ],
+        "stop": [
+          "Clk. Still.",
+          "Brood waits.",
+          "Antennae twitching.",
+          "Frozen, hungry."
+        ],
+        "hold": [
+          "Guarding the nest.",
+          "We hold the ground.",
+          "Bristling, waiting.",
+          "Coiled and ready."
+        ],
+        "select": [
+          "Hssss?",
+          "The hive listens.",
+          "Chitter?",
+          "Hungry."
+        ]
+      }
     },
     {
       "id": "swarm_ravager",
@@ -534,7 +924,7 @@
       "armor": 2.0,
       "speed": 2.0,
       "damage": 22.0,
-      "attack_range": 0.20,
+      "attack_range": 0.2,
       "attack_cooldown": 1.05,
       "sight": 0.45,
       "cost_gold": 0,
@@ -547,8 +937,40 @@
         0.14,
         0.22
       ],
-      "radius": 0.030,
-      "immobile": false
+      "radius": 0.03,
+      "immobile": false,
+      "barks": {
+        "move": [
+          "Skree-skree, moving!",
+          "Scuttling onward.",
+          "The hive flows.",
+          "Click-click, going."
+        ],
+        "attack": [
+          "Rend! Tear!",
+          "Feed the brood!",
+          "Skitter and slay!",
+          "For the Swarm!"
+        ],
+        "stop": [
+          "Clk. Still.",
+          "Brood waits.",
+          "Antennae twitching.",
+          "Frozen, hungry."
+        ],
+        "hold": [
+          "Guarding the nest.",
+          "We hold the ground.",
+          "Bristling, waiting.",
+          "Coiled and ready."
+        ],
+        "select": [
+          "Hssss?",
+          "The hive listens.",
+          "Chitter?",
+          "Hungry."
+        ]
+      }
     },
     {
       "id": "swarm_hive",
@@ -600,7 +1022,39 @@
         0.96
       ],
       "radius": 0.034,
-      "immobile": false
+      "immobile": false,
+      "barks": {
+        "move": [
+          "The lattice guides me.",
+          "Drifting as light.",
+          "Along the facets.",
+          "Resonance carries us."
+        ],
+        "attack": [
+          "Shatter them.",
+          "The crystal sings of war.",
+          "Let the prism burn.",
+          "Aether unbound!"
+        ],
+        "stop": [
+          "The song fades.",
+          "Stillness, ordained.",
+          "Crystallised in thought.",
+          "Harmony restored."
+        ],
+        "hold": [
+          "Rooted in stone.",
+          "We stand as obelisks.",
+          "Unbroken, unmoved.",
+          "The facet holds."
+        ],
+        "select": [
+          "I attend.",
+          "The lattice hums.",
+          "Speak, and I shall refract.",
+          "Aether stirs."
+        ]
+      }
     },
     {
       "id": "obsidian_obelisk",

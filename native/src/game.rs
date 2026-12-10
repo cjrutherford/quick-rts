@@ -573,6 +573,32 @@ pub struct AudioEvent {
     pub kind: &'static str,
     pub alliance: u8,
     pub heavy: bool,
+    /// Faction voice of the unit that acknowledged an order (`"vanguard"`,
+    /// `"swarm"`, `"obsidian"`), or empty for non-order cues. Presentation only.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub voice: &'static str,
+    /// Definition id of the unit that acknowledged an order, or empty.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub unit: &'static str,
+}
+
+/// Faction voice for a definition id: the id prefix, falling back to the
+/// definition's faction for custom content.
+pub fn voice_for_def(def_id: &str) -> &'static str {
+    if def_id.starts_with("vanguard_") {
+        "vanguard"
+    } else if def_id.starts_with("swarm_") {
+        "swarm"
+    } else if def_id.starts_with("obsidian_") {
+        "obsidian"
+    } else {
+        match crate::content::content().get(def_id).map(|d| d.faction) {
+            Some(crate::content::FactionId::Vanguard) => "vanguard",
+            Some(crate::content::FactionId::CrimsonSwarm) => "swarm",
+            Some(crate::content::FactionId::ObsidianOrder) => "obsidian",
+            _ => "",
+        }
+    }
 }
 
 pub struct GameState {
@@ -2129,6 +2155,7 @@ impl GameState {
         let shared_flow_field = FlowField::new(target_grid, target_world, &self.map);
 
         let had_movers = !to_update.is_empty();
+        let mover_ids: Vec<hecs::Entity> = to_update.iter().map(|(id, _)| *id).collect();
         for (id, start_pos) in to_update {
             let _ = self.world.remove_one::<Path>(id);
 
@@ -2160,7 +2187,12 @@ impl GameState {
                 [0.25, 0.96, 0.72]
             };
             self.push_order_ping(ping_pos, ping_color);
-            self.push_audio("order_move", 0, false);
+            let kind = if clicked_mine.is_some() {
+                "order_gather"
+            } else {
+                "order_move"
+            };
+            self.push_order_audio(kind, mover_ids);
         }
     }
 
@@ -2173,7 +2205,7 @@ impl GameState {
             .map(|(id, _)| id)
             .collect();
         let n = targets.len();
-        for id in targets {
+        for &id in &targets {
             let _ = self.world.remove_one::<Path>(id);
             let _ = self.world.remove_one::<FlowTarget>(id);
             let _ = self.world.remove_one::<Gatherer>(id);
@@ -2181,7 +2213,7 @@ impl GameState {
             let _ = self.world.insert_one(id, UnitStance(Stance::Idle));
         }
         if n > 0 {
-            self.push_audio("order_hold", 0, false);
+            self.push_order_audio("order_stop", targets);
         }
         n
     }
@@ -2204,14 +2236,14 @@ impl GameState {
             .map(|(id, _)| id)
             .collect();
         let n = targets.len();
-        for id in targets {
+        for &id in &targets {
             let _ = self.world.remove_one::<Path>(id);
             let _ = self.world.remove_one::<FlowTarget>(id);
             let _ = self.world.remove_one::<Gatherer>(id);
             let _ = self.world.insert_one(id, UnitStance(Stance::Holding));
         }
         if n > 0 {
-            self.push_audio("order_hold", 0, false);
+            self.push_order_audio("order_hold", targets);
         }
         n
     }
@@ -2302,10 +2334,14 @@ impl GameState {
             .map(|(id, _)| id)
             .collect();
         let mut ordered = 0usize;
+        let mut ordered_ids: Vec<hecs::Entity> = Vec::new();
         let mut first_refusal: Option<crate::economy::Refusal> = None;
         for id in selection {
             match self.order_collect(id, node) {
-                Ok(()) => ordered += 1,
+                Ok(()) => {
+                    ordered += 1;
+                    ordered_ids.push(id);
+                }
                 Err(e) => {
                     if first_refusal.is_none() {
                         first_refusal = Some(e);
@@ -2317,6 +2353,9 @@ impl GameState {
             && let Some(e) = first_refusal
         {
             crate::diagnostics::warn("orders", format!("collect refused: {}", e.reason()));
+        }
+        if ordered > 0 {
+            self.push_order_audio("order_gather", ordered_ids);
         }
         ordered
     }
@@ -2350,6 +2389,7 @@ impl GameState {
         );
         let shared = FlowField::new(target_grid, target_world, &self.map);
 
+        let ids: Vec<hecs::Entity> = targets.iter().map(|(id, _)| *id).collect();
         for (id, _pos) in targets {
             let _ = self.world.remove_one::<Path>(id);
             let _ = self.world.remove_one::<Gatherer>(id);
@@ -2357,7 +2397,7 @@ impl GameState {
             let _ = self.world.insert_one(id, UnitStance(Stance::Aggressive));
         }
         self.push_order_ping(target_world, [1.0, 0.34, 0.22]);
-        self.push_audio("order_attack", 0, false);
+        self.push_order_audio("order_attack", ids);
         n
     }
 
@@ -2916,6 +2956,20 @@ impl GameState {
     /// Throttles repeated identical weapon fire events in the same frame so
     /// large battles sound punchy rather than clipping.
     pub fn push_audio(&mut self, kind: &'static str, alliance: u8, heavy: bool) {
+        self.push_audio_voiced(kind, alliance, heavy, "", "");
+    }
+
+    /// Like [Self::push_audio] but tags the cue with the acknowledging unit's
+    /// faction voice and definition id, so the client can pick a per-faction
+    /// variant and a text bark.
+    pub fn push_audio_voiced(
+        &mut self,
+        kind: &'static str,
+        alliance: u8,
+        heavy: bool,
+        voice: &'static str,
+        unit: &'static str,
+    ) {
         if self.audio_events.len() >= 32 {
             return;
         }
@@ -2933,7 +2987,30 @@ impl GameState {
             kind,
             alliance,
             heavy,
+            voice,
+            unit,
         });
+    }
+
+    /// Emit an order acknowledgement voiced by the leading unit of `ids`
+    /// (lowest entity id, preferring mobile units so a structure in a mixed
+    /// selection never speaks for it).
+    fn push_order_audio<I: IntoIterator<Item = hecs::Entity>>(
+        &mut self,
+        kind: &'static str,
+        ids: I,
+    ) {
+        let ids: Vec<hecs::Entity> = ids.into_iter().collect();
+        let lead = ids
+            .iter()
+            .copied()
+            .filter(|id| self.is_mobile(*id))
+            .min_by_key(|id| id.to_bits())
+            .or_else(|| ids.iter().copied().min_by_key(|id| id.to_bits()));
+        let unit = lead
+            .and_then(|id| self.world.get::<&DefinitionRef>(id).ok().map(|d| d.0))
+            .unwrap_or("");
+        self.push_audio_voiced(kind, 0, false, voice_for_def(unit), unit);
     }
 
     /// Drain queued audio events as a JSON array for the Flutter audio synthesizer.

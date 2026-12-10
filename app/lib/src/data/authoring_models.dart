@@ -30,6 +30,7 @@ class UnitDefModel {
     required this.immobile,
     this.maxCollectors,
     this.collectorDef,
+    this.barks = const {},
   });
 
   final String id;
@@ -54,6 +55,10 @@ class UnitDefModel {
   final bool immobile;
   final int? maxCollectors;
   final String? collectorDef;
+
+  /// Optional text barks per order kind (`move`, `attack`, `gather`, `stop`,
+  /// `hold`, `select`). Presentation only; absent in older saves.
+  final Map<String, List<String>> barks;
 
   bool get isStructure => immobile && role == 'structure';
   bool get isResource => kind == 'mine' || kind == 'aether_rift';
@@ -87,7 +92,24 @@ class UnitDefModel {
       immobile: m['immobile'] as bool? ?? false,
       maxCollectors: (m['max_collectors'] as num?)?.toInt(),
       collectorDef: m['collector_def'] as String?,
+      barks: parseBarks(m['barks']),
     );
+  }
+
+  /// Tolerant parse: anything that is not a map of string lists is dropped.
+  static Map<String, List<String>> parseBarks(Object? raw) {
+    if (raw is! Map) return const {};
+    final out = <String, List<String>>{};
+    raw.forEach((k, v) {
+      if (v is! List) return;
+      final lines = v
+          .whereType<String>()
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty)
+          .toList(growable: false);
+      if (lines.isNotEmpty) out['$k'] = lines;
+    });
+    return out;
   }
 
   Map<String, dynamic> toJson() => {
@@ -113,6 +135,7 @@ class UnitDefModel {
     'immobile': immobile,
     if (maxCollectors != null) 'max_collectors': maxCollectors,
     if (collectorDef != null) 'collector_def': collectorDef,
+    if (barks.isNotEmpty) 'barks': barks,
   };
 
   UnitDefModel copyWith({
@@ -136,6 +159,7 @@ class UnitDefModel {
     List<double>? color,
     double? radius,
     bool? immobile,
+    Map<String, List<String>>? barks,
   }) {
     return UnitDefModel(
       id: id ?? this.id,
@@ -160,6 +184,7 @@ class UnitDefModel {
       immobile: immobile ?? this.immobile,
       maxCollectors: maxCollectors,
       collectorDef: collectorDef,
+      barks: barks ?? this.barks,
     );
   }
 

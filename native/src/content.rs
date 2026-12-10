@@ -89,6 +89,12 @@ pub struct UnitDefinition {
     pub radius: f32,
     /// True for immobile structures.
     pub immobile: bool,
+
+    /// Optional text barks shown when the player orders or selects this unit,
+    /// keyed by `move`, `attack`, `gather`, `stop`, `hold`, `select`.
+    /// Presentation only: never read by the simulation or its checksum.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub barks: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// Whether a definition is a structure. Structures occupy grid cells and are
