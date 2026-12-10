@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../state/studio_controller.dart';
+import '../game/controls_reference.dart';
 import '../shared.dart';
 
 /// Editor toolbar.
@@ -114,6 +115,7 @@ class EditorToolbar extends StatelessWidget {
             label: controller.soundEnabled ? 'Mute audio' : 'Unmute audio',
             onPressed: controller.toggleSound,
           ),
+          ControlsButton(controller: controller),
         ],
       ),
     );

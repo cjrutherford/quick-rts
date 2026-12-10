@@ -643,6 +643,7 @@ class MissionCompleteScreen extends StatelessWidget {
                       onPressed: controller.dismissCompletion,
                       child: const Text('Campaign list'),
                     ),
+                    ControlsButton(controller: controller),
                     const Spacer(),
                     if (next != null && unlocked)
                       FilledButton.icon(

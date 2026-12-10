@@ -32,6 +32,7 @@ the manifests are held at `0.1.0` and every release artifact is stamped
 - **Basic Training & Controls Reference:** Guided 14-step interactive tutorial on Mission 1 (camera, zoom, selection, box select, move, control groups, attack, stop/hold, gathering, building, training, alerts/minimap) that advances when the player performs each control, with a "Guided Basic Training" toggle on the briefing; plus an always-available controls reference (`F10`, HUD and briefing "Controls" buttons).
 - **Team Accent Colours:** Unit and structure skins now carry an accent mask (atlas alpha) so bodies render in a desaturated faction material while trim, banners, ridges and crystal cores show the team colour (player azure, hostile crimson, second hostile amber), with a zoom-scaled accent boost so allegiance stays readable at whole-map zoom.
 - **Portable Player Saves:** Versioned `RTSSAVE1` save document (per-campaign progress, tutorial flag, settings) behind a `SaveStore` abstraction — `localStorage` on Web, per-user app-data file on desktop — with automatic migration from legacy `project.json` progress and Export/Import from the controls reference.
+- **Global Controls Cheat Sheet:** The controls reference is now reachable from every screen (editor toolbar, game HUD, briefing, mission complete, victory/defeat, engine-unavailable) via a "?" button or `F10` / `?` anywhere, with context-aware Gameplay, Editor and Menus sections verified against the real bindings.
 
 ### Fixed
 

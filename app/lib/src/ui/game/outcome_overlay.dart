@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/studio_controller.dart';
 import '../shared.dart';
+import 'controls_reference.dart';
 
 /// Victory / defeat banner with campaign progression.
 class OutcomeOverlay extends StatelessWidget {
@@ -84,6 +85,8 @@ class OutcomeOverlay extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                     ),
                   ),
+                  const SizedBox(width: 6),
+                  ControlsButton(controller: controller),
                 ],
               ),
             ],
