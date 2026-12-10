@@ -230,8 +230,7 @@ class TutorialCoach extends ChangeNotifier {
     TutorialStep(
       id: 'move',
       title: 'Move units',
-      body:
-          'With units selected, right-click on the ground to send them there.',
+      body: 'With units selected, right-click on the ground to send them there.',
       chips: [TutorialChip('Right-click ground', 'move')],
       completesOn: {TutorialEvent.move},
     ),
@@ -268,10 +267,7 @@ class TutorialCoach extends ChangeNotifier {
       body:
           'F1 stops selected units. F2 makes them hold position: they stay put '
           'and only fire at what comes in range. Select units and press one.',
-      chips: [
-        TutorialChip('F1', 'stop'),
-        TutorialChip('F2', 'hold position'),
-      ],
+      chips: [TutorialChip('F1', 'stop'), TutorialChip('F2', 'hold position')],
       completesOn: {TutorialEvent.stop, TutorialEvent.hold},
     ),
     TutorialStep(

@@ -31,7 +31,14 @@ void main() {
     });
 
     test('garbage degrades to a fresh save', () {
-      for (final raw in [null, '', 'nope', '[]', '{"format":"X"}', '{"format":"RTSSAVE1","version":"1"}']) {
+      for (final raw in [
+        null,
+        '',
+        'nope',
+        '[]',
+        '{"format":"X"}',
+        '{"format":"RTSSAVE1","version":"1"}',
+      ]) {
         final s = PlayerSave.tryParse(raw);
         expect(s.campaigns, isEmpty);
         expect(s.tutorialDone, isFalse);
@@ -43,7 +50,9 @@ void main() {
         'format': 'RTSSAVE1',
         'version': 1,
         'campaigns': {
-          'ok': {'completed': ['a', 3, 'a']},
+          'ok': {
+            'completed': ['a', 3, 'a'],
+          },
           'bad': 'x',
           'worse': {'completed': 'no'},
         },
@@ -56,9 +65,18 @@ void main() {
 
     test('strict parse rejects wrong format and newer versions', () {
       String? err;
-      expect(PlayerSave.parseStrict('{"format":"OTHER","version":1}', onError: (m) => err = m), isNull);
+      expect(
+        PlayerSave.parseStrict('{"format":"OTHER","version":1}', onError: (m) => err = m),
+        isNull,
+      );
       expect(err, contains('format'));
-      expect(PlayerSave.parseStrict('{"format":"RTSSAVE1","version":99}', onError: (m) => err = m), isNull);
+      expect(
+        PlayerSave.parseStrict(
+          '{"format":"RTSSAVE1","version":99}',
+          onError: (m) => err = m,
+        ),
+        isNull,
+      );
       expect(err, contains('newer'));
       expect(PlayerSave.parseStrict('{"format":"RTSSAVE1"}'), isNull);
     });
@@ -86,10 +104,22 @@ void main() {
     });
 
     test('default path per platform', () {
-      expect(defaultSavePath(env: {'HOME': '/h', 'XDG_DATA_HOME': '/x'}, os: 'linux'), '/x/quick-rts/save.json');
-      expect(defaultSavePath(env: {'HOME': '/h'}, os: 'linux'), '/h/.local/share/quick-rts/save.json');
-      expect(defaultSavePath(env: {'HOME': '/h'}, os: 'macos'), '/h/Library/Application Support/quick-rts/save.json');
-      expect(defaultSavePath(env: {'APPDATA': r'C:\A'}, os: 'windows'), r'C:\A\quick-rts\save.json');
+      expect(
+        defaultSavePath(env: {'HOME': '/h', 'XDG_DATA_HOME': '/x'}, os: 'linux'),
+        '/x/quick-rts/save.json',
+      );
+      expect(
+        defaultSavePath(env: {'HOME': '/h'}, os: 'linux'),
+        '/h/.local/share/quick-rts/save.json',
+      );
+      expect(
+        defaultSavePath(env: {'HOME': '/h'}, os: 'macos'),
+        '/h/Library/Application Support/quick-rts/save.json',
+      );
+      expect(
+        defaultSavePath(env: {'APPDATA': r'C:\A'}, os: 'windows'),
+        r'C:\A\quick-rts\save.json',
+      );
     });
   });
 
@@ -108,29 +138,39 @@ void main() {
       expect(back.completed('vanguard_chronicles'), ['m1']);
     });
 
-    test('legacy project.json progress is merged, then dropped from project.json', () async {
-      final dir = await Directory.systemTemp.createTemp('rts_proj_test');
-      addTearDown(() => dir.delete(recursive: true));
-      await File('${dir.path}/project.json').writeAsString(jsonEncode({
-        'projectName': 'p',
-        'scenes': [],
-        'assets': [],
-        'campaignCompleted': ['m1', 'm2'],
-        'tutorialDone': true,
-      }));
-      final mem = MemorySaveStore(
-        (PlayerSave()..setCompleted('vanguard_chronicles', ['m2', 'm3'])).encode(),
-      );
-      final p = ProjectStore(GameEngine(), saveStore: mem);
-      expect(await p.load(dir.path), isTrue);
-      expect(p.campaignCompleted.toSet(), {'m1', 'm2', 'm3'});
-      expect(p.tutorialDone, isTrue);
-      expect(PlayerSave.tryParse(mem.raw).completed('vanguard_chronicles').toSet(), {'m1', 'm2', 'm3'});
-      await p.registerAsset(name: 'a', path: 'a.png', type: 't', description: 'd');
-      final json = jsonDecode(await File('${dir.path}/project.json').readAsString()) as Map;
-      expect(json.containsKey('campaignCompleted'), isFalse);
-      expect(json.containsKey('tutorialDone'), isFalse);
-    });
+    test(
+      'legacy project.json progress is merged, then dropped from project.json',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('rts_proj_test');
+        addTearDown(() => dir.delete(recursive: true));
+        await File('${dir.path}/project.json').writeAsString(
+          jsonEncode({
+            'projectName': 'p',
+            'scenes': [],
+            'assets': [],
+            'campaignCompleted': ['m1', 'm2'],
+            'tutorialDone': true,
+          }),
+        );
+        final mem = MemorySaveStore(
+          (PlayerSave()..setCompleted('vanguard_chronicles', ['m2', 'm3'])).encode(),
+        );
+        final p = ProjectStore(GameEngine(), saveStore: mem);
+        expect(await p.load(dir.path), isTrue);
+        expect(p.campaignCompleted.toSet(), {'m1', 'm2', 'm3'});
+        expect(p.tutorialDone, isTrue);
+        expect(PlayerSave.tryParse(mem.raw).completed('vanguard_chronicles').toSet(), {
+          'm1',
+          'm2',
+          'm3',
+        });
+        await p.registerAsset(name: 'a', path: 'a.png', type: 't', description: 'd');
+        final json =
+            jsonDecode(await File('${dir.path}/project.json').readAsString()) as Map;
+        expect(json.containsKey('campaignCompleted'), isFalse);
+        expect(json.containsKey('tutorialDone'), isFalse);
+      },
+    );
 
     test('export/import round trip and rejection', () async {
       final a = ProjectStore(GameEngine(), saveStore: MemorySaveStore());

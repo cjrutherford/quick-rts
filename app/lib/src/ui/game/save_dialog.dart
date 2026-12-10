@@ -38,7 +38,11 @@ class _SaveDialogState extends State<_SaveDialog> {
   Future<void> _download() async {
     final where = await exportSaveFile(widget.exported);
     if (!mounted) return;
-    setState(() => _status = where == null ? 'Could not write a file; use Copy instead.' : 'Saved to $where');
+    setState(
+      () => _status = where == null
+          ? 'Could not write a file; use Copy instead.'
+          : 'Saved to $where',
+    );
   }
 
   Future<void> _copy() async {
@@ -73,7 +77,11 @@ class _SaveDialogState extends State<_SaveDialog> {
               children: [
                 const Text(
                   'Save data',
-                  style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -137,7 +145,10 @@ class _SaveDialogState extends State<_SaveDialog> {
                 ),
                 if (_status != null) ...[
                   const SizedBox(height: 10),
-                  Text(_status!, style: const TextStyle(color: StudioColors.amber, fontSize: 12)),
+                  Text(
+                    _status!,
+                    style: const TextStyle(color: StudioColors.amber, fontSize: 12),
+                  ),
                 ],
                 const SizedBox(height: 8),
                 Align(

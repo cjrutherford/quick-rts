@@ -195,13 +195,16 @@ class ProjectStore extends ChangeNotifier {
     try {
       if (await saveStore.save(save)) return true;
     } catch (_) {}
-    log('Could not persist progress to ${saveStore.description}; kept for this session only.');
+    log(
+      'Could not persist progress to ${saveStore.description}; kept for this session only.',
+    );
     return false;
   }
 
   /// Folds pre-SaveStore progress from project.json into the save (union).
   Future<void> _migrateLegacy(Map<String, dynamic> data) async {
-    final hasLegacy = data.containsKey('campaignCompleted') || data.containsKey('tutorialDone');
+    final hasLegacy =
+        data.containsKey('campaignCompleted') || data.containsKey('tutorialDone');
     if (!hasLegacy) return;
     await loadSave();
     final legacy = (data['campaignCompleted'] as List? ?? const []).whereType<String>();

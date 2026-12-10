@@ -39,7 +39,10 @@ class PlayerSave {
 
   static String newProfileId() {
     final r = Random.secure();
-    return List.generate(16, (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    return List.generate(
+      16,
+      (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
   }
 
   List<String> completed(String campaignId) =>
@@ -136,7 +139,13 @@ class PlayerSave {
       }
     }
     const known = {
-      'format', 'version', 'profileId', 'updatedAt', 'campaigns', 'tutorialDone', 'settings',
+      'format',
+      'version',
+      'profileId',
+      'updatedAt',
+      'campaigns',
+      'tutorialDone',
+      'settings',
     };
     final pid = m['profileId'];
     return PlayerSave(
@@ -144,8 +153,13 @@ class PlayerSave {
       updatedAt: DateTime.tryParse('${m['updatedAt']}')?.toUtc(),
       campaigns: campaigns,
       tutorialDone: m['tutorialDone'] == true,
-      settings: m['settings'] is Map ? Map<String, dynamic>.from(m['settings'] as Map) : null,
-      extra: {for (final e in m.entries) if (!known.contains(e.key)) e.key: e.value},
+      settings: m['settings'] is Map
+          ? Map<String, dynamic>.from(m['settings'] as Map)
+          : null,
+      extra: {
+        for (final e in m.entries)
+          if (!known.contains(e.key)) e.key: e.value,
+      },
     );
   }
 

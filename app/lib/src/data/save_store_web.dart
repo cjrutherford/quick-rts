@@ -40,7 +40,10 @@ class WebSaveStore implements SaveStore {
 
 Future<String?> exportSaveFile(String json) async {
   try {
-    final blob = web.Blob([json.toJS].toJS, web.BlobPropertyBag(type: 'application/json'));
+    final blob = web.Blob(
+      [json.toJS].toJS,
+      web.BlobPropertyBag(type: 'application/json'),
+    );
     final url = web.URL.createObjectURL(blob);
     final a = web.document.createElement('a') as web.HTMLAnchorElement
       ..href = url

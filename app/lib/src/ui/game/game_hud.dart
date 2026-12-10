@@ -216,7 +216,11 @@ class GameHud extends StatelessWidget {
           IconButton(
             tooltip: 'Controls (F10)',
             onPressed: () => showControlsReference(context, controller),
-            icon: const Icon(Icons.help_outline, size: 18, color: StudioColors.textPrimary),
+            icon: const Icon(
+              Icons.help_outline,
+              size: 18,
+              color: StudioColors.textPrimary,
+            ),
             visualDensity: VisualDensity.compact,
           ),
           if (!controller.isStandaloneGameBuild) ...[

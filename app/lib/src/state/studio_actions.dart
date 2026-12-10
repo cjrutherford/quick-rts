@@ -668,8 +668,7 @@ extension StudioCommands on StudioController {
     final selected = selectedUnits.where((u) => u.alliance == 0).toList();
     if (selected.isEmpty) return null;
     const reach2 = 0.07 * 0.07;
-    bool near(UnitBridge u) =>
-        (u.x - x) * (u.x - x) + (u.y - y) * (u.y - y) <= reach2;
+    bool near(UnitBridge u) => (u.x - x) * (u.x - x) + (u.y - y) * (u.y - y) <= reach2;
     final hasWorker = selected.any((u) => u.defId.contains('worker'));
     if (hasWorker && units.any((u) => (u.alliance == 3 || u.alliance == 4) && near(u))) {
       return TutorialEvent.gather;

@@ -29,7 +29,11 @@ class ControlGroup {
 /// main.dart and the pointer handling in canvas_view.dart.
 const List<ControlGroup> controlGroups = [
   ControlGroup('Camera', [
-    ControlEntry(['W', 'A', 'S', 'D'], 'Pan camera (hold)', bound: LogicalKeyboardKey.keyW),
+    ControlEntry(
+      ['W', 'A', 'S', 'D'],
+      'Pan camera (hold)',
+      bound: LogicalKeyboardKey.keyW,
+    ),
     ControlEntry(['Arrow keys'], 'Pan camera (hold)', bound: LogicalKeyboardKey.arrowUp),
     ControlEntry(['Mouse at screen edge'], 'Edge scroll'),
     ControlEntry(['Middle-drag'], 'Pan camera'),
@@ -56,7 +60,11 @@ const List<ControlGroup> controlGroups = [
     ControlEntry(['F2'], 'Hold position', bound: LogicalKeyboardKey.f2),
   ]),
   ControlGroup('Control groups', [
-    ControlEntry(['Ctrl', '1-9'], 'Assign selected units to a group', bound: LogicalKeyboardKey.digit1),
+    ControlEntry(
+      ['Ctrl', '1-9'],
+      'Assign selected units to a group',
+      bound: LogicalKeyboardKey.digit1,
+    ),
     ControlEntry(['1-9'], 'Select a group', bound: LogicalKeyboardKey.digit1),
     ControlEntry(['1-9', '1-9'], 'Double-tap: select and centre camera on group'),
   ]),
@@ -66,8 +74,11 @@ const List<ControlGroup> controlGroups = [
     ControlEntry(['Esc'], 'Cancel placement', bound: LogicalKeyboardKey.escape),
     ControlEntry(['Click building'], 'Show its Train buttons'),
     ControlEntry(['Train button'], 'Queue a unit (costs gold/aether and supply)'),
-    ControlEntry(['Auto'], 'Idle Harvesters repair nearby damaged buildings; '
-        'signature abilities trigger on their own'),
+    ControlEntry(
+      ['Auto'],
+      'Idle Harvesters repair nearby damaged buildings; '
+      'signature abilities trigger on their own',
+    ),
   ]),
   ControlGroup('Interface', [
     ControlEntry(['Click minimap'], 'Move camera'),

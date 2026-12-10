@@ -119,7 +119,11 @@ class _TutorialOverlayState extends State<TutorialOverlay> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.check_circle, size: 14, color: StudioColors.emerald),
+                        const Icon(
+                          Icons.check_circle,
+                          size: 14,
+                          color: StudioColors.emerald,
+                        ),
                         const SizedBox(width: 4),
                         Text(
                           _flash!.title,
@@ -176,10 +180,7 @@ class _TutorialOverlayState extends State<TutorialOverlay> {
               const SizedBox(height: 6),
               Row(
                 children: [
-                  TextButton(
-                    onPressed: _coach.skip,
-                    child: const Text('Skip tutorial'),
-                  ),
+                  TextButton(onPressed: _coach.skip, child: const Text('Skip tutorial')),
                   const Spacer(),
                   FilledButton(
                     onPressed: _coach.next,
