@@ -97,4 +97,45 @@ void main() {
     await settle(tester);
     expect(find.byType(ControlsReferenceDialog), findsOneWidget);
   });
+
+  // Regression: an autofocusing scope above the studio view's own autofocused
+  // Focus stole primary focus, so key events started above the view's
+  // Shortcuts and Shift+Z / WASD / F1-F5 silently stopped working (caught by
+  // the web browser check, not by these widget tests).
+  testWidgets('scope without autofocus leaves the child bindings reachable', (
+    tester,
+  ) async {
+    var zoomOuts = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ControlsHotkeyScope(
+          autofocus: false,
+          child: Shortcuts(
+            shortcuts: const <ShortcutActivator, Intent>{
+              SingleActivator(LogicalKeyboardKey.keyZ, shift: true): _ZoomOut(),
+            },
+            child: Actions(
+              actions: {_ZoomOut: CallbackAction<_ZoomOut>(onInvoke: (_) => zoomOuts++)},
+              child: const Focus(autofocus: true, child: Scaffold(body: SizedBox())),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(zoomOuts, 1, reason: 'Shift+Z must reach the child Shortcuts');
+
+    // The global hotkey still bubbles up to the scope.
+    await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+    await settle(tester);
+    expect(find.byType(ControlsReferenceDialog), findsOneWidget);
+  });
+}
+
+class _ZoomOut extends Intent {
+  const _ZoomOut();
 }

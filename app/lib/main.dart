@@ -267,6 +267,10 @@ class _StudioViewState extends State<StudioView> {
         }
         return ControlsHotkeyScope(
           controller: _controller,
+          // The studio view autofocuses its own Focus below its Shortcuts; an
+          // autofocusing scope here would steal focus and disconnect every
+          // game/editor binding.
+          autofocus: false,
           child: Shortcuts(
             // Escape backs out of placement. Without this the only way out is the
             // panel button, and a mode that swallows the left mouse button must

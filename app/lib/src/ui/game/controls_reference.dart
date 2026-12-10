@@ -227,11 +227,22 @@ Future<void> showControlsReference(
 /// Binds F10 (always) and `?` (when no text field has focus) around [child] to
 /// open the controls sheet. Installed once per top-level screen so every mode
 /// has the hotkey.
+///
+/// [autofocus] must be false when [child] owns an autofocused [Focus] of its
+/// own (the studio/game view). Flutter gives autofocus to the first requester,
+/// which is this outer node; key events then start *above* the child's
+/// [Shortcuts] and never reach its bindings (WASD, Shift+Z, F1-F5, ...).
 class ControlsHotkeyScope extends StatelessWidget {
-  const ControlsHotkeyScope({required this.child, this.controller, super.key});
+  const ControlsHotkeyScope({
+    required this.child,
+    this.controller,
+    this.autofocus = true,
+    super.key,
+  });
 
   final StudioController? controller;
   final Widget child;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -246,7 +257,7 @@ class ControlsHotkeyScope extends StatelessWidget {
             () => showControlsReference(context, controller),
           ),
         },
-        child: Focus(autofocus: true, child: child),
+        child: Focus(autofocus: autofocus, child: child),
       ),
     );
   }
