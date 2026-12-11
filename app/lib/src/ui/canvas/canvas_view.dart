@@ -466,6 +466,10 @@ class _CanvasViewState extends State<CanvasView> {
                               size: liveSize,
                               painter: _TacticalOverlayPainter(
                                 units: c.units,
+                                buildingNames: {
+                                  for (final b in c.buildings)
+                                    b.entityBits: b.name.replaceFirst('Vanguard ', ''),
+                                },
                                 markers: c.isGameMode ? c.missionMarkers : const [],
                                 draftObjectives: c.isGameMode
                                     ? const []
@@ -596,6 +600,7 @@ class _PlacementGhost extends StatelessWidget {
 class _TacticalOverlayPainter extends CustomPainter {
   const _TacticalOverlayPainter({
     required this.units,
+    required this.buildingNames,
     required this.markers,
     required this.draftObjectives,
     required this.draftTriggers,
@@ -606,6 +611,7 @@ class _TacticalOverlayPainter extends CustomPainter {
   });
 
   final List<UnitBridge> units;
+  final Map<BigInt, String> buildingNames;
   final List<MissionMarker> markers;
   final List<MissionObjectiveDraft> draftObjectives;
   final List<MissionTriggerDraft> draftTriggers;
@@ -661,12 +667,37 @@ class _TacticalOverlayPainter extends CustomPainter {
     // 3. Unit HP bars (shown for selected or damaged combatants)
     for (final u in units) {
       if (u.alliance == 3 || u.alliance == 4 || u.maxHp <= 1) continue;
-      final damaged = u.hp < u.maxHp;
-      if (!u.isSelected && !damaged) continue;
+      final name = buildingNames[u.id];
+      final showHealth = u.isSelected || u.hp < u.maxHp;
+      if (name == null && !showHealth) continue;
       final p = _toPx(u.x, u.y, size);
       if (p.dx < -20 || p.dx > size.width + 20 || p.dy < -20 || p.dy > size.height + 20) {
         continue;
       }
+      if (name != null) {
+        final label = TextPainter(
+          text: TextSpan(
+            text: name,
+            style: TextStyle(
+              color: u.isSelected ? StudioColors.teal : Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final origin = p + Offset(-label.width / 2, 18);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            (origin & label.size).inflate(3),
+            const Radius.circular(4),
+          ),
+          Paint()..color = const Color(0xDD09090B),
+        );
+        label.paint(canvas, origin);
+        label.dispose();
+      }
+      if (!showHealth) continue;
       const barW = 24.0;
       const barH = 3.5;
       final ratio = (u.hp / u.maxHp).clamp(0.0, 1.0);

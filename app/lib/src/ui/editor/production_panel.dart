@@ -27,14 +27,56 @@ class ProductionPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final selected = controller.selectedUnits.map((u) => u.id).toSet();
+    final trainers = <BuildingState>[];
+    final others = <BuildingState>[];
+    BuildingState? focus;
+    for (final building in controller.buildings) {
+      if (controller.productionOptionsForDef(building.defId).isEmpty) {
+        others.add(building);
+      } else if (focus == null && selected.contains(building.entityBits)) {
+        focus = building;
+      } else {
+        trainers.add(building);
+      }
+    }
     return ListView(
+      // Bring a newly selected producer into view even after scrolling to Build.
+      key: ValueKey(focus?.entityBits),
       padding: const EdgeInsets.all(10),
       children: [
         _SupplyRow(controller: controller),
         const SizedBox(height: 10),
-        _BuildSection(controller: controller),
+        if (controller.selectedUnits.any((u) => u.defId == 'vanguard_worker'))
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Text(
+              'Right-click a gold deposit to keep hauling gold to a Refinery.',
+              style: _S.caption,
+            ),
+          ),
+        Text('RECRUIT UNITS', style: _S.label),
+        const SizedBox(height: 6),
+        if (focus == null && trainers.isEmpty)
+          Text('Build a production structure to train units.', style: _S.caption),
+        if (focus != null)
+          _BuildingCard(controller: controller, building: focus, selected: true),
+        for (final b in trainers)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: _BuildingCard(controller: controller, building: b),
+          ),
         const SizedBox(height: 10),
-        _BuildingList(controller: controller),
+        _BuildSection(controller: controller),
+        if (others.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text('STRUCTURES', style: _S.label),
+          for (final b in others)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: _BuildingCard(controller: controller, building: b),
+            ),
+        ],
       ],
     );
   }
@@ -57,17 +99,18 @@ class _SupplyRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: blocked ? StudioColors.amber : StudioColors.border),
       ),
-      child: Row(
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 6,
         children: [
           Text('Supply', style: _S.label),
-          const SizedBox(width: 10),
           Text(
             '${s.used} / ${s.cap}',
             style: _S.value.copyWith(
               color: blocked ? StudioColors.amber : StudioColors.textPrimary,
             ),
           ),
-          const Spacer(),
           if (blocked)
             Text('at cap', style: _S.caption)
           else
@@ -157,35 +200,14 @@ class _StructureButton extends StatelessWidget {
   }
 }
 
-class _BuildingList extends StatelessWidget {
-  const _BuildingList({required this.controller});
-
-  final StudioController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final buildings = controller.buildings;
-    if (buildings.isEmpty) {
-      return Text('No structures built.', style: _S.caption);
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('STRUCTURES', style: _S.label),
-        const SizedBox(height: 6),
-        for (final b in buildings)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: _BuildingCard(controller: controller, building: b),
-          ),
-      ],
-    );
-  }
-}
-
 class _BuildingCard extends StatelessWidget {
-  const _BuildingCard({required this.controller, required this.building});
+  const _BuildingCard({
+    required this.controller,
+    required this.building,
+    this.selected = false,
+  });
+
+  final bool selected;
 
   final StudioController controller;
   final BuildingState building;
@@ -199,7 +221,7 @@ class _BuildingCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: StudioColors.panel,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: StudioColors.border),
+        border: Border.all(color: selected ? StudioColors.teal : StudioColors.border),
       ),
       padding: const EdgeInsets.all(8),
       child: Column(
@@ -350,7 +372,12 @@ class _TrainButton extends StatelessWidget {
             minimumSize: Size.zero,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          child: Text(option.name, style: _S.caption),
+          child: Text(
+            'Train ${option.name.replaceFirst('Vanguard ', '')} · ${option.costGold}g'
+            "${option.costAether > 0 ? ' + ${option.costAether} aether' : ''}"
+            "${!supplyOk ? ' · needs ${option.supply} supply' : ''}",
+            style: const TextStyle(fontSize: 12),
+          ),
         ),
       ),
     );
