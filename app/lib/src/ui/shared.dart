@@ -7,25 +7,25 @@ import 'package:flutter/material.dart';
 /// between them is what made the minimap display a transposed map.
 
 abstract final class StudioColors {
-  static const background = Color(0xFF0F0F11);
-  static const panel = Color(0xFF141416);
-  static const panelAlt = Color(0xFF1A1A1E);
-  static const surface = Color(0xFF18181C);
-  static const surfaceAlt = Color(0xFF1E1E24);
-  static const sunken = Color(0xFF0C0C0E);
-  static const border = Color(0xFF2D2D38);
-  static const borderStrong = Color(0xFF374151);
+  static const background = Color(0xFF070E15);
+  static const panel = Color(0xFF0D1923);
+  static const panelAlt = Color(0xFF14232F);
+  static const surface = Color(0xFF11202C);
+  static const surfaceAlt = Color(0xFF182C39);
+  static const sunken = Color(0xFF08131D);
+  static const border = Color(0xFF273B49);
+  static const borderStrong = Color(0xFF385264);
   static const violet = Color(0xFF8B5CF6);
   static const violetSoft = Color(0xFFA78BFA);
   static const violetWash = Color(0xFF1E1B4B);
-  static const teal = Color(0xFF06B6D4);
+  static const teal = Color(0xFF58D9D1);
   static const emerald = Color(0xFF34D399);
   static const amber = Color(0xFFFBBF24);
   static const cyan = Color(0xFF38BDF8);
   static const crimson = Color(0xFFEF4444);
   static const purple = Color(0xFFA855F7);
-  static const textPrimary = Color(0xFFE5E7EB);
-  static const textMuted = Color(0xFF9CA3AF);
+  static const textPrimary = Color(0xFFE2EDF3);
+  static const textMuted = Color(0xFFA3B9C7);
 }
 
 ThemeData buildStudioTheme() {

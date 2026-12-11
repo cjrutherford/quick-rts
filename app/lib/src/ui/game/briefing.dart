@@ -4,6 +4,7 @@ import '../../engine/game_engine.dart';
 import '../../state/studio_controller.dart';
 import '../shared.dart';
 import 'controls_reference.dart';
+import 'landscape.dart';
 
 /// Mission briefing, shown before a mission starts.
 ///
@@ -61,10 +62,10 @@ class _BriefingScreenState extends State<BriefingScreen> {
       backgroundColor: StudioColors.background,
       body: Center(
         child: Container(
-          width: 860,
-          constraints: const BoxConstraints(maxHeight: 720),
-          margin: const EdgeInsets.all(20),
-          padding: const EdgeInsets.all(22),
+          width: 1120,
+          constraints: const BoxConstraints(maxHeight: 800),
+          margin: const EdgeInsets.all(12),
+          padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 600 ? 10 : 20),
           decoration: BoxDecoration(
             color: StudioColors.panel,
             borderRadius: BorderRadius.circular(8),
@@ -108,31 +109,347 @@ class _BriefingScreenState extends State<BriefingScreen> {
 
     final mission = _missions[_selected.clamp(0, _missions.length - 1)];
 
+    final compact = MediaQuery.sizeOf(context).width < 850;
+    final c = widget.controller;
+    final done = c.project.campaignCompleted;
+    final completed = _missions.where((m) => done.contains(m.id)).length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.controller.activeCampaignMeta.title.toUpperCase(),
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 1.1,
-                    color: StudioColors.teal,
+            const Icon(Icons.shield_outlined, color: StudioColors.teal, size: 29),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    c.activeCampaignMeta.title.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: 'PlexCondensed',
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1,
+                      color: Colors.white,
+                    ),
+                  ),
+                  if (c.activeCampaignMeta.author.isNotEmpty)
+                    Text(
+                      'by ${c.activeCampaignMeta.author} · v${c.activeCampaignMeta.version}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                ],
+              ),
+            ),
+            if (!compact) ...[
+              const _FactionPill(label: 'Iron Vanguard', color: StudioColors.cyan),
+              const SizedBox(width: 6),
+              const _FactionPill(label: 'Crimson Swarm', color: Color(0xffff8085)),
+              const SizedBox(width: 6),
+              const _FactionPill(label: 'Obsidian Order', color: StudioColors.amber),
+            ],
+          ],
+        ),
+        const SizedBox(height: 16),
+        Expanded(
+          child: Flex(
+            direction: compact ? Axis.vertical : Axis.horizontal,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: compact ? null : 255,
+                height: compact ? 92 : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              'MISSIONS   $completed/${_missions.length}',
+                              style: _label,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        InkWell(
+                          onTap: () {
+                            widget.controller.toggleDemoUnlockAll();
+                            setState(() {});
+                          },
+                          borderRadius: BorderRadius.circular(4),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: widget.controller.demoUnlockAll
+                                  ? StudioColors.emerald.withValues(alpha: 0.18)
+                                  : StudioColors.surface,
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: widget.controller.demoUnlockAll
+                                    ? StudioColors.emerald
+                                    : StudioColors.borderStrong,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  widget.controller.demoUnlockAll
+                                      ? Icons.lock_open
+                                      : Icons.lock_outline,
+                                  size: 12,
+                                  color: widget.controller.demoUnlockAll
+                                      ? StudioColors.emerald
+                                      : StudioColors.textMuted,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  widget.controller.demoUnlockAll
+                                      ? 'All Unlocked'
+                                      : 'Unlock All',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: widget.controller.demoUnlockAll
+                                        ? StudioColors.emerald
+                                        : StudioColors.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: ListView.separated(
+                        scrollDirection: compact ? Axis.horizontal : Axis.vertical,
+                        itemCount: _missions.length,
+                        separatorBuilder: (_, _) =>
+                            SizedBox(width: compact ? 5 : 0, height: compact ? 0 : 5),
+                        itemBuilder: (context, i) {
+                          final m = _missions[i];
+                          final active = i == _selected;
+                          final open = c.isUnlocked(m);
+                          return Semantics(
+                            button: true,
+                            selected: active,
+                            label: open
+                                ? m.name
+                                : '${m.name}, locked until ${m.requires.join(', ')}',
+                            child: Material(
+                              color: active
+                                  ? const Color(0xff183d48)
+                                  : StudioColors.surface,
+                              child: InkWell(
+                                onTap: () => setState(() => _selected = i),
+                                child: Container(
+                                  width: compact ? 220 : null,
+                                  height: 43,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                  decoration: BoxDecoration(
+                                    border: Border(
+                                      left: BorderSide(
+                                        color: active
+                                            ? StudioColors.teal
+                                            : StudioColors.border,
+                                        width: 3,
+                                      ),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Text(
+                                        _number(i),
+                                        style: TextStyle(
+                                          fontFamily: 'PlexCondensed',
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.bold,
+                                          color: active
+                                              ? StudioColors.teal
+                                              : StudioColors.textMuted,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          _name(m),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: open || active
+                                                ? Colors.white
+                                                : StudioColors.textMuted,
+                                          ),
+                                        ),
+                                      ),
+                                      if (done.contains(m.id))
+                                        const Icon(
+                                          Icons.check_circle,
+                                          size: 15,
+                                          color: StudioColors.emerald,
+                                        )
+                                      else if (!open)
+                                        const Icon(
+                                          Icons.lock_outline,
+                                          size: 14,
+                                          color: StudioColors.textMuted,
+                                        )
+                                      else if (active)
+                                        const Icon(
+                                          Icons.chevron_right,
+                                          size: 17,
+                                          color: StudioColors.teal,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 20, height: 10),
+              Expanded(
+                child: SingleChildScrollView(
+                  key: ValueKey(mission.id),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ClipRect(
+                        child: CustomPaint(
+                          painter: MissionLandscape(mission.theme, _selected),
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 154),
+                            padding: const EdgeInsets.all(20),
+                            alignment: Alignment.centerLeft,
+                            child: FractionallySizedBox(
+                              widthFactor: .66,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('MISSION  ${_number(_selected)}', style: _label),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    _name(mission),
+                                    style: const TextStyle(
+                                      fontFamily: 'PlexCondensed',
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 34,
+                                      height: 1.08,
+                                      color: Colors.white,
+                                      shadows: [
+                                        Shadow(blurRadius: 8, color: Colors.black),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _RegionBadge(
+                                    theme: mission.theme,
+                                    label: mission.region,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (mission.summary.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 14),
+                          child: Text(
+                            mission.summary,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              height: 1.45,
+                              fontWeight: FontWeight.w600,
+                              color: StudioColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 16),
+                      Container(
+                        color: StudioColors.surfaceAlt,
+                        padding: const EdgeInsets.all(13),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Text('OBJECTIVES', style: _label),
+                                const Spacer(),
+                                if (mission.seconds > 0)
+                                  Text('~${mission.seconds.round()}s'),
+                              ],
+                            ),
+                            for (final objective in mission.objectives)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.gps_fixed,
+                                      color: StudioColors.teal,
+                                      size: 15,
+                                    ),
+                                    const SizedBox(width: 9),
+                                    Expanded(
+                                      child: Text(
+                                        objective,
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        mission.briefing,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          height: 1.5,
+                          color: StudioColors.textPrimary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                if (widget.controller.activeCampaignMeta.author.isNotEmpty)
-                  Text(
-                    'by ${widget.controller.activeCampaignMeta.author} · v${widget.controller.activeCampaignMeta.version}',
-                    style: const TextStyle(fontSize: 10, color: StudioColors.textMuted),
-                  ),
-              ],
-            ),
-            const Spacer(),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 26, color: StudioColors.borderStrong),
+        Wrap(
+          spacing: 12,
+          runSpacing: 6,
+          alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
             if (widget.controller.installedCampaigns.isNotEmpty ||
                 widget.controller.activeCampaignMeta.custom)
               PopupMenuButton<String>(
@@ -179,237 +496,40 @@ class _BriefingScreenState extends State<BriefingScreen> {
                   ),
                 ),
               ),
-            const SizedBox(width: 8),
-            InkWell(
-              onTap: () {
-                widget.controller.toggleDemoUnlockAll();
-                setState(() {});
-              },
-              borderRadius: BorderRadius.circular(4),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                decoration: BoxDecoration(
-                  color: widget.controller.demoUnlockAll
-                      ? StudioColors.emerald.withValues(alpha: 0.18)
-                      : StudioColors.surface,
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                    color: widget.controller.demoUnlockAll
-                        ? StudioColors.emerald
-                        : StudioColors.borderStrong,
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      widget.controller.demoUnlockAll
-                          ? Icons.lock_open
-                          : Icons.lock_outline,
-                      size: 12,
-                      color: widget.controller.demoUnlockAll
-                          ? StudioColors.emerald
-                          : StudioColors.textMuted,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      widget.controller.demoUnlockAll ? 'All Unlocked' : 'Unlock All',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        color: widget.controller.demoUnlockAll
-                            ? StudioColors.emerald
-                            : StudioColors.textPrimary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Text(
-              '${_selected + 1} of ${_missions.length}',
-              style: const TextStyle(fontSize: 11, color: StudioColors.textMuted),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        // Three-faction legend banner for the campaign showcase.
-        const Wrap(
-          spacing: 10,
-          runSpacing: 4,
-          children: [
-            _FactionPill(label: 'Iron Vanguard', color: StudioColors.emerald),
-            _FactionPill(label: 'Crimson Swarm', color: StudioColors.crimson),
-            _FactionPill(label: 'Obsidian Order', color: StudioColors.violetSoft),
-          ],
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 34,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: _missions.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 6),
-            itemBuilder: (context, i) {
-              final m = _missions[i];
-              final active = i == _selected;
-              final unlocked = widget.controller.isUnlocked(m);
-              return Semantics(
-                button: true,
-                selected: active,
-                enabled: true,
-                label: unlocked
-                    ? m.name
-                    : '${m.name}, locked until ${m.requires.join(', ')}',
-                child: InkWell(
-                  onTap: () => setState(() => _selected = i),
-                  borderRadius: BorderRadius.circular(4),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: active ? StudioColors.violetWash : StudioColors.surface,
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(
-                        color: active ? StudioColors.violet : StudioColors.border,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!unlocked) ...[
-                          const Icon(
-                            Icons.lock_outline,
-                            size: 11,
-                            color: StudioColors.textMuted,
-                          ),
-                          const SizedBox(width: 4),
-                        ],
-                        Text(
-                          'M${i + 1}',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: active
-                                ? StudioColors.textPrimary
-                                : !unlocked
-                                ? StudioColors.textMuted
-                                : StudioColors.textPrimary.withValues(alpha: 0.8),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 16),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Text(
-                mission.name,
-                style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
-              ),
-            ),
-            const SizedBox(width: 10),
-            _RegionBadge(theme: mission.theme, label: mission.region),
-          ],
-        ),
-        if (mission.summary.isNotEmpty) ...[
-          const SizedBox(height: 3),
-          Text(
-            mission.summary,
-            style: const TextStyle(fontSize: 13, color: StudioColors.teal),
-          ),
-        ],
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              'OBJECTIVES (${mission.objectives.length})',
-              style: const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 0.9,
-                color: StudioColors.teal,
-              ),
-            ),
-            for (var idx = 0; idx < mission.objectives.length; idx++)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: StudioColors.surface,
-                  borderRadius: BorderRadius.circular(3),
-                  border: Border.all(color: StudioColors.border),
-                ),
-                child: Text(
-                  '${idx + 1}. ${mission.objectives[idx]}',
-                  style: const TextStyle(fontSize: 11, color: StudioColors.textPrimary),
-                ),
-              ),
-            if (mission.seconds > 0)
-              Text(
-                '· ~${mission.seconds.round()}s',
-                style: const TextStyle(fontSize: 11, color: StudioColors.textMuted),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Expanded(
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: StudioColors.sunken,
-              borderRadius: BorderRadius.circular(5),
-              border: Border.all(color: StudioColors.border),
-            ),
-            child: SingleChildScrollView(
-              child: Text(
-                mission.briefing,
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  height: 1.65,
-                  color: StudioColors.textPrimary,
-                ),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
             if (!widget.controller.isStandaloneGameBuild)
               TextButton(
                 onPressed: () => widget.controller.showBriefing(false),
                 child: const Text('Back to editor'),
               ),
-            const Spacer(),
+
             if (mission.index == 0 && widget.controller.isUnlocked(mission)) ...[
-              Checkbox(
-                value: widget.controller.guidedTutorial,
-                onChanged: (v) =>
-                    setState(() => widget.controller.guidedTutorial = v ?? false),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Checkbox(
+                    activeColor: StudioColors.teal,
+                    checkColor: StudioColors.sunken,
+                    value: widget.controller.guidedTutorial,
+                    onChanged: (v) =>
+                        setState(() => widget.controller.guidedTutorial = v ?? false),
+                  ),
+                  const Text(
+                    'Guided Basic Training',
+                    style: TextStyle(color: StudioColors.textPrimary, fontSize: 12),
+                  ),
+                ],
               ),
-              const Text(
-                'Guided Basic Training',
-                style: TextStyle(color: StudioColors.textPrimary, fontSize: 12),
-              ),
-              const SizedBox(width: 12),
             ],
             OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: StudioColors.teal,
+                side: const BorderSide(color: StudioColors.borderStrong),
+              ),
               onPressed: () => showControlsReference(context, widget.controller),
               icon: const Icon(Icons.keyboard, size: 16),
               label: const Text('Controls'),
             ),
-            const SizedBox(width: 12),
+
             FilledButton.icon(
               onPressed: widget.controller.isUnlocked(mission)
                   ? () => widget.controller.startMission(mission.index)
@@ -424,7 +544,8 @@ class _BriefingScreenState extends State<BriefingScreen> {
                 widget.controller.isUnlocked(mission) ? 'Start mission' : 'Locked',
               ),
               style: FilledButton.styleFrom(
-                backgroundColor: StudioColors.violet,
+                backgroundColor: StudioColors.teal,
+                foregroundColor: StudioColors.sunken,
                 disabledBackgroundColor: StudioColors.surface,
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               ),
@@ -434,6 +555,15 @@ class _BriefingScreenState extends State<BriefingScreen> {
       ],
     );
   }
+
+  static const _label = TextStyle(
+    fontSize: 11,
+    fontWeight: FontWeight.bold,
+    letterSpacing: 1.45,
+    color: StudioColors.teal,
+  );
+  String _number(int index) => (index + 1).toString().padLeft(2, '0');
+  String _name(MissionBrief m) => m.name.replaceFirst(RegExp(r'^Mission \d+:\s*'), '');
 }
 
 /// Live objective list and wave announcements, drawn over the HUD.
@@ -453,23 +583,7 @@ class ObjectivePanel extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (message != null)
-          Container(
-            margin: const EdgeInsets.only(bottom: 6),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: StudioColors.amber.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(4),
-              border: Border.all(color: StudioColors.amber),
-            ),
-            child: Text(
-              message,
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: StudioColors.amber,
-              ),
-            ),
-          ),
+          _Transmission(message: message, reply: controller.showingUnitReply),
         Wrap(
           spacing: 8,
           runSpacing: 5,
@@ -546,6 +660,46 @@ class ObjectivePanel extends StatelessWidget {
         ),
         const SizedBox(height: 6),
       ],
+    );
+  }
+}
+
+class _Transmission extends StatelessWidget {
+  const _Transmission({required this.message, required this.reply});
+  final String message;
+  final bool reply;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = reply ? StudioColors.teal : StudioColors.amber;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(color.withValues(alpha: .1), StudioColors.sunken),
+        border: Border(left: BorderSide(color: color, width: 3)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            reply ? Icons.graphic_eq : Icons.campaign_outlined,
+            color: color,
+            size: 18,
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              message,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                color: reply ? StudioColors.textPrimary : color,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -776,13 +930,15 @@ class _RegionBadge extends StatelessWidget {
         children: [
           Icon(icon, size: 13, color: accent),
           const SizedBox(width: 5),
-          Text(
-            label.toUpperCase(),
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.bold,
-              letterSpacing: 0.8,
-              color: accent,
+          Flexible(
+            child: Text(
+              label.toUpperCase(),
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 0.8,
+                color: accent,
+              ),
             ),
           ),
         ],

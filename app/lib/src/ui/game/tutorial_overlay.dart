@@ -95,7 +95,7 @@ class _TutorialOverlayState extends State<TutorialOverlay> {
           decoration: BoxDecoration(
             color: StudioColors.panel.withValues(alpha: 0.96),
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: StudioColors.violet),
+            border: Border.all(color: StudioColors.borderStrong),
             boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 12)],
           ),
           child: Column(
@@ -108,7 +108,7 @@ class _TutorialOverlayState extends State<TutorialOverlay> {
                     child: Text(
                       'BASIC TRAINING · STEP ${_coach.currentIndex + 1}/$total',
                       style: const TextStyle(
-                        color: StudioColors.violetSoft,
+                        color: StudioColors.teal,
                         fontSize: 10,
                         fontWeight: FontWeight.bold,
                         letterSpacing: 0.8,
@@ -137,12 +137,20 @@ class _TutorialOverlayState extends State<TutorialOverlay> {
                     ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 9),
+              LinearProgressIndicator(
+                value: (_coach.currentIndex + 1) / total,
+                color: StudioColors.teal,
+                backgroundColor: StudioColors.border,
+                minHeight: 3,
+              ),
+              const SizedBox(height: 9),
               Text(
                 step.title,
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 15,
+                  fontSize: 19,
+                  fontFamily: 'PlexCondensed',
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -151,7 +159,7 @@ class _TutorialOverlayState extends State<TutorialOverlay> {
                 step.body,
                 style: const TextStyle(
                   color: StudioColors.textPrimary,
-                  fontSize: 12,
+                  fontSize: 13,
                   height: 1.45,
                 ),
               ),
@@ -180,13 +188,20 @@ class _TutorialOverlayState extends State<TutorialOverlay> {
               const SizedBox(height: 6),
               Row(
                 children: [
-                  TextButton(onPressed: _coach.skip, child: const Text('Skip tutorial')),
+                  TextButton(
+                    style: TextButton.styleFrom(foregroundColor: StudioColors.textMuted),
+                    onPressed: _coach.skip,
+                    child: const Text('Skip tutorial'),
+                  ),
                   const Spacer(),
                   FilledButton(
                     onPressed: _coach.next,
                     style: FilledButton.styleFrom(
+                      foregroundColor: step.isManual
+                          ? StudioColors.sunken
+                          : StudioColors.textPrimary,
                       backgroundColor: step.isManual
-                          ? StudioColors.violet
+                          ? StudioColors.teal
                           : StudioColors.surfaceAlt,
                     ),
                     child: Text(
