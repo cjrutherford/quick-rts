@@ -575,17 +575,19 @@ impl GameState {
         }
 
         let _ = self.world.remove_one::<crate::game::Extractor>(collector);
-        let from = self.world.get::<&Unit>(collector).ok().map(|u| u.position);
-        let to = self.world.get::<&Unit>(node).ok().map(|u| u.position);
-        if let Ok(mut g) = self.world.get::<&mut Gatherer>(collector) {
-            g.target_mine = Some(node);
-            g.harvest_cooldown = 0.0;
-        }
-        if let (Some(from), Some(to)) = (from, to)
-            && let Some(path) = self.find_path(from, to)
-        {
-            let _ = self.world.insert_one(collector, crate::game::Path(path));
-        }
+        // Movement and Stop cancel a gathering assignment. A new order must
+        // restore it, even if the worker is still carrying a previous load.
+        let _ = self.world.remove_one::<crate::game::FlowTarget>(collector);
+        let _ = self.world.remove_one::<crate::game::Path>(collector);
+        let _ = self.world.remove_one::<crate::game::RouteGoal>(collector);
+        let _ = self.world.insert_one(
+            collector,
+            Gatherer {
+                target_mine: Some(node),
+                harvest_cooldown: 0.0,
+            },
+        );
+        // tick_harvest routes loaded workers home before visiting the new node.
         Ok(())
     }
 
@@ -889,7 +891,7 @@ impl GameState {
                             // Cooldown resets because mining rate is limited by
                             // the round trip, not by a timer at the face: one
                             // load per visit, then walk home.
-                            gatherer_updates.push((id, None, 0.0));
+                            gatherer_updates.push((id, target_mine, 0.0));
                         }
                         Some(rp) => {
                             if self.needs_route(id, rp)
@@ -911,7 +913,7 @@ impl GameState {
                                     delivery_target: None,
                                 },
                             ));
-                            gatherer_updates.push((id, None, 0.0));
+                            gatherer_updates.push((id, target_mine, 0.0));
                         }
                     }
                     continue;

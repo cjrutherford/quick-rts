@@ -35,7 +35,7 @@ enum TutorialEvent {
   /// F2.
   hold,
 
-  /// Right-click on a gold mine / aether rift with Harvesters selected.
+  /// Order a Harvester to gather gold or a Refinery to extract Aether.
   gather,
 
   /// A structure was placed from the BUILD panel.
@@ -274,10 +274,10 @@ class TutorialCoach extends ChangeNotifier {
       id: 'gather',
       title: 'Gather resources',
       body:
-          'Select your Harvesters, then right-click a gold mine or aether '
-          'rift. Gold and Aether are shown at the top of the screen. Idle '
-          'Harvesters also repair damaged buildings nearby.',
-      chips: [TutorialChip('Right-click mine/rift', 'gather')],
+          'Select a Harvester and right-click a gold deposit. It keeps hauling '
+          'gold to a Refinery until the deposit runs out or you give another '
+          'order. For Aether, select a nearby Refinery and right-click the rift.',
+      chips: [TutorialChip('Right-click gold', 'gather')],
       completesOn: {TutorialEvent.gather},
     ),
     TutorialStep(
@@ -297,9 +297,9 @@ class TutorialCoach extends ChangeNotifier {
       id: 'train',
       title: 'Train a unit',
       body:
-          'Left-click a production building to select it; Train buttons appear '
-          'in the right-hand rail. Press one to queue a unit. Watch the supply '
-          'counter (SUP) at the top.',
+          'Select Headquarters to train Harvesters or a Barracks for troops. '
+          'Under Recruit Units on the right, press Train to queue a unit. '
+          'Check your gold, Aether and available supply.',
       chips: [
         TutorialChip('Left-click building', 'select'),
         TutorialChip('Train button', 'queue unit'),

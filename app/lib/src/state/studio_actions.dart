@@ -161,6 +161,15 @@ extension StudioCommands on StudioController {
     if (selectedUnits.any((u) => u.alliance == 0)) {
       tutorial.observe(TutorialEvent.select);
     }
+    if (isPlaying &&
+        !isGameMode &&
+        buildings.any(
+          (b) =>
+              selectedUnits.any((u) => u.id == b.entityBits) &&
+              productionOptionsForDef(b.defId).isNotEmpty,
+        )) {
+      setRightPanelTab(1);
+    }
     playSelectionFeedback();
     log('Selected at (${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)})');
   }
@@ -685,7 +694,9 @@ extension StudioCommands on StudioController {
     const reach2 = 0.07 * 0.07;
     bool near(UnitBridge u) => (u.x - x) * (u.x - x) + (u.y - y) * (u.y - y) <= reach2;
     final hasWorker = selected.any((u) => u.defId.contains('worker'));
-    if (hasWorker && units.any((u) => (u.alliance == 3 || u.alliance == 4) && near(u))) {
+    final hasRefinery = selected.any((u) => u.defId == 'vanguard_refinery');
+    if ((hasWorker && units.any((u) => u.alliance == 3 && near(u))) ||
+        (hasRefinery && units.any((u) => u.alliance == 4 && near(u)))) {
       return TutorialEvent.gather;
     }
     if (units.any((u) => (u.alliance == 1 || u.alliance == 2) && near(u))) {

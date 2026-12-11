@@ -524,20 +524,28 @@ fn an_attached_refinery_banks_aether_without_a_trip_home() {
 }
 
 #[test]
-fn a_worker_on_gold_still_carries_its_hold_home() {
-    let (mut g, mine, _, worker, refinery) = resource_scene();
-    g.order_collect(worker, mine).expect("assign");
+fn one_right_click_repeats_deliveries_until_another_order() {
+    let (mut g, mine, _, worker, _) = resource_scene();
+    g.world.insert_one(worker, native::game::Selected).unwrap();
     let before = g.player_gold;
+    assert_eq!(g.order_attack_target(0.0, 0.4), 1);
     for _ in 0..2400 {
         g.tick();
+        if g.player_gold >= before + 2 * native::economy::CARGO_CAPACITY {
+            break;
+        }
     }
-    assert!(
-        g.player_gold > before,
-        "gold should arrive by delivery, {} -> {}",
-        before,
-        g.player_gold
-    );
-    let _ = refinery;
+    assert_eq!(g.player_gold, before + 2 * native::economy::CARGO_CAPACITY);
+    assert_eq!(g.collectors_on(mine), 1);
+
+    g.order_attack_target(-0.6, 0.0);
+    assert_eq!(g.collectors_on(mine), 0);
+    assert_eq!(g.order_attack_target(0.0, 0.4), 1);
+    assert_eq!(g.collectors_on(mine), 1);
+    g.order_stop();
+    assert_eq!(g.collectors_on(mine), 0);
+    assert_eq!(g.order_attack_target(0.0, 0.4), 1);
+    assert_eq!(g.collectors_on(mine), 1);
 }
 
 #[test]

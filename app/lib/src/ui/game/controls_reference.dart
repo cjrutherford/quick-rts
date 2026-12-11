@@ -54,7 +54,8 @@ const List<ControlGroup> controlGroups = [
   ControlGroup('Orders', [
     ControlEntry(['Right-click ground'], 'Move'),
     ControlEntry(['Right-click enemy'], 'Attack'),
-    ControlEntry(['Right-click mine / rift'], 'Gather (Harvesters selected)'),
+    ControlEntry(['Right-click gold'], 'Harvester repeats trips to a Refinery'),
+    ControlEntry(['Right-click rift'], 'Extract Aether with a nearby Refinery'),
     ControlEntry(['F3', '+ left-click'], 'Attack-move', bound: LogicalKeyboardKey.f3),
     ControlEntry(['F1'], 'Stop', bound: LogicalKeyboardKey.f1),
     ControlEntry(['F2'], 'Hold position', bound: LogicalKeyboardKey.f2),

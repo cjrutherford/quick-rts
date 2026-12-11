@@ -2209,7 +2209,7 @@ impl GameState {
             let _ = self.world.remove_one::<Path>(id);
             let _ = self.world.remove_one::<FlowTarget>(id);
             let _ = self.world.remove_one::<Gatherer>(id);
-            let _ = self.world.remove_one::<crate::economy::Cargo>(id);
+            // Cargo also identifies workers that can accept future collect orders.
             let _ = self.world.insert_one(id, UnitStance(Stance::Idle));
         }
         if n > 0 {

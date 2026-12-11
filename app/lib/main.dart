@@ -38,6 +38,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     if (kIsWeb) {
+      await BrowserContextMenu.disableContextMenu();
       await initWebEngine().timeout(_engineInitTimeout);
     } else {
       await RustLib.init(forceSameCodegenVersion: false).timeout(_engineInitTimeout);
