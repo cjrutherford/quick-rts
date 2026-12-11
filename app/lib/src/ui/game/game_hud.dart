@@ -40,18 +40,19 @@ class GameHud extends StatelessWidget {
       height: 48,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: const BoxDecoration(
-        color: Color(0xFF111115),
+        color: StudioColors.panel,
         border: Border(bottom: BorderSide(color: StudioColors.border)),
       ),
       child: Row(
         children: [
-          const Icon(Icons.shield, color: StudioColors.emerald, size: 18),
+          const Icon(Icons.shield_outlined, color: StudioColors.teal, size: 18),
           const SizedBox(width: 8),
           Text(
             title.toUpperCase(),
             style: const TextStyle(
               fontWeight: FontWeight.bold,
-              fontSize: 12,
+              fontSize: 15,
+              fontFamily: 'PlexCondensed',
               color: Colors.white,
               letterSpacing: 0.8,
             ),

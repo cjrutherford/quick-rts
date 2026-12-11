@@ -54,6 +54,7 @@ class StudioController extends ChangeNotifier {
   /// Chooses text barks for order and selection cues (presentation only).
   final BarkPicker barks = BarkPicker();
   String? _barkText;
+  bool get showingUnitReply => _barkShownAt != null && missionMessage == _barkText;
   DateTime? _barkShownAt;
   static const Duration _barkLifetime = Duration(seconds: 4);
 
