@@ -462,10 +462,15 @@ async function main() {
       for (let i = 0; i < 5400; i++) E.updateGame();
       out.goldAfter = E.getPlayerGold();
 
-      const hq = buildings.find(b => b.defId === 'vanguard_headquarters');
-      const refinery = buildings.find(b => b.defId === 'vanguard_refinery');
+      // The undefended camp can lose buildings during the gathering run.
+      // Test production against a fresh base with its own live entity handles.
+      E.loadCampaignMission(0);
+      const base = JSON.parse(E.getBuildingsJson());
+      const hq = base.find(b => b.defId === 'vanguard_headquarters');
+      const refinery = base.find(b => b.defId === 'vanguard_refinery');
+      const beforeQueue = E.getPlayerGold();
       out.queueRefusal = hq ? E.queueProduction(hq.entityBits, 'vanguard_worker') : 'no hq';
-      out.chargedUpFront = E.getPlayerGold() === out.goldAfter - 50;
+      out.chargedUpFront = E.getPlayerGold() === beforeQueue - 50;
       out.refineryRefusal = refinery
         ? E.queueProduction(refinery.entityBits, 'vanguard_infantry')
         : 'no refinery';
@@ -815,6 +820,10 @@ async function main() {
     //
     // The campaign list is read from data, so this also proves the browser can
     // see the same missions the engine does.
+    const ironPass = JSON.parse(readFileSync(
+      join(REPO, 'native/content/missions/mission_1.json'), 'utf8',
+    ));
+    const firstWave = ironPass.triggers.find(t => t.action === 'spawn_wave');
     const campaign = await evaluate(`(() => {
       const E = window.__quickRtsEngine;
       const list = JSON.parse(E.getMissionListJson());
@@ -829,10 +838,10 @@ async function main() {
       // A wave announcement should surface from a trigger, consumed once.
       out.message = E.takeMissionMessage();
 
-      // Reaching wave 1 (t=30s) must actually add hostiles.
+      // Advance from the first second to just after the first wave.
       const before = JSON.parse(E.getUnitListJson())
         .filter(u => u.alliance === 1).length;
-      for (let i = 0; i < 60 * 31; i++) E.updateGame();
+      for (let i = 0; i < 60 * ${firstWave.at_second}; i++) E.updateGame();
       const after = JSON.parse(E.getUnitListJson())
         .filter(u => u.alliance === 1).length;
       out.hostilesBeforeWave = before;
@@ -890,9 +899,9 @@ async function main() {
       () => `wave did not spawn: ${campaign.hostilesBeforeWave} -> ${campaign.hostilesAfterWave}`,
     );
     expect(
-      campaign.waveMessage.includes('Wave'),
+      !!firstWave.label && campaign.waveMessage === firstWave.label,
       `the wave announces itself ("${campaign.waveMessage}")`,
-      () => `wave message was "${campaign.waveMessage}"`,
+      () => `expected "${firstWave.label}", got "${campaign.waveMessage}"`,
     );
     expect(
       campaign.allLoad.length === campaign.count &&
