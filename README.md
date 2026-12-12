@@ -225,7 +225,7 @@ player's economy. Adding a campaign means adding a file.
   "objectives": [
     { "type": "hold_zone", "label": "Hold the Iron Pass",
       "zone": { "x0": -0.5, "y0": -0.1, "x1": 0.5, "y1": 0.35 },
-      "seconds": 150 }
+      "required": 3, "seconds": 150 }
   ],
   "triggers": [
     { "action": "spawn_wave", "at_second": 30, "label": "Wave 1",
@@ -235,12 +235,21 @@ player's economy. Adding a campaign means adding a file.
 }
 ```
 
-Objective types: `eliminate`, `hold_zone`, `survive`, `reach`. Victory is
-whatever the mission says it is — "kill everything" is only the fallback for
-free play outside a mission.
+Missions support `eliminate`, `hold_zone`, `survive`, `reach`, `escort` and `spend`.
+Hold timers reset when fewer than the required number of mobile allies remain
+in the area. Losing a convoy before delivery ends the mission. Elimination
+requires defeating scheduled reinforcements belonging to the target factions.
 
 **Play Campaign** opens the briefing, which names the objective before you start.
 During play the objective and any wave announcements are shown over the field.
+The voice button beside the sound effects control mutes spoken orders, radio
+messages and unit replies. Turning it back on repeats active orders. The
+[bundled voice cast](tools/voices/README.md) plays in the browser and through
+`ffplay` on desktop. Custom lines use browser speech synthesis, `spd-say` on
+Linux or `say` on macOS.
+
+Run `cargo test --release --manifest-path native/Cargo.toml --test campaign_orders -- --nocapture`
+to replay the [ten mission balance checks](docs/reports/campaign-playtest.md).
 
 - `/app`: Flutter source code, C++ Linux runner, and Dart bridge definitions.
 - `/native`: Rust source code, WGPU renderer, ECS simulation, and pathfinding logic.

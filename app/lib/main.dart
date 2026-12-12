@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'src/rust/bridge.dart/frb_generated.dart' show RustLib;
@@ -36,6 +36,31 @@ const Duration _engineInitTimeout = Duration(seconds: 30);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS)) {
+    runApp(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: buildStudioTheme(),
+        home: const Scaffold(
+          body: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.all(28),
+                child: Text(
+                  'Quick-RTS requires a computer with a keyboard and mouse. '
+                  'Open the campaign or studio on desktop to continue.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return;
+  }
   try {
     if (kIsWeb) {
       await BrowserContextMenu.disableContextMenu();
@@ -185,12 +210,6 @@ class StudioView extends StatefulWidget {
 }
 
 class _StudioViewState extends State<StudioView> {
-  /// Physical key codes currently held for camera panning.
-  final Set<int> _heldKeys = <int>{};
-
-  /// Repeats camera pan while a key is held.
-  Timer? _panRepeats;
-
   late final StudioController _controller;
 
   @override
@@ -202,55 +221,13 @@ class _StudioViewState extends State<StudioView> {
 
   @override
   void dispose() {
-    _panRepeats?.cancel();
     _controller.releaseAllCameraKeys();
     _controller.dispose();
     super.dispose();
   }
 
-  /// Camera pan repeats while a key is held, the way a game camera is expected
-  /// to behave. Releasing the key stops it; losing focus releases everything, so
-  /// a held key cannot leave the camera drifting after an alt-tab.
-  void _syncCameraKeys() {
-    final pressed = HardwareKeyboard.instance.logicalKeysPressed;
-    for (final code in _heldKeys.toList()) {
-      final logical = _codeToLogical(code);
-      if (logical != null && !pressed.contains(logical)) {
-        _controller.releaseCameraKey(code);
-        _heldKeys.remove(code);
-      }
-    }
-    if (_heldKeys.isEmpty) {
-      _panRepeats?.cancel();
-      _panRepeats = null;
-    }
-  }
-
-  static LogicalKeyboardKey? _codeToLogical(int code) => switch (code) {
-    87 => LogicalKeyboardKey.keyW,
-    83 => LogicalKeyboardKey.keyS,
-    65 => LogicalKeyboardKey.keyA,
-    68 => LogicalKeyboardKey.keyD,
-    38 => LogicalKeyboardKey.arrowUp,
-    40 => LogicalKeyboardKey.arrowDown,
-    37 => LogicalKeyboardKey.arrowLeft,
-    39 => LogicalKeyboardKey.arrowRight,
-    _ => null,
-  };
-
-  /// Pans one frame's worth now, then keeps panning while the key stays down.
-  void _onPanIntent(_PanIntent intent) {
-    _controller.holdCameraKey(intent.code);
-    _heldKeys.add(intent.code);
-    _panRepeats?.cancel();
-    _panRepeats = Timer.periodic(const Duration(milliseconds: 33), (_) {
-      if (mounted) _controller.applyHeldCameraPan();
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
-    _syncCameraKeys();
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) {
@@ -278,15 +255,8 @@ class _StudioViewState extends State<StudioView> {
             // not be able to trap the pointer.
             shortcuts: <ShortcutActivator, Intent>{
               const SingleActivator(LogicalKeyboardKey.escape): _CancelPlacementIntent(),
-              // Camera pan, by physical key code so it works regardless of layout.
-              const SingleActivator(LogicalKeyboardKey.keyW): _PanIntent(87),
-              const SingleActivator(LogicalKeyboardKey.keyS): _PanIntent(83),
-              const SingleActivator(LogicalKeyboardKey.keyA): _PanIntent(65),
-              const SingleActivator(LogicalKeyboardKey.keyD): _PanIntent(68),
-              const SingleActivator(LogicalKeyboardKey.arrowUp): _PanIntent(38),
-              const SingleActivator(LogicalKeyboardKey.arrowDown): _PanIntent(40),
-              const SingleActivator(LogicalKeyboardKey.arrowLeft): _PanIntent(37),
-              const SingleActivator(LogicalKeyboardKey.arrowRight): _PanIntent(39),
+              for (final key in CanvasView.cameraKeys.entries)
+                SingleActivator(key.key): _PanIntent(key.value),
               // Commands, on the function row so nothing collides with WASD pan.
               // These must match the keys printed on the command card; a card that
               // advertises a shortcut which does nothing is worse than no card.
@@ -302,7 +272,8 @@ class _StudioViewState extends State<StudioView> {
               const SingleActivator(LogicalKeyboardKey.keyY, control: true):
                   _RedoIntent(),
               const SingleActivator(LogicalKeyboardKey.delete): _DeleteSelectedIntent(),
-              const SingleActivator(LogicalKeyboardKey.space): _AlertJumpIntent(),
+              const SingleActivator(LogicalKeyboardKey.space, includeRepeats: false):
+                  _AlertJumpIntent(),
               // Classic RTS Control Groups: Ctrl+1..9 assigns, 1..9 recalls
               // (double-tap centers camera on the squad).
               for (var i = 0; i < 9; i++) ...{
@@ -342,7 +313,7 @@ class _StudioViewState extends State<StudioView> {
                 ),
                 _PanIntent: CallbackAction<_PanIntent>(
                   onInvoke: (intent) {
-                    _onPanIntent(intent);
+                    _controller.holdCameraKey(intent.code);
                     return null;
                   },
                 ),
@@ -379,7 +350,7 @@ class _StudioViewState extends State<StudioView> {
                 _AlertJumpIntent: CallbackAction<_AlertJumpIntent>(
                   onInvoke: (_) {
                     if (_controller.isGameMode && _controller.lastAlert != null) {
-                      _controller.jumpToLastAlert();
+                      _controller.alertJumpPending = true;
                     }
                     return null;
                   },

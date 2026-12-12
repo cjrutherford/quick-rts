@@ -135,7 +135,9 @@ fn mission_1_is_won_by_holding_the_pass_with_a_trained_army() {
         "the mission was won by spending, not by waiting"
     );
 
-    // Now satisfy the hold.
+    // Start the hold clock at entry, after production time has elapsed.
+    place_all(&mut g, -0.2, 0.1);
+    g.evaluate_objectives();
     for _ in 0..ticks(150.0) {
         place_all(&mut g, -0.2, 0.1);
         sustain(&mut g);
@@ -366,4 +368,55 @@ fn a_spend_objective_counts_refunds_back() {
         spent_after_partial > 0 && spent_after_partial < 50,
         "a partly built unit should count what was really spent, got {spent_after_partial}"
     );
+}
+
+/// Use only the opening treasury and orders available from the campaign UI.
+/// No teleporting the base, moving buildings into the zone, or restoring HP.
+/// Allow time to read the opening orders, then compare two defenses that
+/// differ only in whether they keep reinforcing past the first minute.
+fn defend_iron_pass(reinforce_until: usize) -> GameStatus {
+    let mut g = ready("mission_1_siege_of_iron_pass");
+    for _ in 0..ticks(25.0) {
+        g.tick();
+    }
+    let hq = player_buildings(&g)
+        .into_iter()
+        .find(|id| {
+            g.world
+                .get::<&native::economy::Building>(*id)
+                .unwrap()
+                .def_id
+                == "vanguard_headquarters"
+        })
+        .unwrap();
+    assert!(g.set_rally_point(hq, -0.2, 0.1).is_accepted());
+    g.select_area(-0.65, -0.8, -0.44, -0.6);
+    assert_eq!(g.order_attack_target(-0.18, -0.58), 3);
+    // Send the Commander with the four infantry to cover both flanks.
+    g.select_area(-0.57, -0.45, -0.31, -0.26);
+    assert_eq!(g.order_attack_target(-0.2, 0.1), 5);
+    assert!(
+        g.place_structure("vanguard_supply_depot", -0.28, -0.32)
+            .is_accepted()
+    );
+    for tick in ticks(25.0)..ticks(190.0) {
+        if tick < reinforce_until && tick % 360 == 0 {
+            let _ = g.queue_production(hq, "vanguard_infantry");
+        }
+        g.tick();
+        if g.check_game_status() != GameStatus::Playing {
+            break;
+        }
+    }
+    g.check_game_status()
+}
+
+#[test]
+fn iron_pass_can_be_won_by_moving_and_rallying_reinforcements() {
+    assert_eq!(defend_iron_pass(ticks(190.0)), GameStatus::Victory);
+}
+
+#[test]
+fn iron_pass_flanks_punish_stopping_production_after_the_opening() {
+    assert_ne!(defend_iron_pass(ticks(60.0)), GameStatus::Victory);
 }

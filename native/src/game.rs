@@ -723,7 +723,7 @@ impl GameState {
             }
         }
 
-        if player_count == 0 {
+        if player_count == 0 || self.mission.as_ref().is_some_and(|m| m.convoy_lost) {
             return GameStatus::Defeat;
         }
 
@@ -1400,12 +1400,7 @@ impl GameState {
     ) -> hecs::Entity {
         let def = crate::content::content().require(def_id).clone();
 
-        let alliance: u8 = match def.faction {
-            crate::content::FactionId::Vanguard => 0,
-            crate::content::FactionId::CrimsonSwarm => 1,
-            crate::content::FactionId::ObsidianOrder => 2,
-            crate::content::FactionId::Neutral => 3,
-        };
+        let alliance = def.faction.alliance();
 
         let default_facing = if alliance == 1 || alliance == 2 {
             std::f32::consts::PI
@@ -1729,21 +1724,18 @@ impl GameState {
         self.invalidate_flow_fields();
     }
 
-    /// Drop every cached flow field.
-    ///
-    /// Routes were solved against the walkability that existed when they were
-    /// built. After a structure appears or dies those routes are stale, and a
-    /// unit following one walks into a wall. Dropping them costs one re-solve
-    /// per ordered unit and is always correct.
+    /// Rebuild each shared field once. Dropping the component also dropped the
+    /// player's order whenever a building was placed or destroyed.
     pub fn invalidate_flow_fields(&mut self) {
-        let cached: Vec<hecs::Entity> = self
-            .world
-            .query::<&FlowTarget>()
-            .iter()
-            .map(|(id, _)| id)
-            .collect();
-        for id in cached {
-            let _ = self.world.remove_one::<FlowTarget>(id);
+        let mut fields = std::collections::HashMap::new();
+        for (_, target) in self.world.query::<&mut FlowTarget>().iter() {
+            let grid = target.0.target_grid;
+            let goal = target.0.target_world;
+            let field = fields
+                .entry(grid)
+                .or_insert_with(|| FlowField::new(grid, goal, &self.map));
+            target.0 = field.clone();
+            target.0.target_world = goal;
         }
     }
 
@@ -1999,7 +1991,7 @@ impl GameState {
     /// not move -- every structure has `speed: 0.0` -- but it would carry a
     /// `Gatherer` and a `Path` it can never complete, forever, and the player
     /// would have no reason to know it was selected.
-    fn is_mobile(&self, id: hecs::Entity) -> bool {
+    pub(crate) fn is_mobile(&self, id: hecs::Entity) -> bool {
         self.world
             .get::<&DefinitionRef>(id)
             .ok()
@@ -2116,36 +2108,25 @@ impl GameState {
         // structure has `speed: 0.0`, so a `Path` handed to a refinery is one it
         // can never complete and never clear, leaving permanent order state on a
         // building the player has no reason to think they selected.
-        let mut to_update = Vec::new();
-        for (id, (unit, _)) in self.world.query::<(&Unit, &Selected)>().iter() {
-            if !self.is_mobile(id) {
-                continue;
-            }
-            to_update.push((id, unit.position));
+        let movers: Vec<_> = self
+            .world
+            .query::<&Selected>()
+            .iter()
+            .map(|(id, _)| id)
+            .filter(|&id| self.is_mobile(id))
+            .collect();
+        if movers.is_empty() {
+            return;
         }
-
-        // Check if clicked near a Gold Mine (alliance == 2)
-        let click_pos = Vec3::new(target_x, target_y, 0.0);
-        let mut clicked_mine = None;
-        for (mine_id, (unit, _)) in self.world.query::<(&Unit, &ResourceNode)>().iter() {
-            let dist = (unit.position - click_pos).length();
-            if dist < 0.15 {
-                clicked_mine = Some(mine_id);
-                break;
-            }
+        let target_world = Vec3::new(target_x.clamp(-1.0, 1.0), target_y.clamp(-1.0, 1.0), 0.0);
+        if let Some(node) = self.node_at(target_world)
+            && movers
+                .iter()
+                .any(|id| self.world.get::<&crate::economy::Cargo>(*id).is_ok())
+        {
+            self.order_selected_collect(node);
+            return;
         }
-
-        let mine_pos = if let Some(mine_entity) = clicked_mine {
-            if let Ok(mine_unit) = self.world.get::<&Unit>(mine_entity) {
-                Some(mine_unit.position)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        let target_world = Vec3::new(target_x, target_y, 0.0);
         let target_grid_pos = self.world_to_grid(target_world);
         let target_grid = (
             target_grid_pos.0.clamp(0, MAP_SIZE as i32 - 1) as usize,
@@ -2154,46 +2135,16 @@ impl GameState {
 
         let shared_flow_field = FlowField::new(target_grid, target_world, &self.map);
 
-        let had_movers = !to_update.is_empty();
-        let mover_ids: Vec<hecs::Entity> = to_update.iter().map(|(id, _)| *id).collect();
-        for (id, start_pos) in to_update {
+        for &id in &movers {
             let _ = self.world.remove_one::<Path>(id);
-
-            if let Some(mine_entity) = clicked_mine {
-                let _ = self.world.insert_one(
-                    id,
-                    Gatherer {
-                        target_mine: Some(mine_entity),
-                        harvest_cooldown: 0.0,
-                    },
-                );
-                if let Some(pos) = mine_pos
-                    && let Some(path) = self.find_path(start_pos, pos)
-                {
-                    let _ = self.world.insert_one(id, Path(path));
-                }
-            } else {
-                let _ = self.world.remove_one::<Gatherer>(id);
-                let _ = self
-                    .world
-                    .insert_one(id, FlowTarget(shared_flow_field.clone()));
-            }
+            let _ = self.world.remove_one::<Gatherer>(id);
+            let _ = self.world.insert_one(id, UnitStance(Stance::Idle));
+            let _ = self
+                .world
+                .insert_one(id, FlowTarget(shared_flow_field.clone()));
         }
-        if had_movers {
-            let ping_pos = mine_pos.unwrap_or(target_world);
-            let ping_color = if clicked_mine.is_some() {
-                [1.0, 0.85, 0.25]
-            } else {
-                [0.25, 0.96, 0.72]
-            };
-            self.push_order_ping(ping_pos, ping_color);
-            let kind = if clicked_mine.is_some() {
-                "order_gather"
-            } else {
-                "order_move"
-            };
-            self.push_order_audio(kind, mover_ids);
-        }
+        self.push_order_ping(target_world, [0.25, 0.96, 0.72]);
+        self.push_order_audio("order_move", movers);
     }
 
     /// Cancel every order on the selected units.
@@ -2278,7 +2229,7 @@ impl GameState {
                 continue;
             }
             let d = (unit.position - click).length();
-            if d < 0.2 && hostile.map(|(_, hd)| d < hd).unwrap_or(true) {
+            if d < 0.065 && hostile.map(|(_, hd)| d < hd).unwrap_or(true) {
                 hostile = Some((id, d));
             }
         }
@@ -2287,7 +2238,18 @@ impl GameState {
         // not a move. Checked before the hostile branch so a vent standing beside
         // an enemy still reads as the vent.
         if let Some(node) = self.node_at(click) {
-            return self.order_selected_collect(node);
+            let ordered = self.order_selected_collect(node);
+            if ordered > 0
+                || self
+                    .world
+                    .query::<(&Selected, &crate::economy::Cargo)>()
+                    .iter()
+                    .next()
+                    .is_some()
+            {
+                return ordered;
+            }
+            // Soldiers can still move to a deposit even though they cannot mine.
         }
 
         match hostile {
@@ -2314,7 +2276,9 @@ impl GameState {
         self.world
             .query::<(&Unit, &crate::game::ResourceNode)>()
             .iter()
-            .find(|(_, (u, _))| (u.position - at).length() < 0.2)
+            .map(|(id, (u, _))| (id, u.position.distance_squared(at)))
+            .filter(|(_, distance)| *distance <= 0.065 * 0.065)
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
             .map(|(id, _)| id)
     }
 

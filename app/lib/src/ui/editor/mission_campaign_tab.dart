@@ -809,6 +809,12 @@ class _ObjectiveCard extends StatelessWidget {
             _numRow('Duration (s)', objective.seconds, (v) {
               controller.updateMissionDraft(() => objective.seconds = v.clamp(1, 3600));
             }),
+          if (objective.type == 'hold_zone' || objective.type == 'reach')
+            _numRow('Units required', objective.requiredCount.toDouble(), (v) {
+              controller.updateMissionDraft(
+                () => objective.requiredCount = v.round().clamp(1, 200),
+              );
+            }),
           if (objective.type == 'hold_zone')
             Row(
               children: [

@@ -17,6 +17,7 @@
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="Quick-RTS — Cross-Platform RTS Designer Studio & Campaign Engine">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -25,20 +26,57 @@
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
-  <link rel="icon" type="image/png" href="favicon.png"/>
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <meta name="theme-color" content="#0b0e14" />
 
   <title>Quick-RTS</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    .touch-only {margin:0;background:#0b0e14;color:#edf5ff;font:16px/1.55 system-ui}
+    #desktop {max-width:26rem;margin:auto;padding:clamp(24px,12vh,96px) 24px 24px}
+    #desktop .brand {color:#68f5ce;letter-spacing:.15em;font-weight:800;font-size:13px}
+    #desktop h1 {font-size:clamp(26px,7vw,36px);line-height:1.1;margin:24px 0 12px}
+    #desktop p {color:#b4c4d9;overflow-wrap:anywhere}
+    #desktop button {margin-top:10px;border:0;border-radius:8px;padding:14px 20px;
+        font:inherit;font-weight:700;background:#68f5ce;color:#091728}
+  </style>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
-
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
-  <script src="flutter_bootstrap.js" async></script>
+  <main id="desktop" hidden>
+    <img src="favicon.svg" alt="" width="64" height="64">
+    <p class="brand">QUICK-RTS</p>
+    <h1>Open on a computer</h1>
+    <p>The campaign and studio need a keyboard and mouse. Use right-click to give orders and the scroll wheel to zoom.</p>
+    <button type="button">Copy link for desktop</button>
+    <p role="status"></p>
+  </main>
+  <script>
+    // Test input capabilities before downloading Flutter and the game engine.
+    // A touchscreen laptop with a mouse or trackpad still has a fine pointer.
+    if (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches) {
+      const panel = document.getElementById('desktop');
+      panel.hidden = false;
+      document.body.classList.add('touch-only');
+      panel.querySelector('button').onclick = async () => {
+        const status = panel.querySelector('[role=status]');
+        try {
+          await navigator.clipboard.writeText(location.href);
+          status.textContent = 'Link copied. Send it to your computer to continue.';
+        } catch {
+          status.textContent = 'Copy this address: ' + location.href;
+        }
+      };
+    } else {
+      document.getElementById('desktop').remove();
+      // Reserve middle-drag for the battlefield instead of browser autoscroll.
+      document.addEventListener('mousedown', (event) => {
+        if (event.button === 1 && event.target.closest?.('flutter-view')) event.preventDefault();
+      }, true);
+      const bootstrap = document.createElement('script');
+      bootstrap.src = 'flutter_bootstrap.js';
+      document.body.append(bootstrap);
+    }
+  </script>
 </body>
 </html>

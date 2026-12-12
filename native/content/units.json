@@ -28,10 +28,10 @@
       "immobile": false,
       "barks": {
         "move": [
-          "Moving out.",
-          "On my way.",
-          "Copy that, relocating.",
-          "Rolling."
+          "Lead the way.",
+          "With me, Vanguard.",
+          "On my mark.",
+          "Advancing."
         ],
         "attack": [
           "Weapons hot!",
@@ -208,10 +208,10 @@
       "immobile": false,
       "barks": {
         "move": [
-          "Moving out.",
-          "On my way.",
-          "Copy that, relocating.",
-          "Rolling."
+          "Taking the trail.",
+          "Eyes ahead.",
+          "On the double.",
+          "Scouting ahead."
         ],
         "attack": [
           "Weapons hot!",
@@ -266,10 +266,10 @@
       "immobile": false,
       "barks": {
         "move": [
-          "Moving out.",
-          "On my way.",
-          "Copy that, relocating.",
-          "Rolling."
+          "Gear packed.",
+          "Moving the rig.",
+          "Systems green.",
+          "On the way."
         ],
         "attack": [
           "Weapons hot!",
@@ -324,10 +324,10 @@
       "immobile": false,
       "barks": {
         "move": [
-          "Moving out.",
-          "On my way.",
-          "Copy that, relocating.",
-          "Rolling."
+          "Tracks rolling.",
+          "Engines up.",
+          "Armor advancing.",
+          "Rolling out."
         ],
         "attack": [
           "Weapons hot!",
@@ -382,10 +382,10 @@
       "immobile": false,
       "barks": {
         "move": [
-          "Moving out.",
-          "On my way.",
-          "Copy that, relocating.",
-          "Rolling."
+          "By the dawn.",
+          "I go with you.",
+          "Light the way.",
+          "To the front."
         ],
         "attack": [
           "Weapons hot!",

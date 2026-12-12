@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <meta name="theme-color" content="#0b0e14" />
   <title>Quick-RTS — Cross-Platform RTS Designer Studio &amp; Campaign Engine</title>
   <meta name="description" content="Design your own real-time strategy campaigns, custom units, and multi-biome battlefields — then publish and play on Linux, Windows, macOS, and WebGPU." />
   <style>
@@ -53,13 +56,6 @@
       font-weight: 800;
       letter-spacing: 0.08em;
       font-size: 15px;
-    }
-    .brand-dot {
-      width: 11px;
-      height: 11px;
-      border-radius: 3px;
-      background: linear-gradient(135deg, var(--emerald), var(--cyan));
-      box-shadow: 0 0 12px rgba(52, 211, 153, 0.7);
     }
     .nav-links {
       display: flex;
@@ -275,13 +271,22 @@
       justify-content: space-between;
       gap: 12px;
     }
+    @media (max-width: 680px) {
+      .container { padding-inline: 16px; }
+      .nav { height: auto; flex-wrap: wrap; padding-block: 12px; gap: 10px; }
+      .nav-links { flex-wrap: wrap; gap: 6px 14px; }
+      .hero { padding: 36px 0; }
+      .grid-3 { grid-template-columns: 1fr; }
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .stat { padding: 10px 4px; }
+    }
   </style>
 </head>
 <body>
   <header>
     <div class="container nav">
       <div class="brand">
-        <span class="brand-dot"></span>
+        <img src="favicon.svg" width="36" height="36" alt="" />
         QUICK-RTS
       </div>
       <nav class="nav-links">
@@ -476,6 +481,13 @@
   <script>
     (async function checkGraphics() {
       const el = document.getElementById('webgpu-status');
+      if (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches) {
+        el.textContent = 'Play and design on a computer with a keyboard and mouse. Choose a link to copy it for desktop.';
+        for (const link of document.querySelectorAll('a[href="./play/"], a[href="./studio/"]')) {
+          link.textContent = link.pathname.endsWith('/play/') ? 'Get campaign link' : 'Get studio link';
+        }
+        return;
+      }
       const hasWebGl2 = (() => {
         try {
           const c = document.createElement('canvas');

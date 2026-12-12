@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 
+import '../audio/mission_voice.dart';
 import '../audio/sound_engine.dart';
 import 'barks.dart';
 import '../data/authoring_models.dart';
@@ -48,11 +49,20 @@ class StudioController extends ChangeNotifier {
       isWeb = isWeb ?? kIsWeb;
 
   final GameEngine engine;
+  final missionVoice = MissionVoice();
+
+  void toggleMissionVoice() {
+    missionVoice.toggle(objectives);
+    notifyListeners();
+  }
+
   final RtsSoundEngine sound = RtsSoundEngine();
   String _lastAudioGameStatus = 'PLAYING';
 
   /// Chooses text barks for order and selection cues (presentation only).
   final BarkPicker barks = BarkPicker();
+  // A selection blip must never suppress the immediately following order.
+  final _orders = BarkPicker(cooldown: const Duration(milliseconds: 1050));
   String? _barkText;
   bool get showingUnitReply => _barkShownAt != null && missionMessage == _barkText;
   DateTime? _barkShownAt;
@@ -65,8 +75,13 @@ class StudioController extends ChangeNotifier {
     final key = barkKeyForCue(cueKind);
     if (key == null || unitId.isEmpty) return;
     final def = unitDefinitions.where((d) => d.id == unitId).firstOrNull;
-    final text = barks.pick(def, key);
+    if (def == null) return;
+    final selection = key == 'select';
+    final text = (selection ? barks : _orders).pick(def, key);
     if (text == null) return;
+    if (!selection && isGameMode && !briefingVisible && gameStatus == 'PLAYING') {
+      missionVoice.acknowledge(unitId, text.substring(def.name.length + 2));
+    }
     missionMessage = text;
     _barkText = text;
     _barkShownAt = DateTime.now();
@@ -360,8 +375,9 @@ class StudioController extends ChangeNotifier {
   /// True while an attack-move order is waiting for a destination click.
   bool armedAttackMove = false;
 
-  /// Screen-space anchor of that drag, so panning tracks the cursor 1:1.
-  ui.Offset? panAnchor;
+  /// A Space tap jumps on release. Starting a drag consumes the tap.
+  bool alertJumpPending = false;
+  final _panClock = Stopwatch()..start();
 
   /// Physical key codes for panning, mapped to world-space direction
   /// (`+Y` is north / top of screen, `+X` is east / right of screen).
@@ -696,8 +712,11 @@ class StudioController extends ChangeNotifier {
       _sceneDirty = true;
     }
 
+    final elapsed = _panClock.elapsedMicroseconds;
+    _panClock.reset();
     if (_heldCameraKeys.isNotEmpty || (isGameMode && edgePanDir != ui.Offset.zero)) {
-      await applyHeldCameraPan();
+      // Bound the first frame after a suspended browser tab.
+      await applyHeldCameraPan(elapsed.clamp(0, 50000) / Duration.microsecondsPerSecond);
     }
 
     // Construction finishing is itself a reason to draw.
@@ -778,6 +797,10 @@ class StudioController extends ChangeNotifier {
       _expireBark();
       final message = await engine.takeMissionMessage();
       if (message.isNotEmpty) missionMessage = message;
+      if (isGameMode && !briefingVisible && !_disposed) {
+        missionVoice.update(objectives, message, gameStatus);
+        if (gameStatus == 'DEFEAT') isPlaying = false;
+      }
 
       // Victory is detected here rather than pushed, because the completion
       // screen is a UI decision and the engine has no opinion about it.
@@ -986,6 +1009,7 @@ class StudioController extends ChangeNotifier {
     if (_disposed) return;
     _running = false;
     _disposed = true;
+    missionVoice.stop();
     sound.dispose();
     surface.dispose();
     project.dispose();

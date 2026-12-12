@@ -3,7 +3,7 @@
   "id": "mission_1_siege_of_iron_pass",
   "name": "Mission 1: Siege of Iron Pass",
   "summary": "Act I · Alpine Frontier — Hold the twin-cliff mountain pass against the first Crimson Swarm probes.",
-  "briefing": "CHAPTER 1 — IRON PASS FRONTIER\n\nCommander Vance, welcome to your first independent frontier command. Firebase Iron guards the only paved canyon pass linking the northern timberlands to the Vanguard heartland.\n\nMinutes ago, Scout Lyric spotted red-carapaced Crimson Swarm packs pouring down from the northeast alpine ridge. Two towering granite cliffs funnel them straight through the Iron Pass gorge.\n\nSecure the Iron Pass outpost, keep your Harvesters feeding the Refinery, and hold the canyon until the Swarm breaks.",
+  "briefing": "CHAPTER 1 — IRON PASS FRONTIER\n\nCommander Vance, welcome to your first independent frontier command. Firebase Iron guards the only paved canyon pass linking the northern timberlands to the Vanguard heartland.\n\nMinutes ago, Scout Lyric spotted red-carapaced Crimson Swarm packs pouring down from the northeast alpine ridge. Two towering granite cliffs funnel them straight through the Iron Pass gorge.\n\nSecure the Iron Pass outpost, bring your Commander forward with the infantry, and keep sending reinforcements. Watch the northwest trail and the eastern flank while you hold the pass for 150 seconds.",
   "player": {
     "gold": 400,
     "aether": 100
@@ -55,6 +55,7 @@
     },
     {
       "type": "hold_zone",
+      "required": 3,
       "label": "Hold the Iron Pass",
       "zone": {
         "x0": -0.5,
@@ -74,10 +75,20 @@
     {
       "action": "spawn_wave",
       "at_second": 30,
-      "label": "Wave 1",
+      "label": "Swarm scouts approaching from the northeast",
       "wave": {
         "spawns": [
           { "def_id": "swarm_spawnling", "x": 0.52, "y": 0.54, "count": 4, "spread": 0.16 }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 52,
+      "label": "Flank attack from the northwest",
+      "wave": {
+        "spawns": [
+          { "def_id": "swarm_spawnling", "x": -0.55, "y": 0.63, "count": 7, "spread": 0.14 }
         ]
       }
     },
@@ -89,11 +100,21 @@
     {
       "action": "spawn_wave",
       "at_second": 75,
-      "label": "Wave 2",
+      "label": "Broodlings advancing down the ridge",
       "wave": {
         "spawns": [
           { "def_id": "swarm_spawnling", "x": 0.55, "y": 0.55, "count": 5, "spread": 0.18 },
           { "def_id": "swarm_broodling", "x": 0.65, "y": 0.65, "count": 2, "spread": 0.14 }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 99,
+      "label": "Fast movers on the eastern flank",
+      "wave": {
+        "spawns": [
+          { "def_id": "swarm_mite", "x": 0.72, "y": 0.06, "count": 8, "spread": 0.14 }
         ]
       }
     },
@@ -105,12 +126,32 @@
     {
       "action": "spawn_wave",
       "at_second": 125,
-      "label": "Wave 3 -- final assault",
+      "label": "Main assault entering Iron Pass",
       "wave": {
         "spawns": [
           { "def_id": "swarm_spawnling", "x": 0.50, "y": 0.60, "count": 6, "spread": 0.20 },
           { "def_id": "swarm_broodling", "x": 0.62, "y": 0.52, "count": 3, "spread": 0.15 },
           { "def_id": "swarm_mite", "x": 0.45, "y": 0.70, "count": 4, "spread": 0.22 }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 162,
+      "label": "Swarm reserves approaching from the north",
+      "wave": {
+        "spawns": [
+          { "def_id": "swarm_broodling", "x": -0.22, "y": 0.74, "count": 2, "spread": 0.14 }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 210,
+      "label": "Eastern patrol closing on the pass",
+      "wave": {
+        "spawns": [
+          { "def_id": "swarm_spawnling", "x": 0.76, "y": 0.12, "count": 5, "spread": 0.14 }
         ]
       }
     }

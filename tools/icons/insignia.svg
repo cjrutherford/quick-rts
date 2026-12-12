@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168 48" width="168" height="48">
+  <title>Quick-RTS field insignia • resources, facilities and recruits</title>
+  <!-- Each symbol occupies a 24-unit cell, including its optical margins. -->
+  <g id="gold">
+    <path fill="#e07c20" d="M1 13 8 9 16 11 23 13V18L16 22 12 20 8 22 1 18Z"/>
+    <path fill="#ffbe36" d="M1 13 8 16V22L1 18ZM9 10 15 13V18L9 15ZM9 13 16 17V22L9 18Z"/>
+    <path fill="#fff39b" d="M1 13 8 9 15 12 8 16ZM9 13 16 10 23 13 16 17Z"/>
+    <path fill="#6c361c" d="M4 11V6L12 2 20 6V11L12 15Z"/>
+    <path fill="#ffbd31" d="M5 6 12 9V14L5 10Z"/>
+    <path fill="#e17d1b" d="M12 9 19 6V10L12 14Z"/>
+    <path fill="#fff398" d="M5 6 12 2 19 6 12 9Z"/>
+  </g>
+  <g id="aether" transform="translate(24)">
+    <path fill="#6184ff" d="M12 1 18 8 12 23 6 8ZM1 9 5 11 9 21 3 17ZM23 9 19 11 15 21 21 17Z"/>
+    <path fill="#46daff" d="M12 1 12 23 6 8ZM1 9 5 11 9 21ZM23 9 19 11 15 21Z"/>
+    <path fill="#ceffff" d="M12 1 18 8 12 11 6 8Z"/>
+    <path fill="#8cf6ff" d="M12 1 18 8 12 11Z"/>
+  </g>
+  <g id="headquarters" transform="translate(48)">
+    <path fill="#27bfbb" d="M2 8 7 10V7L12 4 17 7V10L22 8V17L12 23 2 17Z"/>
+    <path fill="#77ffcf" d="M2 8 7 10V7L12 10V23L2 17Z"/>
+    <path fill="#d5fff1" d="M7 7 12 4 17 7 12 10ZM2 8 5 6 7 7V10ZM17 7 19 6 22 8 17 10Z"/>
+    <path fill="#113443" d="M10 22V16L12 15 14 16V22L12 23Z"/>
+    <path fill="#ffc654" d="M11 6V1H19L16 4H13V6Z"/>
+  </g>
+  <g id="barracks" transform="translate(72)">
+    <path fill="#3495b3" d="M2 8 12 2 22 8V17L12 23 2 17Z"/>
+    <path fill="#89eed6" d="M2 8 12 2 22 8 12 14Z"/>
+    <path fill="#51caba" d="M2 8 12 14V23L2 17Z"/>
+    <path fill="#113443" d="M5 12 10 15V22L5 19ZM14 15 20 11V14L14 18Z"/>
+    <path fill="#174463" d="M5 8 12 4 19 8 16 9.5 12 7 8 9.5Z"/>
+  </g>
+  <g id="supply_depot" transform="translate(96)">
+    <path fill="#9770da" d="M2 7 12 2 22 7V17L12 22 2 17Z"/>
+    <path fill="#d3baff" d="M2 7 12 2 22 7 12 12Z"/>
+    <path fill="#bc95ff" d="M2 7 12 12V22L2 17Z"/>
+    <path fill="#422978" d="M5 5.5 8 4 18 9V19L15 20.5V10.5ZM6 12 9 13.5V16.5L6 15Z"/>
+  </g>
+  <g id="refinery" transform="translate(120)">
+    <path fill="#4284c9" d="M2 9H8V14L12 16 16 14V9H22V17L12 23 2 17Z"/>
+    <path fill="#83ebff" d="M2 9H5V15L12 19V23L2 17ZM16 9H19V15L16 17Z"/>
+    <path fill="#c3faff" d="M2 6H8V9H2ZM16 6H22V9H16Z"/>
+    <path fill="#45dfff" d="M12 1 15 6 12 13 9 6Z"/>
+    <path fill="#c3ffff" d="M12 1V13L9 6Z"/>
+  </g>
+  <g id="tower" transform="translate(144)">
+    <path fill="#3098b3" d="M3 5 12 9 21 5V10L16 13 19 21H5L8 13 3 10Z"/>
+    <path fill="#6ae5c1" d="M3 5 12 9V21H5L8 13 3 10Z"/>
+    <path fill="#b6ffe3" d="M3 5 7 3 12 5 17 3 21 5 12 10Z"/>
+    <path fill="#ffd465" d="M10 6 12 0 14 6 12 8Z"/>
+    <path fill="#183847" d="M9 12 12 14 15 12 14 16H10Z"/>
+  </g>
+  <g id="worker" transform="translate(0 24)">
+    <path fill="#d38326" d="M2 12 4 6 8 3H16L20 6 22 12V17L16 22H8L2 17Z"/>
+    <path fill="#ffcb51" d="M1 13V10H3L5 5 9 3V9H10V2H14V9H15V3L19 5 21 10H23V13Z"/>
+    <path fill="#fff5ab" d="M5 6 9 3V6L4 9ZM10 2H14V5H10Z"/>
+    <path fill="#112a3a" d="M4 13H20L17 18H7Z"/>
+    <path fill="#7effe5" d="M6 14H14L9 16H7Z"/>
+  </g>
+  <g id="infantry" transform="translate(24 24)">
+    <path fill="#2ba7a9" d="M2 9 6 3 12 1 18 3 22 9 20 18 15 22H9L4 18Z"/>
+    <path fill="#91ffe3" d="M2 9 6 3 12 1V10L4 14ZM4 15 9 18 10 22 4 18Z"/>
+    <path fill="#0b2a38" d="M3 8 12 11 21 8 18 14 14 15 12 19 10 15 6 14Z"/>
+    <path fill="#ffcf67" d="M5 10 12 12 19 10 17 13H7Z"/>
+  </g>
+  <g id="scout" transform="translate(48 24)">
+    <path fill="#65f4d0" d="M12 1 23 17 14 13 12 23 10 13 1 17Z"/>
+    <path fill="#269db2" d="M12 1 23 17 14 13 12 23Z"/>
+    <path fill="#10293a" d="M12 6 16 12 12 10 8 12Z"/>
+  </g>
+  <g id="tech_weapon" transform="translate(72 24)">
+    <path fill="#a28afe" d="M2 7 9 3 6 9V15L9 21 2 17ZM22 7 15 3 18 9V15L15 21 22 17Z"/>
+    <path fill="#e5d7ff" d="M13 1 7 14H11L10 23 17 10H13Z"/>
+  </g>
+  <g id="tank" transform="translate(96 24)">
+    <path fill="#419dae" d="M1 7 5 5H7V22H3L1 20ZM23 7 19 5H17V22H21L23 20Z"/>
+    <path fill="#99f5d4" d="M1 7 5 5H7V10H1ZM23 7 19 5H17V10H23ZM8 7H16V20H8Z"/>
+    <path fill="#237886" d="M6 11 12 8 18 11V16L12 19 6 16Z"/>
+    <path fill="#ffcf6b" d="M10 1H14V13H10Z"/>
+  </g>
+  <g id="paladin" transform="translate(120 24)">
+    <path fill="#ee952d" d="M1 4 12 1 23 4 19 16 12 23 5 16Z"/>
+    <path fill="#ffdb72" d="M1 4 12 1V23L5 16Z"/>
+    <path fill="#663621" d="M4 7 10 9 12 5 14 9 20 7 15 13 12 19 9 13Z"/>
+    <path fill="#fffbd0" d="M12 4 14 10 12 15 10 10Z"/>
+  </g>
+  <g id="swarm" transform="translate(144 24)">
+    <path fill="#ff6774" d="M1 2 7 8 12 5 17 8 23 2 21 14 17 11 19 19 14 23 15 16 12 19 9 16 10 23 5 19 7 11 3 14Z"/>
+    <path fill="#5b1a3b" d="M6 9 11 12V14L8 13ZM18 9 13 12V14L16 13Z"/>
+    <path fill="#ffc7a3" d="M9 6 12 1 15 6 12 10Z"/>
+  </g>
+</svg>

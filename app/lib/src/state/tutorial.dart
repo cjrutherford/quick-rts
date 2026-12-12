@@ -276,7 +276,7 @@ class TutorialCoach extends ChangeNotifier {
       body:
           'Select a Harvester and right-click a gold deposit. It keeps hauling '
           'gold to a Refinery until the deposit runs out or you give another '
-          'order. For Aether, select a nearby Refinery and right-click the rift.',
+          'order. For Aether, build a Refinery on a free rift. It extracts automatically.',
       chips: [TutorialChip('Right-click gold', 'gather')],
       completesOn: {TutorialEvent.gather},
     ),

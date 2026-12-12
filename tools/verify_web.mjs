@@ -20,6 +20,7 @@
 //   node tools/verify_web.mjs                       # build must already exist
 //   node tools/verify_web.mjs --url http://host:port
 //   node tools/verify_web.mjs --skip-build
+//   node tools/verify_web.mjs --skip-build --input-only
 
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -43,6 +44,7 @@ function parseArgs(argv) {
     if (argv[i] === '--url') args.url = argv[++i];
     else if (argv[i] === '--skip-build') args.skipBuild = true;
     else if (argv[i] === '--headful') args.headful = true;
+    else if (argv[i] === '--input-only') args.inputOnly = true;
     else if (argv[i] === '--webgl2') args.webgl2 = true;
   }
   return args;
@@ -259,7 +261,6 @@ async function main() {
 
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
-    await cdp.send('Page.navigate', { url });
 
     const evaluate = async (expression) => {
       const r = await cdp.send('Runtime.evaluate', {
@@ -274,6 +275,35 @@ async function main() {
       }
       return r.result.value;
     };
+
+    // Touch-only clients should see a usable handoff before Flutter starts.
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 390, height: 844, deviceScaleFactor: 2, mobile: true,
+    });
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await cdp.send('Page.navigate', { url });
+    const touchDeadline = Date.now() + 10000;
+    let handoff = false;
+    while (Date.now() < touchDeadline) {
+      try {
+        handoff = await evaluate(`!!document.querySelector('#desktop:not([hidden]) button')`);
+        if (handoff) break;
+      } catch {
+        // Navigation can replace the execution context.
+      }
+      await sleep(100);
+    }
+    if (!handoff || !(await evaluate(`
+        document.documentElement.scrollWidth <= innerWidth &&
+        !document.querySelector('script[src*="flutter_bootstrap"]') &&
+        !document.querySelector('flutter-view')
+    `))) {
+      throw new Error('Expected a phone-sized desktop handoff without loading Flutter');
+    }
+    pass('touch-only browser shows the desktop link without loading Flutter');
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await cdp.send('Page.navigate', { url });
 
     // Poll rather than sleeping a fixed interval: immediately after a
     // `flutter build web` the first page load can take well over ten seconds,
@@ -308,6 +338,7 @@ async function main() {
       return;
     }
     pass('engine module loaded and exported its bindings');
+    if (args.inputOnly) return;
 
     const result = await evaluate(`(() => {
       const E = window.__quickRtsEngine;

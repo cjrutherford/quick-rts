@@ -566,3 +566,72 @@ fn a_spent_resource_refuses_everyone() {
     // second reason would hide the real one.
     assert!(g.check_collect(refinery, vent).is_ok());
 }
+
+#[test]
+fn field_orders_refinery_depot_and_rally() {
+    let mut g = GameState::new();
+    flat_terrain(&mut g);
+    g.player_gold = 1000;
+    g.player_aether = 0;
+    let vent = g.spawn_unit_archetype(Faction::Neutral, UnitKind::AetherRift, -0.76, -0.80);
+    assert!(
+        g.place_structure("vanguard_refinery", -0.76, -0.80)
+            .is_accepted()
+    );
+    assert_eq!(g.collectors_on(vent), 1);
+    g.tick();
+    assert_eq!(g.player_aether, 5);
+    assert!(
+        g.place_structure("vanguard_supply_depot", 0.5, 0.6)
+            .is_accepted()
+    );
+    assert_eq!(g.supply_cap(), 10);
+    let hq = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::HeadQuarters, -0.6, 0.6);
+    assert!(g.set_rally_point(hq, 0.4, 0.0).is_accepted());
+    assert!(g.queue_production(hq, "vanguard_worker").is_accepted());
+    g.tick_production(7.0);
+    let (id, pos) = g
+        .world
+        .query::<(&native::game::Unit, &native::economy::Cargo)>()
+        .iter()
+        .map(|(id, (u, _))| (id, u.position))
+        .next()
+        .unwrap();
+    assert!(pos.distance(Vec3::new(-0.6, 0.6, 0.0)) < 0.2);
+    for _ in 0..1800 {
+        g.tick();
+    }
+    assert!(
+        g.world
+            .get::<&native::game::Unit>(id)
+            .unwrap()
+            .position
+            .distance(Vec3::new(0.4, 0., 0.))
+            < 0.06
+    );
+    g.world.insert_one(id, native::game::Selected).unwrap();
+    g.spawn_unit_archetype(Faction::Neutral, UnitKind::Mine, 0.0, 0.0);
+    assert_eq!(g.order_attack_target(0.12, 0.0), 1);
+    assert!(
+        g.place_structure("vanguard_supply_depot", 0.65, -0.6)
+            .is_accepted()
+    );
+    assert!(g.world.get::<&native::game::FlowTarget>(id).is_ok());
+}
+
+#[test]
+fn queued_recruits_reserve_supply_until_cancelled_or_delivered() {
+    let (mut g, hq) = base_with(500, 0);
+    for _ in 0..2 {
+        assert!(g.queue_production(hq, "vanguard_infantry").is_accepted());
+    }
+    assert_eq!(g.supply_remaining(), 1);
+    assert_eq!(
+        g.queue_production(hq, "vanguard_infantry").error(),
+        Some(ProductionError::SupplyBlocked)
+    );
+    g.cancel_production(hq);
+    assert_eq!(g.supply_remaining(), 3);
+    g.tick_production(60.0);
+    assert_eq!(g.supply_remaining(), 3);
+}

@@ -1,4 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
-  <rect width="64" height="64" rx="12" fill="#ef4444"/>
-  <text x="32" y="43" font-family="system-ui, -apple-system, BlinkMacSystemFont, sans-serif" font-size="28" font-weight="700" fill="white" text-anchor="middle">Q</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Quick-RTS — Citadel and command cursor</title>
+  <defs>
+    <linearGradient id="plate" x2=".35" y2="1">
+      <stop stop-color="#163048"/><stop offset="1" stop-color="#080d1d"/>
+    </linearGradient>
+    <linearGradient id="wall" x2=".25" y2="1">
+      <stop stop-color="#a0ffe2"/><stop offset=".45" stop-color="#35f4c1"/><stop offset="1" stop-color="#05bed6"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#plate)"/>
+  <g id="citadel">
+    <!-- The open rampart leaves room for the cursor to complete the Q. -->
+    <path fill="url(#wall)" d="M31 4 54 17V36L44 32V23L31 16 18 23V38L30 45 31 44.5 34 55 30 57 8 44V17Z"/>
+    <path fill="#c3ffed" d="M8 17 31 4 54 17 44 23 31 16 18 23Z"/>
+    <path fill="#61ffd0" d="M31 4 54 17 44 23 31 16Z"/>
+    <path fill="#149ac4" d="M8 44 18 38 30 45V57Z"/>
+    <path fill="#08759b" d="M44 23 54 17V36L44 32Z"/>
+    <path fill="#45e3cd" d="M47 24 54 20V36L47 33Z"/>
+    <path fill="#10293a" d="M16 12.5 20.5 10 24 14 19.5 16.5ZM46 12.5 41.5 10 38 14 42.5 16.5Z"/>
+    <path fill="#ffc148" d="M26 25 58 38 47 41 59 53 53 59 41 47 38 58Z"/>
+    <path fill="#fff1a6" d="M26 25 58 38 47 41Z"/>
+    <path fill="#ff862c" d="M26 25 44 44 56 56 53 59 41 47 38 58Z"/>
+  </g>
 </svg>

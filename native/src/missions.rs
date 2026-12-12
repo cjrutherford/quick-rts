@@ -180,10 +180,12 @@ pub enum Objective {
         #[serde(default)]
         alliances: Vec<u8>,
     },
-    /// Keep every allied unit inside the rectangle for a duration.
+    /// Keep a fixed number of living mobile allies inside the rectangle.
     HoldZone {
         label: String,
         zone: Zone,
+        #[serde(default = "one_u32")]
+        required: u32,
         seconds: f32,
     },
     /// Stay alive for a duration.
@@ -286,6 +288,7 @@ impl Objective {
     /// if it is a hold rather than an arrival.
     pub fn capture_seconds(&self) -> Option<f32> {
         match self {
+            Objective::HoldZone { seconds, .. } => Some(*seconds),
             Objective::Escort {
                 capture_seconds, ..
             }
@@ -928,6 +931,7 @@ pub struct Escorted {
 /// far each objective has got.
 #[derive(Debug, Clone, Default)]
 pub struct MissionRuntime {
+    pub convoy_lost: bool,
     pub mission_id: String,
     /// Snapshot of the loaded mission document so ad-hoc playtested missions
     /// evaluate triggers and objectives identically to catalogue missions.
@@ -1062,6 +1066,7 @@ impl GameState {
 
         self.mission = Some(crate::missions::MissionRuntime {
             mission_id: mission.id.clone(),
+            convoy_lost: false,
             active_file: Some(mission.clone()),
             capture_started: vec![None; mission.objectives.len()],
             fired: BTreeSet::new(),
@@ -1399,7 +1404,32 @@ impl GameState {
         let mut updates: Vec<ObjectiveProgress> = Vec::with_capacity(mission.objectives.len());
 
         for objective in &mission.objectives {
-            updates.push(self.evaluate_one(objective, now));
+            let mut update = self.evaluate_one(objective, now);
+            // A temporary lull between waves cannot permanently clear a faction.
+            if let Objective::Eliminate { alliances, .. } = objective
+                && update.complete
+                && mission.triggers.iter().enumerate().any(|(index, trigger)| {
+                    let Trigger::SpawnWave { wave, .. } = trigger else {
+                        return false;
+                    };
+                    !rt.fired.contains(&index)
+                        && wave.spawns.iter().any(|spawn| {
+                            spawn
+                                .alliance
+                                .or_else(|| {
+                                    crate::content::content()
+                                        .get(&spawn.def_id)
+                                        .map(|d| d.faction.alliance())
+                                })
+                                .is_some_and(|a| alliances.contains(&a))
+                        })
+                })
+            {
+                update.complete = false;
+                update.fraction = None;
+                update.detail = "Reinforcements incoming".into();
+            }
+            updates.push(update);
         }
 
         // Two kinds of clock, both driven from the same per-objective start time
@@ -1444,11 +1474,15 @@ impl GameState {
                     advance_clock(&mut rt.capture_started[i], met, now, seconds);
                 updates[i].complete = complete;
                 updates[i].fraction = Some(fraction);
-                updates[i].detail = format!(
-                    "{:.0}s / {:.0}s",
-                    (fraction * seconds).min(seconds),
-                    seconds
-                );
+                let timer = format!("{:.0}/{:.0}s", (fraction * seconds).floor(), seconds);
+                if matches!(
+                    objective,
+                    Objective::HoldZone { .. } | Objective::Reach { .. }
+                ) {
+                    updates[i].detail.push_str(&format!(" · {timer}"));
+                } else if met {
+                    updates[i].detail = format!("Convoy secured · {timer}");
+                }
             }
         }
 
@@ -1464,10 +1498,7 @@ impl GameState {
             // in mission 2 it made the escort unwinnable at one grid size and
             // winnable at another for no reason connected to how they played.
             //
-            // So a completed objective keeps the exact numbers it completed with,
-            // rather than being re-reported live. That is also what makes the
-            // numbers worth reading: "4 / 2 escorts" is a record of the delivery,
-            // where a live "1 / 2" beside a tick would only be a contradiction.
+            // Keep the completed numbers even if escorts leave the marker.
             //
             // Matched by index, not by label. `updates` is built by walking
             // `mission.objectives` in order and a mission's objective list is
@@ -1478,6 +1509,12 @@ impl GameState {
                     *update = previous.clone();
                 }
             }
+            rt.convoy_lost = mission
+                .objectives
+                .iter()
+                .zip(&updates)
+                .any(|(o, p)| matches!(o, Objective::Escort { .. }) && !p.complete)
+                && self.world.query::<&Escorted>().iter().next().is_none();
             rt.progress = updates;
         }
     }
@@ -1541,46 +1578,24 @@ impl GameState {
                 }
             }
 
-            crate::missions::Objective::HoldZone { zone, seconds, .. } => {
-                // The zone is held only while *every* living player unit is
-                // inside it. "Somebody is in the zone" would let a mission be
-                // won by one unit standing still while the line collapses.
-                let mut living = 0usize;
-                let mut inside = 0usize;
-                for (_, (unit, stats)) in self.world.query::<(&Unit, &CombatStats)>().iter() {
-                    if stats.alliance != PLAYER_ALLIANCE || stats.hp <= 0.0 {
-                        continue;
-                    }
-                    living += 1;
-                    if zone.contains(unit.position.x, unit.position.y) {
-                        inside += 1;
-                    }
-                }
-
-                let holding = living > 0 && living == inside;
-                // Progress decays while the zone is dropped, so letting go
-                // costs time rather than merely pausing it.
-                let fraction = if *seconds > 0.0 {
-                    if holding {
-                        (now / seconds).clamp(0.0, 1.0)
-                    } else {
-                        (now / seconds * 0.5).clamp(0.0, 1.0)
-                    }
-                } else {
-                    1.0
-                };
-
+            crate::missions::Objective::HoldZone { zone, required, .. } => {
+                let required = (*required).max(1) as usize;
+                let inside = self
+                    .world
+                    .query::<(&Unit, &CombatStats)>()
+                    .iter()
+                    .filter(|(id, (unit, stats))| {
+                        stats.alliance == PLAYER_ALLIANCE
+                            && stats.hp > 0.0
+                            && self.is_mobile(*id)
+                            && zone.contains(unit.position.x, unit.position.y)
+                    })
+                    .count();
                 ObjectiveProgress {
                     label,
-                    complete: holding && now >= *seconds,
-                    fraction: Some(fraction),
-                    detail: if living == 0 {
-                        "no units".to_string()
-                    } else if holding {
-                        format!("{inside} in zone \u{00b7} {:.0}s", now.min(*seconds))
-                    } else {
-                        format!("{inside} of {living} in zone")
-                    },
+                    complete: inside >= required,
+                    fraction: Some((inside as f32 / required as f32).min(1.0)),
+                    detail: format!("{}/{required} in zone", inside.min(required)),
                 }
             }
 
@@ -1668,7 +1683,8 @@ impl GameState {
                     complete: arrived,
                     fraction: Some((at_destination as f32 / required as f32).min(1.0)),
                     detail: format!(
-                        "{at_destination} / {required} escorts{}",
+                        "{} / {required} escorts{}",
+                        at_destination.min(required as usize),
                         if convoy_home {
                             ", convoy with them"
                         } else {
@@ -1691,17 +1707,16 @@ impl GameState {
             }
 
             crate::missions::Objective::Reach { x, y, required, .. } => {
-                // Any player unit that has reached the point counts once, and
-                // stays counted: an escort must not fail because the escorted
-                // unit kept walking afterwards.
+                // Buildings do not count as a force arriving at a beacon.
                 let required = (*required).max(1);
                 let reached = self
                     .world
                     .query::<(&Unit, &CombatStats)>()
                     .iter()
-                    .filter(|(_, (unit, stats))| {
+                    .filter(|(id, (unit, stats))| {
                         stats.alliance == PLAYER_ALLIANCE
                             && stats.hp > 0.0
+                            && self.is_mobile(*id)
                             && (unit.position.x - x).abs() < 0.12
                             && (unit.position.y - y).abs() < 0.12
                     })
@@ -1711,7 +1726,7 @@ impl GameState {
                     label,
                     complete: reached as u32 >= required,
                     fraction: Some((reached as f32 / required as f32).min(1.0)),
-                    detail: format!("{reached} / {required}"),
+                    detail: format!("{} / {required}", reached.min(required as usize)),
                 }
             }
         }
