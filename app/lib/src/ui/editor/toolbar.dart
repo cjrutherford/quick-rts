@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/studio_controller.dart';
 import '../game/controls_reference.dart';
+import '../insignia.dart';
 import '../shared.dart';
 
 /// Editor toolbar.
@@ -17,19 +18,19 @@ class EditorToolbar extends StatelessWidget {
 
   final StudioController controller;
 
-  static const _tools = <(EditorTool, IconData, String)>[
-    (EditorTool.select, Icons.select_all, 'Select Box'),
-    (EditorTool.placeUnit, Icons.add_location_alt, 'Place Selected Unit'),
-    (EditorTool.spawnPlayer, Icons.person_add, 'Quick Spawn Vanguard'),
-    (EditorTool.spawnEnemy, Icons.person_add_disabled, 'Quick Spawn Swarm'),
-    (EditorTool.spawnResource, Icons.monetization_on, 'Gold Mine'),
-    (EditorTool.spawnAether, Icons.diamond, 'Aether Rift'),
-    (EditorTool.paintObstacle, Icons.brush, 'Paint Wall'),
-    (EditorTool.eraseObstacle, Icons.layers_clear, 'Erase Wall'),
-    (EditorTool.raiseElevation, Icons.landscape, 'Raise Terrain'),
-    (EditorTool.lowerElevation, Icons.terrain, 'Lower Terrain'),
-    (EditorTool.paintWater, Icons.water, 'Paint Water'),
-    (EditorTool.eraseWater, Icons.water_drop, 'Erase Water'),
+  static final _tools = <(EditorTool, Widget, String)>[
+    (EditorTool.select, const Icon(Icons.select_all), 'Select Box'),
+    (EditorTool.placeUnit, const Icon(Icons.add_location_alt), 'Place Selected Unit'),
+    (EditorTool.spawnPlayer, Insignia.infantry.image(20), 'Quick Spawn Vanguard'),
+    (EditorTool.spawnEnemy, Insignia.swarm.image(20), 'Quick Spawn Swarm'),
+    (EditorTool.spawnResource, Insignia.gold.image(20), 'Gold Mine'),
+    (EditorTool.spawnAether, Insignia.aether.image(20), 'Aether Rift'),
+    (EditorTool.paintObstacle, const Icon(Icons.brush), 'Paint Wall'),
+    (EditorTool.eraseObstacle, const Icon(Icons.layers_clear), 'Erase Wall'),
+    (EditorTool.raiseElevation, const Icon(Icons.landscape), 'Raise Terrain'),
+    (EditorTool.lowerElevation, const Icon(Icons.terrain), 'Lower Terrain'),
+    (EditorTool.paintWater, const Icon(Icons.water), 'Paint Water'),
+    (EditorTool.eraseWater, const Icon(Icons.water_drop), 'Erase Water'),
   ];
 
   @override
@@ -148,7 +149,7 @@ class _ToolButton extends StatelessWidget {
   });
 
   final EditorTool tool;
-  final IconData icon;
+  final Widget icon;
   final String label;
   final StudioController controller;
 
@@ -175,10 +176,12 @@ class _ToolButton extends StatelessWidget {
                   color: active ? StudioColors.violetSoft : StudioColors.border,
                 ),
               ),
-              child: Icon(
-                icon,
-                size: 16,
-                color: active ? Colors.white : StudioColors.textMuted,
+              child: IconTheme(
+                data: IconThemeData(
+                  size: 16,
+                  color: active ? Colors.white : StudioColors.textMuted,
+                ),
+                child: Center(child: icon),
               ),
             ),
           ),

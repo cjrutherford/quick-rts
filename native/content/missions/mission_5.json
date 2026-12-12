@@ -43,6 +43,7 @@
   "objectives": [
     {
       "type": "hold_zone",
+      "required": 3,
       "label": "Hold the final pass",
       "zone": {
         "x0": -0.55,

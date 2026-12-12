@@ -204,76 +204,13 @@ impl MeshBuilder {
 
     /// An axis-aligned box. The workhorse: most shapes are boxes plus a roof.
     ///
-    /// Each face is planar-projected onto its own pair of axes and scaled to the
-    /// box's footprint, so a skin covers every face at a consistent texel density
-    /// instead of stretching on one axis and pinching on another. The box's own
-    /// proportions are used as the aspect ratio, which keeps a wide hull from
-    /// sampling a square patch of skin.
+    /// Use the same winding and two-dimensional UVs on all six faces as the
+    /// tapered hull. Projecting the vertical walls onto XY collapses a side
+    /// to one line of texels.
     pub fn box_(&mut self, min: [f32; 3], max: [f32; 3]) {
-        let [x0, y0, z0] = min;
-        let [x1, y1, z1] = max;
-        let sx = (x1 - x0).abs().max(1e-6);
-        let sy = (y1 - y0).abs().max(1e-6);
-
-        // Top, then the four sides, then the bottom. Winding is counter-clockwise
-        // when viewed from outside, so the face normal points away from the box.
-        // `uv_rect` is in unit space; the axes chosen per face name which two
-        // world axes the projection uses.
-        self.face(
-            [x0, y0, z1],
-            [x1, y0, z1],
-            [x1, y1, z1],
-            [x0, y1, z1],
-            |p| [(p[0] - x0) / sx, (p[1] - y0) / sy],
-        );
-        self.face(
-            [x0, y1, z0],
-            [x1, y1, z0],
-            [x1, y1, z1],
-            [x0, y1, z1],
-            |p| [(p[0] - x0) / sx, (p[1] - y0) / sy],
-        );
-        self.face(
-            [x0, y0, z0],
-            [x1, y0, z0],
-            [x1, y0, z1],
-            [x0, y0, z1],
-            |p| [(p[0] - x0) / sx, (p[1] - y0) / sy],
-        );
-        self.face(
-            [x1, y0, z0],
-            [x1, y1, z0],
-            [x1, y1, z1],
-            [x1, y0, z1],
-            |p| [(p[1] - y0) / sy, (p[2] - z0) / sy],
-        );
-        self.face(
-            [x0, y0, z0],
-            [x0, y1, z0],
-            [x0, y1, z1],
-            [x0, y0, z1],
-            |p| [(p[1] - y0) / sy, (p[2] - z0) / sy],
-        );
-        self.face(
-            [x0, y0, z0],
-            [x1, y0, z0],
-            [x1, y1, z0],
-            [x0, y1, z0],
-            |p| [(p[0] - x0) / sx, (p[1] - y0) / sy],
-        );
-    }
-
-    /// One quad as two triangles, with UVs projected by `uv_of`.
-    ///
-    /// A quad rather than two independent triangles so the diagonal is shared:
-    /// the skin runs continuously across it instead of showing a seam where two
-    /// separately-projected halves meet.
-    fn face<F>(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3], uv_of: F)
-    where
-        F: Fn([f32; 3]) -> [f32; 2],
-    {
-        self.uv_triangle(a, b, c, uv_of(a), uv_of(b), uv_of(c));
-        self.uv_triangle(a, c, d, uv_of(a), uv_of(c), uv_of(d));
+        let lo = [min[0], min[1]];
+        let hi = [max[0], max[1]];
+        self.tapered_box(lo, hi, lo, hi, min[2], max[2]);
     }
 
     /// A box with a pyramid roof. Used for almost every building, because it reads
@@ -315,25 +252,7 @@ impl MeshBuilder {
 
     /// A regular prism with `sides` vertical faces and a flat top.
     pub fn prism(&mut self, centre: [f32; 2], radius: f32, height: f32, sides: usize) {
-        let bottom: Vec<[f32; 3]> = (0..sides)
-            .map(|i| {
-                let a = std::f32::consts::TAU * i as f32 / sides as f32;
-                [
-                    centre[0] + a.cos() * radius,
-                    centre[1] + a.sin() * radius,
-                    0.0,
-                ]
-            })
-            .collect();
-        let top: Vec<[f32; 3]> = bottom.iter().map(|p| [p[0], p[1], height]).collect();
-
-        for i in 0..sides {
-            let j = (i + 1) % sides;
-            self.triangle(bottom[i], bottom[j], top[j]);
-            self.triangle(bottom[i], top[j], top[i]);
-            // Fan the cap; a fan is fine for the small side counts used here.
-            self.triangle(top[0], top[j], top[i]);
-        }
+        self.frustum(centre, radius, radius, 0.0, height, sides, 0.0);
     }
 
     /// A cylinder, which is just a two-sided prism.
@@ -396,7 +315,16 @@ impl MeshBuilder {
             self.uv_triangle(bot[i], bot[j], top[j], [u0, 1.0], [u1, 1.0], [u1, 0.0]);
             self.uv_triangle(bot[i], top[j], top[i], [u0, 1.0], [u1, 0.0], [u0, 0.0]);
             if i >= 1 && i + 1 < sides {
-                self.uv_triangle(top[0], top[i], top[i + 1], [0.5, 0.0], [u0, 0.5], [u1, 0.5]);
+                // A shared planar projection keeps the cap continuous across
+                // the triangle fan, including rotated polygonal rooftops.
+                let uv = |p: [f32; 3]| {
+                    let diameter = (2.0 * r_top).max(1e-6);
+                    [
+                        0.5 + (p[0] - centre[0]) / diameter,
+                        0.5 - (p[1] - centre[1]) / diameter,
+                    ]
+                };
+                self.uv_triangle(top[0], top[i], top[j], uv(top[0]), uv(top[i]), uv(top[j]));
             }
         }
     }
@@ -1314,16 +1242,17 @@ mod tests {
         let mut m = MeshBuilder::new();
         m.box_([-0.2, -0.1, 0.0], [0.2, 0.1, 0.3]);
         let (vertices, _) = m.build();
-        let us: Vec<f32> = vertices.iter().map(|v| v.tex_coords[0]).collect();
-        let vs: Vec<f32> = vertices.iter().map(|v| v.tex_coords[1]).collect();
-        let u_lo = us.iter().cloned().fold(f32::INFINITY, f32::min);
-        let u_hi = us.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        let v_lo = vs.iter().cloned().fold(f32::INFINITY, f32::min);
-        let v_hi = vs.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        assert!((u_lo - 0.0).abs() < 1e-6, "box u does not reach 0: {u_lo}");
-        assert!((u_hi - 1.0).abs() < 1e-6, "box u does not reach 1: {u_hi}");
-        assert!((v_lo - 0.0).abs() < 1e-6, "box v does not reach 0: {v_lo}");
-        assert!(v_hi > 0.4, "box v barely spans the cell: {v_hi}");
+        assert_eq!(vertices.len(), 36);
+        for face in vertices.as_chunks::<6>().0 {
+            for [v0, v1, v2] in face.as_chunks::<3>().0 {
+                let [a, b, c] = [v0.tex_coords, v1.tex_coords, v2.tex_coords];
+                let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+                assert!(
+                    (area.abs() - 1.0).abs() < 1e-6,
+                    "collapsed texture coordinates: {a:?} {b:?} {c:?}"
+                );
+            }
+        }
     }
 
     #[test]

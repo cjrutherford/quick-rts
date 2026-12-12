@@ -1340,7 +1340,7 @@ pub fn get_buildable_structures_json() -> String {
     let options: Vec<_> = table
         .all()
         .iter()
-        .filter(|d| d.is_structure() && d.id != crate::economy::REFINERY_DEF_ID)
+        .filter(|d| d.is_structure() && d.faction == crate::content::FactionId::Vanguard)
         .filter(|d| d.cost_gold > 0)
         .map(|d| {
             serde_json::json!({

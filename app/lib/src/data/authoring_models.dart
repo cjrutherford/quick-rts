@@ -274,6 +274,7 @@ class MissionObjectiveDraft {
       case 'hold_zone':
         return {
           'type': 'hold_zone',
+          'required': requiredCount,
           'label': label,
           'zone': {'x0': x0, 'y0': y0, 'x1': x1, 'y1': y1},
           'seconds': seconds,

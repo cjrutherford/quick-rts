@@ -489,3 +489,28 @@ fn combat_tracers_render_visible_glow() {
         );
     });
 }
+
+#[test]
+fn iron_pass_high_density_viewport_captures_the_opening_army() {
+    with_renderer("high_density", |renderer, _| {
+        let mut game = GameState::new();
+        assert!(game.load_campaign_mission(0));
+        game.set_camera(-0.54, -0.52, 4.2);
+        assert!(renderer.resize(1600, 1200));
+        let bytes = render_until_ready(renderer, &game);
+        assert_eq!(bytes.len(), 1600 * 1200 * 4);
+        let blue = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[2] > 120 && p[2].saturating_sub(p[0]) > 60)
+            .count();
+        assert!(
+            blue > 1000,
+            "Vanguard missing from opening view ({blue} blue pixels)"
+        );
+        if let Err(e) = write_png("/tmp/quick_rts_iron_pass.png", &bytes, 1600, 1200) {
+            eprintln!("could not write Iron Pass capture: {e}");
+        }
+    });
+}

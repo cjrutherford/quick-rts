@@ -88,8 +88,8 @@
       "label": "Northern Swarm Rush",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": -0.38, "y": 0.62, "count": 5, "spread": 0.16 },
-          { "def_id": "swarm_ravager", "x": -0.42, "y": 0.65, "count": 1 }
+          { "def_id": "swarm_spawnling", "x": -0.38, "y": 0.62, "count": 7, "spread": 0.16 },
+          { "def_id": "swarm_ravager", "x": -0.42, "y": 0.65, "count": 3, "spread": 0.14 }
         ]
       }
     },
@@ -104,8 +104,8 @@
       "label": "Obsidian Phalanx Advance",
       "wave": {
         "spawns": [
-          { "def_id": "obsidian_sentinel", "x": 0.66, "y": 0.10, "count": 3, "spread": 0.14 },
-          { "def_id": "obsidian_warden", "x": 0.68, "y": 0.25, "count": 2, "spread": 0.12 }
+          { "def_id": "obsidian_sentinel", "x": 0.66, "y": 0.10, "count": 6, "spread": 0.14 },
+          { "def_id": "obsidian_warden", "x": 0.68, "y": 0.25, "count": 4, "spread": 0.12 }
         ]
       }
     }

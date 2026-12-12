@@ -53,6 +53,7 @@
   "objectives": [
     {
       "type": "hold_zone",
+      "required": 3,
       "label": "Seize and hold the Aether Crown (90s)",
       "zone": {
         "x0": -0.35,
@@ -90,8 +91,8 @@
       "label": "Swarm Apex Surge",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": -0.55, "y": 0.58, "count": 6, "spread": 0.20 },
-          { "def_id": "swarm_ravager", "x": -0.58, "y": 0.60, "count": 2, "spread": 0.13 }
+          { "def_id": "swarm_spawnling", "x": -0.55, "y": 0.58, "count": 9, "spread": 0.20 },
+          { "def_id": "swarm_ravager", "x": -0.58, "y": 0.60, "count": 4, "spread": 0.13 }
         ]
       }
     },
@@ -106,8 +107,8 @@
       "label": "Obsidian Conclave Lance",
       "wave": {
         "spawns": [
-          { "def_id": "obsidian_sentinel", "x": 0.56, "y": 0.58, "count": 4, "spread": 0.16 },
-          { "def_id": "obsidian_colossus", "x": 0.60, "y": 0.62, "count": 1 }
+          { "def_id": "obsidian_sentinel", "x": 0.56, "y": 0.58, "count": 6, "spread": 0.16 },
+          { "def_id": "obsidian_colossus", "x": 0.60, "y": 0.62, "count": 2, "spread": 0.14 }
         ]
       }
     },
@@ -122,10 +123,10 @@
       "label": "Final Convergence",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_ravager", "x": -0.50, "y": 0.55, "count": 2, "spread": 0.16 },
-          { "def_id": "swarm_mite", "x": -0.45, "y": 0.45, "count": 6, "spread": 0.20 },
-          { "def_id": "obsidian_warden", "x": 0.50, "y": 0.55, "count": 2, "spread": 0.14 },
-          { "def_id": "obsidian_colossus", "x": 0.55, "y": 0.55, "count": 1 }
+          { "def_id": "swarm_ravager", "x": -0.50, "y": 0.55, "count": 3, "spread": 0.16 },
+          { "def_id": "swarm_mite", "x": -0.45, "y": 0.45, "count": 9, "spread": 0.20 },
+          { "def_id": "obsidian_warden", "x": 0.50, "y": 0.55, "count": 3, "spread": 0.14 },
+          { "def_id": "obsidian_colossus", "x": 0.55, "y": 0.55, "count": 2, "spread": 0.14 }
         ]
       }
     }

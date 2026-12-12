@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../state/studio_controller.dart';
+import '../insignia.dart';
 import '../shared.dart';
 import 'map_operations_tab.dart';
 import 'mission_campaign_tab.dart';
@@ -57,14 +58,7 @@ class _Header extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: const Color(0x338B5CF6),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: const Icon(Icons.rocket_launch, color: StudioColors.violet, size: 20),
-          ),
+          Insignia.citadel.image(32),
           const SizedBox(width: 10),
           const Expanded(
             child: Text(

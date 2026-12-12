@@ -82,6 +82,41 @@ class WorldCoords {
     return Offset(px, py);
   }
 
+  // Keep in sync with TERRAIN_Z_SCALE in the native renderer.
+  static const terrainScale = 0.13;
+
+  static int _cell(double value) =>
+      ((value + 1) * MapGrid.size / 2).floor().clamp(0, MapGrid.size - 1);
+
+  static double terrainZ(List<double> heights, double x, double y) =>
+      heights.length == MapGrid.cellCount
+      ? heights[MapGrid.indexOf(_cell(x), _cell(y))] * terrainScale
+      : 0;
+
+  /// Invert the tilted projection at the terrain surface. Scan from the near
+  /// edge so a foreground ridge wins when two cells project to the same pixel.
+  static Offset terrainPoint(Offset flat, List<double> heights) {
+    if (heights.length != MapGrid.cellCount) return flat;
+    final x = _cell(flat.dx);
+    const step = 2 / MapGrid.size;
+    var best = flat.dy;
+    var error = double.infinity;
+    for (var row = 0; row < MapGrid.size; row++) {
+      final z = heights[MapGrid.indexOf(x, row)] * terrainScale;
+      final y = flat.dy - z * _tiltSin / _tiltCos;
+      final low = -1 + row * step;
+      final candidate = y.clamp(low, low + step - 1e-8);
+      final delta = (y - candidate).abs();
+      if (delta < error) {
+        best = candidate;
+        error = delta;
+        if (delta == 0) break;
+      }
+    }
+    // Leave clicks beyond the map bounds outside for placement validation.
+    return Offset(flat.dx, error > step ? flat.dy : best);
+  }
+
   /// Maps world coordinates into a square [size] covering the whole map.
   ///
   /// Used by the minimap, which always shows the entire map regardless of

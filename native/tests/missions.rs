@@ -240,16 +240,18 @@ fn mission_1_is_won_by_holding_the_pass_not_by_wiping_the_swarm() {
         "the mission must not start already won"
     );
 
-    // Put every player unit inside the pass and hold for the full duration.
+    // Put the mobile force inside the pass and hold for the full duration.
     // Units are placed directly because walking them there reliably would make
     // this a test of pathfinding rather than of the objective.
     let zone = (-0.2f32, 0.1f32);
-    for _ in 0..(hold_seconds * 60.0) as usize {
+    for tick in 0..(hold_seconds * 60.0) as usize {
         let ids: Vec<_> = game
             .world
             .query::<(&native::game::Unit, &native::game::CombatStats)>()
             .iter()
-            .filter(|(_, (_, s))| s.alliance == 0)
+            .filter(|(id, (_, s))| {
+                s.alliance == 0 && game.world.get::<&native::economy::Building>(*id).is_err()
+            })
             .map(|(id, _)| id)
             .collect();
         for id in ids {
@@ -257,6 +259,9 @@ fn mission_1_is_won_by_holding_the_pass_not_by_wiping_the_swarm() {
                 unit.position = glam::Vec3::new(zone.0, zone.1, 0.0);
                 unit.speed = 0.0;
             }
+        }
+        if tick == 0 {
+            game.evaluate_objectives(); // start the clock at entry
         }
         // Keep the player alive; this test is about victory, not survival.
         for (_, stats) in game.world.query_mut::<&mut native::game::CombatStats>() {
@@ -302,24 +307,19 @@ fn a_trap_trigger_fires_exactly_once_however_many_ticks_land_on_it() {
     game.clear_units();
     game.load_mission("mission_1_siege_of_iron_pass").unwrap();
 
-    // Wave 1 is at t=30s. Run far past it and count how many spawnlings exist
-    // relative to a single wave.
-    for _ in 0..(60.0 * 60.0) as usize {
-        game.tick();
+    // Fire both early raids without combat so casualties cannot mask a
+    // duplicate spawn. Rechecking at the same time must be idempotent.
+    game.tick_count = 60 * 60;
+    for _ in 0..3 {
+        game.run_mission_triggers();
+        assert_eq!(
+            game.world
+                .query::<&native::game::WaveRaider>()
+                .iter()
+                .count(),
+            4 + 7
+        );
     }
-    let spawned: usize = game
-        .world
-        .query::<&native::game::CombatStats>()
-        .iter()
-        .filter(|(_, s)| s.alliance == 1)
-        .count();
-    // 5 initial + 6 wave 1 + 8 wave 2 + 10 wave 3 spawnlings, plus broodlings
-    // and mites. A double-firing trigger would inflate this well past the
-    // declared total.
-    assert!(
-        spawned <= 5 + 6 + 8 + 10 + 2 + 3 + 5,
-        "a trigger appears to have fired more than once: {spawned} hostiles"
-    );
 }
 
 #[test]
@@ -901,6 +901,7 @@ fn losing_the_convoy_is_reported_rather_than_silently_stalling() {
         progress.detail, "convoy lost",
         "losing the convoy must say so rather than reporting 0 escorts"
     );
+    assert_eq!(g.check_game_status(), native::game::GameStatus::Defeat);
 }
 
 fn ticks_of(seconds: f32) -> usize {
@@ -1125,4 +1126,86 @@ fn objective_named(g: &GameState, needle: &str) -> missions::ObjectiveProgress {
 
 fn is_convoy(g: &GameState, id: hecs::Entity) -> bool {
     g.world.get::<&missions::Escorted>(id).is_ok()
+}
+
+#[test]
+fn iron_pass_hold_uses_a_fixed_force_and_its_own_clock() {
+    use native::game::{Faction, UnitKind};
+    let mut g = GameState::new();
+    assert!(g.load_campaign_mission(0));
+    g.tick_count = 200 * 60;
+    g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Barracks, 0.25, 0.1);
+    for _ in 0..2 {
+        g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.2, 0.1);
+    }
+    g.evaluate_objectives();
+    let hold = |g: &GameState| g.mission.as_ref().unwrap().progress[1].clone();
+    assert_eq!(hold(&g).detail, "2/3 in zone · 0/150s");
+    let third = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.2, 0.1);
+    g.evaluate_objectives();
+    assert!(!hold(&g).complete);
+    g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Worker, -0.7, -0.8);
+    g.tick_count += 60 * 20;
+    g.evaluate_objectives();
+    assert_eq!(hold(&g).detail, "3/3 in zone · 20/150s");
+    g.world.despawn(third).unwrap();
+    g.evaluate_objectives();
+    assert_eq!(hold(&g).fraction, Some(0.0));
+    g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.2, 0.1);
+    g.evaluate_objectives();
+    g.tick_count += 60 * 150;
+    g.evaluate_objectives();
+    assert!(hold(&g).complete);
+    assert!(
+        g.mission
+            .as_ref()
+            .unwrap()
+            .progress
+            .iter()
+            .all(|o| o.complete)
+    );
+}
+
+#[test]
+fn timed_convoy_loss_is_terminal_even_during_capture() {
+    let mut g = GameState::new();
+    assert!(g.load_campaign_mission(6));
+    let id = g
+        .world
+        .query::<&missions::Escorted>()
+        .iter()
+        .next()
+        .unwrap()
+        .0;
+    g.world.despawn(id).unwrap();
+    g.evaluate_objectives();
+    assert_eq!(
+        g.mission.as_ref().unwrap().progress[0].detail,
+        "convoy lost"
+    );
+    assert_eq!(g.check_game_status(), native::game::GameStatus::Defeat);
+}
+
+#[test]
+fn eliminate_waits_for_the_target_factions_last_wave() {
+    let mut m = missions::catalogue().all()[3].clone();
+    m.spawns.retain(|s| s.def_id.starts_with("vanguard_"));
+    let mut g = GameState::new();
+    g.load_mission_file(&m).unwrap();
+    let last = || g.mission.as_ref().unwrap().progress.last().unwrap();
+    assert!(!last().complete);
+    assert_eq!(last().detail, "Reinforcements incoming");
+    g.tick_count = 46 * 60;
+    g.run_mission_triggers();
+    g.evaluate_objectives();
+    assert!(
+        g.mission
+            .as_ref()
+            .unwrap()
+            .progress
+            .last()
+            .unwrap()
+            .detail
+            .contains("remaining")
+    );
 }

@@ -23,13 +23,24 @@ import 'webgpu_walkthrough.dart';
 class CanvasView extends StatefulWidget {
   const CanvasView({required this.controller, super.key});
 
+  static final cameraKeys = {
+    LogicalKeyboardKey.keyW: 87,
+    LogicalKeyboardKey.keyS: 83,
+    LogicalKeyboardKey.keyA: 65,
+    LogicalKeyboardKey.keyD: 68,
+    LogicalKeyboardKey.arrowUp: 38,
+    LogicalKeyboardKey.arrowDown: 40,
+    LogicalKeyboardKey.arrowLeft: 37,
+    LogicalKeyboardKey.arrowRight: 39,
+  };
+
   final StudioController controller;
 
   @override
   State<CanvasView> createState() => _CanvasViewState();
 }
 
-class _CanvasViewState extends State<CanvasView> {
+class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
   Timer? _resizeTimer;
   int _lastRequestedW = GameEngine.canvasWidth;
   int _lastRequestedH = GameEngine.canvasHeight;
@@ -41,31 +52,37 @@ class _CanvasViewState extends State<CanvasView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    HardwareKeyboard.instance.addHandler(_keyboard);
     _lastRequestedW = c.engine.viewportWidth;
     _lastRequestedH = c.engine.viewportHeight;
   }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_keyboard);
+    WidgetsBinding.instance.removeObserver(this);
+    c.releaseAllCameraKeys();
     _resizeTimer?.cancel();
     super.dispose();
   }
 
   /// Schedules a debounced GPU render target resize matching the pane aspect
-  /// ratio (capped to 1024x768 with 64px width alignment for fast readback).
+  /// ratio, accounting for display density and aligned GPU readback rows.
   void _scheduleRendererResize(Size paneSize) {
     if (paneSize.width < 64 || paneSize.height < 64) return;
-    var w = paneSize.width;
-    var h = paneSize.height;
-    const maxW = 1024.0;
-    const maxH = 768.0;
+    final density = MediaQuery.devicePixelRatioOf(context);
+    var w = paneSize.width * density;
+    var h = paneSize.height * density;
+    const maxW = 1920.0;
+    const maxH = 1200.0;
     if (w > maxW || h > maxH) {
       final scale = (maxW / w) < (maxH / h) ? (maxW / w) : (maxH / h);
       w *= scale;
       h *= scale;
     }
-    final targetW = ((w / 64.0).round() * 64).clamp(320, 1024);
-    final targetH = ((h / 8.0).round() * 8).clamp(240, 768);
+    final targetW = ((w / 64.0).ceil() * 64).clamp(320, 1920);
+    final targetH = ((h / 8.0).ceil() * 8).clamp(240, 1200);
     if (targetW == _lastRequestedW && targetH == _lastRequestedH) return;
     _lastRequestedW = targetW;
     _lastRequestedH = targetH;
@@ -82,6 +99,7 @@ class _CanvasViewState extends State<CanvasView> {
 
   /// Middle-drag anchor, so the map tracks the cursor 1:1.
   Offset? _panAnchor;
+  int? _panPointer;
 
   /// Modifier keys are sampled from the keyboard at the moment of the event.
   /// Reading them live rather than tracking key events keeps this correct when
@@ -112,51 +130,58 @@ class _CanvasViewState extends State<CanvasView> {
 
   StudioController get c => widget.controller;
 
-  double _worldX(double localX) => WorldCoords.pixelToWorld(
-    Offset(localX, 0),
+  Offset _flat(Offset pixel) => WorldCoords.pixelToWorld(
+    pixel,
     _canvasSize,
     Offset(c.camX, c.camY),
     c.camHalfExtent,
-  ).dx;
+  );
 
-  double _worldY(double localY) => WorldCoords.pixelToWorld(
-    Offset(0, localY),
-    _canvasSize,
-    Offset(c.camX, c.camY),
-    c.camHalfExtent,
-  ).dy;
+  Offset _world(Offset pixel) => WorldCoords.terrainPoint(_flat(pixel), c.mapElevation);
+
+  void _hover(PointerHoverEvent event, Size size) {
+    _updateEdgePan(event.localPosition, size);
+    if (!c.isPlacingStructure) return;
+    final point = _world(event.localPosition);
+    setState(() => _placementPointer = event.localPosition);
+    unawaited(c.updatePlacementPreview(point.dx, point.dy));
+  }
 
   Future<void> _onPointerDown(PointerDownEvent e) async {
-    final x = _worldX(e.localPosition.dx);
-    final y = _worldY(e.localPosition.dy);
-
-    // Placement mode takes the whole left button, so it cannot be confused with
-    // selection or painting. Validity comes from the engine, never from a
-    // guess made here, so the ghost and the committed result cannot disagree.
-    if (c.isPlacingStructure) {
-      await c.commitPlacement(x, y);
-      return;
-    }
-
-    // An armed attack-move consumes this click, whatever tool is active.
-    if (c.armedAttackMove) {
-      c.disarmAttackMove();
-      await c.commandAttackMove(x, y);
-      return;
-    }
+    c.edgePanDir = Offset.zero;
+    final point = _world(e.localPosition);
+    final x = point.dx;
+    final y = point.dy;
 
     // Middle button always pans, in every tool, so navigation never depends on
     // which tool happens to be active.
     if (e.buttons == kMiddleMouseButton ||
         (e.buttons == kPrimaryMouseButton && _spaceIsDown)) {
       c.panningCamera = true;
-      c.panAnchor = e.localPosition;
+      c.alertJumpPending = false;
+      _panPointer = e.pointer;
       setState(() => _panAnchor = e.localPosition);
       return;
     }
 
     if (e.buttons == kSecondaryMouseButton) {
-      await c.moveSelected(x, y);
+      if (c.isPlacingStructure) {
+        c.cancelPlacingStructure();
+      } else if (c.armedAttackMove) {
+        c.disarmAttackMove();
+      } else {
+        await c.moveSelected(x, y);
+      }
+      return;
+    }
+    if (e.buttons != kPrimaryMouseButton) return;
+    if (c.isPlacingStructure) {
+      await c.commitPlacement(x, y);
+      return;
+    }
+    if (c.armedAttackMove) {
+      c.disarmAttackMove();
+      await c.commandAttackMove(x, y);
       return;
     }
 
@@ -203,32 +228,25 @@ class _CanvasViewState extends State<CanvasView> {
     // Placement follows the pointer with no button held, so the ghost is
     // visible before the player commits.
     if (c.panningCamera) {
+      if (_panPointer != e.pointer) return;
       final anchor = _panAnchor ?? e.localPosition;
-      final anchorWorld = Offset(_worldX(anchor.dx), _worldY(anchor.dy));
-      final cursorWorld = Offset(
-        _worldX(e.localPosition.dx),
-        _worldY(e.localPosition.dy),
-      );
+      // Consume each segment exactly once, before awaiting the bridge.
+      _panAnchor = e.localPosition;
+      final anchorWorld = _flat(anchor);
+      final cursorWorld = _flat(e.localPosition);
       await c.panCamera(anchorWorld.dx - cursorWorld.dx, anchorWorld.dy - cursorWorld.dy);
       return;
     }
 
-    if (c.isPlacingStructure && e.buttons == 0) {
-      setState(() => _placementPointer = e.localPosition);
-      await c.updatePlacementPreview(
-        _worldX(e.localPosition.dx),
-        _worldY(e.localPosition.dy),
-      );
-      return;
-    }
     if (c.activeTool == EditorTool.select && _dragStart != null) {
       setState(() => _dragEnd = e.localPosition);
       return;
     }
     // Terrain brushes paint continuously while the button is held.
     if (e.buttons != kPrimaryMouseButton) return;
-    final x = _worldX(e.localPosition.dx);
-    final y = _worldY(e.localPosition.dy);
+    final point = _world(e.localPosition);
+    final x = point.dx;
+    final y = point.dy;
     switch (c.activeTool) {
       case EditorTool.paintObstacle:
         await c.paintObstacle(x, y, true);
@@ -247,22 +265,39 @@ class _CanvasViewState extends State<CanvasView> {
     }
   }
 
-  /// Whether space is currently held.
-  ///
-  /// Tracked from real key events rather than read once on pointer-down, because
-  /// the cursor has to change *while* space is held. Without the grab cursor the
-  /// shortcut is invisible: nothing on screen says the left button will pan
-  /// instead of select.
   bool _spaceHeld = false;
 
+  bool _keyboard(KeyEvent event) {
+    if (event is KeyUpEvent) {
+      final code = CanvasView.cameraKeys[event.logicalKey];
+      if (code != null) c.releaseCameraKey(code);
+      if (event.logicalKey == LogicalKeyboardKey.space && c.alertJumpPending) {
+        c.alertJumpPending = false;
+        if (!event.synthesized && c.isGameMode) unawaited(c.jumpToLastAlert());
+      }
+    }
+    if (event.logicalKey == LogicalKeyboardKey.space && _spaceHeld != _spaceIsDown) {
+      setState(() => _spaceHeld = _spaceIsDown);
+    }
+    return false;
+  }
+
+  void _cancelGesture() {
+    c.panningCamera = false;
+    c.edgePanDir = Offset.zero;
+    setState(() {
+      _panAnchor = null;
+      _panPointer = null;
+      _dragStart = _dragEnd = null;
+    });
+  }
+
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Kept in step with the hardware state for the cursor only. The pan itself
-    // reads the hardware state at pointer-down, so it does not depend on this
-    // staying accurate.
-    final held = _spaceIsDown;
-    if (held != _spaceHeld) _spaceHeld = held;
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) return;
+    c.releaseAllCameraKeys();
+    _spaceHeld = false;
+    _cancelGesture();
   }
 
   /// Space-drag pans, the way it does in Photoshop and Figma.
@@ -286,16 +321,23 @@ class _CanvasViewState extends State<CanvasView> {
   /// same whether the multiplier is 0.9 or 1.1.
   void _onWheel(PointerSignalEvent e) {
     if (e is! PointerScrollEvent) return;
+    if (e.scrollDelta.dx.abs() > e.scrollDelta.dy.abs()) {
+      unawaited(
+        c.panCamera(2 * c.camHalfExtent * e.scrollDelta.dx / _canvasSize.width, 0),
+      );
+      return;
+    }
+    if (e.scrollDelta.dy == 0) return;
     final factor = e.scrollDelta.dy > 0 ? 0.88 : 1.14;
-    final p = e.localPosition;
-    c.zoomCamera(factor, _worldX(p.dx), _worldY(p.dy));
+    final p = _flat(e.localPosition);
+    c.zoomCamera(factor, p.dx, p.dy);
   }
 
   /// Double-click selects every unit sharing the clicked unit's type.
   ///
   /// Sampled from the release position with a time window, because a synthetic
   /// double-click cannot be told apart from two slow clicks without one.
-  Future<void> _maybeSelectSameType(PointerUpEvent e) async {
+  bool _isDoubleClick(PointerUpEvent e) {
     final now = DateTime.now();
     final previousTime = _lastClickAt;
     final previousPos = _lastClickAtPos;
@@ -308,16 +350,13 @@ class _CanvasViewState extends State<CanvasView> {
         now.difference(previousTime) < const Duration(milliseconds: 350) &&
         (e.localPosition - previousPos).distance < 6;
 
-    if (isDouble && c.activeTool == EditorTool.select) {
-      await c.selectSameTypeAt(_worldX(e.localPosition.dx), _worldY(e.localPosition.dy));
-    }
+    if (isDouble) _lastClickAt = null;
+    return isDouble;
   }
 
   Future<void> _onPointerUp(PointerUpEvent e) async {
     if (c.panningCamera) {
-      c.panningCamera = false;
-      c.panAnchor = null;
-      setState(() => _panAnchor = null);
+      if (e.pointer == _panPointer) _cancelGesture();
       return;
     }
 
@@ -332,10 +371,10 @@ class _CanvasViewState extends State<CanvasView> {
       _dragEnd = null;
     });
 
-    await _maybeSelectSameType(e);
-
-    final ax = _worldX(start.dx);
-    final ay = _worldY(start.dy);
+    final from = _world(start);
+    final to = _world(end);
+    final ax = from.dx;
+    final ay = from.dy;
     final additive = _shiftHeld || _ctrlHeld;
     final removing = _ctrlHeld && !_shiftHeld;
 
@@ -344,13 +383,15 @@ class _CanvasViewState extends State<CanvasView> {
         await c.selectRemoveAt(ax, ay);
       } else if (additive) {
         await c.selectAddAt(ax, ay);
+      } else if (_isDoubleClick(e)) {
+        await c.selectSameTypeAt(ax, ay);
       } else {
         await c.selectAt(ax, ay);
       }
     } else if (additive) {
-      await c.selectAddArea(ax, ay, _worldX(end.dx), _worldY(end.dy));
+      await c.selectAddArea(ax, ay, to.dx, to.dy);
     } else {
-      await c.selectArea(Offset2D(ax, ay), Offset2D(_worldX(end.dx), _worldY(end.dy)));
+      await c.selectArea(Offset2D(ax, ay), Offset2D(to.dx, to.dy));
     }
   }
 
@@ -429,8 +470,13 @@ class _CanvasViewState extends State<CanvasView> {
           listenable: c,
           builder: (context, _) {
             return MouseRegion(
-              onHover: (e) => _updateEdgePan(e.localPosition, liveSize),
-              onExit: (_) => c.edgePanDir = Offset.zero,
+              onHover: (e) => _hover(e, liveSize),
+              onExit: (_) {
+                c.edgePanDir = Offset.zero;
+                if (mounted && _placementPointer != null) {
+                  setState(() => _placementPointer = null);
+                }
+              },
               cursor: c.panningCamera
                   ? SystemMouseCursors.grabbing
                   : _spaceHeld
@@ -441,6 +487,7 @@ class _CanvasViewState extends State<CanvasView> {
                 onPointerDown: _onPointerDown,
                 onPointerMove: _onPointerMove,
                 onPointerUp: _onPointerUp,
+                onPointerCancel: (_) => _cancelGesture(),
                 behavior: HitTestBehavior.opaque,
                 child: SizedBox(
                   width: liveSize.width,
@@ -466,6 +513,12 @@ class _CanvasViewState extends State<CanvasView> {
                               size: liveSize,
                               painter: _TacticalOverlayPainter(
                                 units: c.units,
+                                heights: c.mapElevation,
+                                rallies: {
+                                  for (final b in c.selectedProducers)
+                                    if (b.rallyX != null && b.rallyY != null)
+                                      b.entityBits: Offset(b.rallyX!, b.rallyY!),
+                                },
                                 buildingNames: {
                                   for (final b in c.buildings)
                                     b.entityBits: b.name.replaceFirst('Vanguard ', ''),
@@ -601,6 +654,8 @@ class _TacticalOverlayPainter extends CustomPainter {
   const _TacticalOverlayPainter({
     required this.units,
     required this.buildingNames,
+    required this.heights,
+    required this.rallies,
     required this.markers,
     required this.draftObjectives,
     required this.draftTriggers,
@@ -612,6 +667,8 @@ class _TacticalOverlayPainter extends CustomPainter {
 
   final List<UnitBridge> units;
   final Map<BigInt, String> buildingNames;
+  final List<double> heights;
+  final Map<BigInt, Offset> rallies;
   final List<MissionMarker> markers;
   final List<MissionObjectiveDraft> draftObjectives;
   final List<MissionTriggerDraft> draftTriggers;
@@ -620,8 +677,13 @@ class _TacticalOverlayPainter extends CustomPainter {
   final double camY;
   final double camHalfExtent;
 
-  Offset _toPx(double wx, double wy, Size size) =>
-      WorldCoords.worldToPixel(Offset(wx, wy), size, Offset(camX, camY), camHalfExtent);
+  Offset _toPx(double wx, double wy, Size size) => WorldCoords.worldToPixel(
+    Offset(wx, wy),
+    size,
+    Offset(camX, camY),
+    camHalfExtent,
+    z: WorldCoords.terrainZ(heights, wx, wy),
+  );
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -666,7 +728,44 @@ class _TacticalOverlayPainter extends CustomPainter {
 
     // 3. Unit HP bars (shown for selected or damaged combatants)
     for (final u in units) {
-      if (u.alliance == 3 || u.alliance == 4 || u.maxHp <= 1) continue;
+      if (u.alliance == 3 || u.alliance == 4) {
+        final p = _toPx(u.x, u.y, size);
+        final aether = u.alliance == 4;
+        _drawLabel(
+          canvas,
+          p + const Offset(8, -18),
+          aether ? 'Aether · ${u.resourceRemaining}' : 'Gold · ${u.resourceRemaining}',
+          aether ? StudioColors.cyan : StudioColors.amber,
+        );
+        continue;
+      }
+      if (u.maxHp <= 1) continue;
+      final rally = rallies[u.id];
+      if (rally != null) {
+        final flag = _toPx(rally.dx, rally.dy, size);
+        final start = _toPx(u.x, u.y, size);
+        final ink = Paint()
+          ..color = StudioColors.amber
+          ..strokeWidth = 2;
+        canvas.drawLine(
+          start,
+          flag,
+          Paint()
+            ..color = StudioColors.amber.withValues(alpha: .58)
+            ..strokeWidth = 1.5,
+        );
+        canvas.drawCircle(flag, 4, ink);
+        canvas.drawLine(flag, flag - const Offset(0, 26), ink);
+        canvas.drawPath(
+          Path()
+            ..moveTo(flag.dx, flag.dy - 26)
+            ..relativeLineTo(18, 6)
+            ..relativeLineTo(-18, 6)
+            ..close(),
+          ink,
+        );
+        _drawLabel(canvas, flag + const Offset(7, -12), 'RALLY', StudioColors.amber);
+      }
       final name = buildingNames[u.id];
       final showHealth = u.isSelected || u.hp < u.maxHp;
       if (name == null && !showHealth) continue;
@@ -792,6 +891,7 @@ class _TacticalOverlayPainter extends CustomPainter {
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: 200);
     tp.paint(canvas, pos);
+    tp.dispose();
   }
 
   @override

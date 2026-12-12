@@ -82,8 +82,8 @@
       "label": "Northern Swarm Flank",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": -0.62, "y": 0.76, "count": 4, "spread": 0.14 },
-          { "def_id": "swarm_ravager", "x": -0.56, "y": 0.80, "count": 1 }
+          { "def_id": "swarm_spawnling", "x": -0.62, "y": 0.76, "count": 6, "spread": 0.14 },
+          { "def_id": "swarm_ravager", "x": -0.56, "y": 0.80, "count": 2, "spread": 0.14 }
         ]
       }
     },
@@ -98,8 +98,8 @@
       "label": "Obsidian Bridgehead Counter",
       "wave": {
         "spawns": [
-          { "def_id": "obsidian_sentinel", "x": 0.68, "y": -0.24, "count": 3, "spread": 0.14 },
-          { "def_id": "obsidian_colossus", "x": 0.76, "y": -0.32, "count": 1 }
+          { "def_id": "obsidian_sentinel", "x": 0.68, "y": -0.24, "count": 5, "spread": 0.14 },
+          { "def_id": "obsidian_colossus", "x": 0.76, "y": -0.32, "count": 2, "spread": 0.14 }
         ]
       }
     }

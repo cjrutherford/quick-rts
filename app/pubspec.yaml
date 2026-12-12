@@ -60,6 +60,8 @@ flutter:
   uses-material-design: true
   assets:
     - fonts/OFL.txt
+    - assets/insignia/
+    - assets/voices/
   fonts:
     - family: PlexCondensed
       fonts:

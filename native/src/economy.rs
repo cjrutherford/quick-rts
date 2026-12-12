@@ -242,7 +242,7 @@ impl GameState {
             .min(MAX_PLAYER_SUPPLY)
     }
 
-    /// Supply consumed by live player units the player actually built.
+    /// Supply committed to live trained units and queued recruits.
     ///
     /// Scenario-given units are excluded: supply is paid when a unit is
     /// trained, so a mission that starts the player with an army must not open
@@ -261,12 +261,26 @@ impl GameState {
             .map(|(id, _)| id)
             .collect();
 
-        self.world
-            .query::<(&DefinitionRef, &CombatStats)>()
+        let reserved: u32 = self
+            .world
+            .query::<(&Building, &CombatStats)>()
             .iter()
-            .filter(|(id, (_, stats))| stats.alliance == PLAYER_ALLIANCE && !free.contains(id))
-            .map(|(_, (def, _))| content.require(def.0).supply)
-            .sum()
+            .filter(|(_, (_, stats))| stats.alliance == PLAYER_ALLIANCE)
+            .map(|(_, (b, _))| {
+                b.queue
+                    .iter()
+                    .map(|q| content.require(q.def_id).supply)
+                    .sum::<u32>()
+            })
+            .sum();
+        reserved
+            + self
+                .world
+                .query::<(&DefinitionRef, &CombatStats)>()
+                .iter()
+                .filter(|(id, (_, stats))| stats.alliance == PLAYER_ALLIANCE && !free.contains(id))
+                .map(|(_, (def, _))| content.require(def.0).supply)
+                .sum::<u32>()
     }
 
     pub fn supply_remaining(&self) -> u32 {
@@ -370,6 +384,11 @@ impl GameState {
     }
 
     pub fn set_rally_point(&mut self, building: hecs::Entity, x: f32, y: f32) -> ProductionRequest {
+        let (gx, gy) = self.world_to_grid(Vec3::new(x, y, 0.0));
+        if !(-1.0..=1.0).contains(&x) || !(-1.0..=1.0).contains(&y) || !self.map.is_walkable(gx, gy)
+        {
+            return ProductionRequest::Refused(ProductionError::BlockedTerrain);
+        }
         let ok = match self.world.get::<&mut Building>(building) {
             Ok(mut b) => {
                 b.rally = Some(Vec3::new(x, y, 0.0));
@@ -404,22 +423,35 @@ impl GameState {
                 }
             }
         }
-        !self.structure_at(x, y, def.radius)
+        !self.structure_at(x, y, def)
     }
 
     /// Is any structure or resource node overlapping this footprint?
-    fn structure_at(&self, x: f32, y: f32, radius: f32) -> bool {
+    fn structure_at(&self, x: f32, y: f32, building: &UnitDefinition) -> bool {
         let center = Vec3::new(x, y, 0.0);
         let mut hit = false;
         let table = content::content();
-        for (_, (other, def_ref)) in self.world.query::<(&Unit, &DefinitionRef)>().iter() {
+        for (id, (other, def_ref)) in self.world.query::<(&Unit, &DefinitionRef)>().iter() {
             let Some(def) = table.get(def_ref.0) else {
                 continue;
             };
             if !def.is_structure() {
                 continue;
             }
-            let combined = def.radius + radius;
+            // The refinery footprint plus the vent radius exceeds extraction
+            // range. Allow it to straddle a free rift, never another building.
+            if building.id == REFINERY_DEF_ID
+                && def.kind == content::UnitKindId::AetherRift
+                && other.position.distance(center) <= self.collect_range()
+                && self
+                    .world
+                    .get::<&ResourceNode>(id)
+                    .is_ok_and(|node| node.amount_remaining > 0)
+                && self.collectors_on(id) == 0
+            {
+                continue;
+            }
+            let combined = def.radius + building.radius;
             if other.position.distance(center) < combined {
                 hit = true;
                 break;
@@ -453,7 +485,25 @@ impl GameState {
         self.player_aether -= def.cost_aether;
         let stable_id: &'static str = content::intern_id(&def.id);
         drop(table);
-        self.spawn_definition(stable_id, x, y, Some(Building::new(stable_id)));
+        let structure = self.spawn_definition(stable_id, x, y, Some(Building::new(stable_id)));
+        // A refinery is also a gold drop-off. Only attach it when a free
+        // vent is within reach, using the same rules as a manual order.
+        if stable_id == REFINERY_DEF_ID {
+            let pos = Vec3::new(x, y, 0.0);
+            let nearest = self
+                .world
+                .query::<(&Unit, &ResourceNode)>()
+                .iter()
+                .filter(|(id, (_, node))| {
+                    node.resource_type == ResourceType::Aether
+                        && self.check_collect(structure, *id).is_ok()
+                })
+                .map(|(id, (unit, _))| (id, unit.position.distance_squared(pos)))
+                .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+            if let Some((vent, _)) = nearest {
+                let _ = self.order_collect(structure, vent);
+            }
+        }
         self.push_order_ping(Vec3::new(x, y, 0.0), [0.35, 0.96, 0.85]);
         self.push_audio("build_placed", 0, true);
         ProductionRequest::Accepted
@@ -694,66 +744,33 @@ impl GameState {
                 }
             }
 
-            if let Some((_, def_id, rally)) = completed {
-                self.deliver_from_building(def_id, rally);
+            if let Some((producer, def_id, rally)) = completed {
+                self.deliver_from_building(producer, def_id, rally);
             }
         }
     }
 
-    /// Put a finished unit into the world at the rally point, or at the
-    /// building itself when no rally is set.
-    fn deliver_from_building(&mut self, def_id: &'static str, rally: Option<Vec3>) {
-        let table = content::content();
-        let def = table.require(def_id);
-        if def.is_structure() {
-            return; // structures are placed, never delivered
-        }
-
-        let spawn_at = match rally {
-            Some(p)
-                if self
-                    .map
-                    .is_walkable(self.world_to_grid(p).0, self.world_to_grid(p).1) =>
-            {
-                p
-            }
-            _ => self.nearest_walkable_near(def_id),
+    /// Leave the producer on its nearest walkable edge, then travel to
+    /// the flag. A blocked destination must never teleport a recruit.
+    fn deliver_from_building(
+        &mut self,
+        producer: hecs::Entity,
+        def_id: &'static str,
+        rally: Option<Vec3>,
+    ) {
+        let Ok(origin) = self.world.get::<&Unit>(producer).map(|u| u.position) else {
+            return;
         };
-        self.spawn_definition(def_id, spawn_at.x, spawn_at.y, None);
+        let exits = self.walkable_neighbours(origin, 8);
+        let spawn_at = exits.first().copied().unwrap_or(origin);
+        let recruit = self.spawn_definition(def_id, spawn_at.x, spawn_at.y, None);
+        if let Some(goal) = rally
+            && let Some(route) = self.find_path(spawn_at, goal)
+        {
+            let _ = self.world.insert_one(recruit, crate::game::Path(route));
+        }
         self.push_order_ping(spawn_at, [0.35, 1.0, 0.55]);
         self.push_audio("unit_trained", 0, false);
-    }
-
-    /// Somewhere legal to appear, used when the rally is blocked.
-    fn nearest_walkable_near(&self, def_id: &str) -> Vec3 {
-        let table = content::content();
-        let def = table.require(def_id);
-        // Look for any already-placed friendly building to spawn beside.
-        let anchor = self
-            .world
-            .query::<(&Unit, &DefinitionRef)>()
-            .iter()
-            .find(|(_, (_, d))| is_player_definition(d.0))
-            .map(|(_, (u, _))| u.position);
-
-        if let Some(a) = anchor {
-            let (cx, cy) = self.world_to_grid(a);
-            for radius in 1..4i32 {
-                for dx in -radius..=radius {
-                    for dy in -radius..=radius {
-                        let (gx, gy) = (cx + dx, cy + dy);
-                        if gx < 0 || gx >= MAP_SIZE as i32 || gy < 0 || gy >= MAP_SIZE as i32 {
-                            continue;
-                        }
-                        if self.map.is_walkable(gx, gy) {
-                            return self.grid_to_world((gx, gy));
-                        }
-                    }
-                }
-            }
-        }
-        let _ = def;
-        Vec3::new(0.0, 0.0, 0.0)
     }
 
     /// Worker delivery loop.

@@ -12,7 +12,7 @@ import '../shared.dart';
 ///
 /// Always shows the whole map regardless of zoom -- that is the entire reason it
 /// can navigate. Left-drag centres the camera on whatever is under the cursor;
-/// right-click issues an attack-move, so the minimap is a control surface and
+/// right-click issues the same order as the battlefield, so the minimap is a control surface and
 /// not just a picture.
 ///
 /// Unit dots and the camera rectangle are painted in world space and mapped
@@ -80,7 +80,7 @@ class Minimap extends StatelessWidget {
 
   void _orderTo(Offset local, Size box) {
     final world = WorldCoords.mapToWorld(local, box);
-    controller.commandAttackMove(world.dx, world.dy);
+    controller.moveSelected(world.dx, world.dy);
   }
 }
 
@@ -115,13 +115,16 @@ class _MinimapPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final cell = size.width / MapGrid.size;
+    final cellWidth = size.width / MapGrid.size;
+    final cellHeight = size.height / MapGrid.size;
     final paint = Paint()..style = PaintingStyle.fill;
 
     final hasFog = visibility.length == MapGrid.size * MapGrid.size;
 
     for (var x = 0; x < MapGrid.size; x++) {
-      for (var y = 0; y < MapGrid.size; y++) {
+      for (var row = 0; row < MapGrid.size; row++) {
+        // Grid row zero is south. Canvas row zero is north.
+        final y = MapGrid.size - 1 - row;
         final index = MapGrid.indexOf(x, y);
         final vis = hasFog ? visibility[index] : 2;
         if (vis == 0) {
@@ -142,7 +145,15 @@ class _MinimapPainter extends CustomPainter {
           paint.color = const Color(0xFF3A3F46);
         }
         // +0.5 closes the hairline gaps a fractional cell would otherwise leave.
-        canvas.drawRect(Rect.fromLTWH(x * cell, y * cell, cell + 0.5, cell + 0.5), paint);
+        canvas.drawRect(
+          Rect.fromLTWH(
+            x * cellWidth,
+            row * cellHeight,
+            cellWidth + 0.5,
+            cellHeight + 0.5,
+          ),
+          paint,
+        );
       }
     }
 
@@ -158,7 +169,7 @@ class _MinimapPainter extends CustomPainter {
           0,
           MapGrid.size - 1,
         );
-        final vis = visibility[gy * MapGrid.size + gx];
+        final vis = visibility[MapGrid.indexOf(gx, gy)];
         final requiredVis = unit.speed > 0.0 ? 2 : 1;
         if (vis < requiredVis) continue;
       }
@@ -181,9 +192,13 @@ class _MinimapPainter extends CustomPainter {
     }
 
     // Camera rectangle: the visible world extent, in minimap space.
-    final h = camHalfExtent;
-    final topLeft = WorldCoords.worldToMap(Offset(camX - h, camY + h), size);
-    final bottomRight = WorldCoords.worldToMap(Offset(camX + h, camY - h), size);
+    // Project the same tilted ground plane used for battlefield clicks.
+    Offset corner(Offset pixel) => WorldCoords.worldToMap(
+      WorldCoords.pixelToWorld(pixel, size, Offset(camX, camY), camHalfExtent),
+      size,
+    );
+    final topLeft = corner(Offset.zero);
+    final bottomRight = corner(size.bottomRight(Offset.zero));
     final view = Rect.fromPoints(topLeft, bottomRight).intersect(Offset.zero & size);
     if (view.width > 1 && view.height > 1) {
       canvas.drawRect(
@@ -218,7 +233,8 @@ class _MinimapPainter extends CustomPainter {
       old.camX != camX ||
       old.camY != camY ||
       old.camHalfExtent != camHalfExtent ||
-      old.units.length != units.length ||
+      old.units != units ||
+      old.appearance != appearance ||
       old.visibility != visibility ||
       old.alert != alert ||
       old.grid != grid;

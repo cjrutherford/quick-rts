@@ -45,6 +45,8 @@ class OutcomeOverlay extends StatelessWidget {
               Text(
                 victory
                     ? (lastMission ? 'CAMPAIGN COMPLETE' : 'VICTORY - OBJECTIVES MET')
+                    : controller.objectives.any((o) => o.detail == 'convoy lost')
+                    ? 'DEFEAT - CONVOY LOST'
                     : 'DEFEAT - ALL VANGUARD FORCES LOST!',
                 textAlign: TextAlign.center,
                 style: const TextStyle(

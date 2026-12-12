@@ -17,14 +17,16 @@
 
 /// Cells across and down. `MeshKind::all()` must not exceed `COLS * ROWS`.
 ///
-/// 8x8 = 64 cells at 128px each gives a power-of-two 1024x1024 mip-mapped atlas
+/// 8x8 = 64 cells at 256px each gives a power-of-two 2048x2048 mip-mapped atlas
 /// with crisp high-resolution material textures for every faction, unit,
 /// building, and environmental prop.
 pub const COLS: u32 = 8;
 pub const ROWS: u32 = 8;
 
-/// Texels per cell (128x128 = 4x texel density over the original 64x64 atlas).
-pub const CELL_PX: u32 = 128;
+/// Keep panel and insignia proportions in design coordinates. Grain,
+/// chamfers and engraved edges are sampled at the full texture resolution.
+const DESIGN_PX: u32 = 128;
+pub const CELL_PX: u32 = DESIGN_PX * 2;
 
 /// Texture edge length in texels.
 pub const ATLAS_PX: u32 = COLS * CELL_PX;
@@ -505,13 +507,13 @@ impl Skin {
         }
     }
 
-    /// Texel colour at a 128x128 cell-local coordinate.
+    /// Texel colour at a cell-local coordinate.
     fn shade(&self, x: u32, y: u32) -> (u8, u8, u8, u8) {
         if self.blank {
             return (0, 0, 0, 0);
         }
-        let fx = x as f32 / CELL_PX as f32;
-        let fy = y as f32 / CELL_PX as f32;
+        let fx = (x as f32 + 0.5) / CELL_PX as f32;
+        let fy = (y as f32 + 0.5) / CELL_PX as f32;
 
         // Top-lit highlight and bottom contact occlusion shared across materials.
         let lit = smoothstep(0.32, 0.0, fy) * self.rim as f32;
@@ -524,6 +526,8 @@ impl Skin {
             >> 24;
         let h_norm = (h1 as f32 / 255.0) - 0.5;
 
+        let (u, w) = (x, y);
+        let (x, y) = (x * DESIGN_PX / CELL_PX, y * DESIGN_PX / CELL_PX);
         match self.style {
             MaterialStyle::ArmorPlate => {
                 // High-res double-beveled sci-fi armor panels (32x64 plates).
@@ -558,13 +562,13 @@ impl Skin {
                 }
                 // Subtle horizontal brushed-metal micro-grain.
                 let brush =
-                    (((y.wrapping_mul(19) ^ (x / 4).wrapping_mul(7)) % 11) as f32 - 5.0) * 1.4;
+                    (((w.wrapping_mul(19) ^ (u / 8).wrapping_mul(7)) % 11) as f32 - 5.0) * 1.4;
                 v += brush + h_norm * 6.0;
             }
             MaterialStyle::Industrial => {
                 // High-contrast diagonal caution chevron trim across upper band.
                 if (12..26).contains(&y) {
-                    if ((x + y) / 9).is_multiple_of(2) {
+                    if ((u + w) / 18).is_multiple_of(2) {
                         v -= self.seam as f32 * 0.85;
                     } else {
                         v += self.rim as f32 * 0.45;
@@ -602,7 +606,7 @@ impl Skin {
                     v -= self.seam as f32 * 0.32;
                 }
                 // Fine biological fibrous ridges & subtle carapace spotting.
-                let ridge = (x as f32 * 0.45 + (fy * 8.0).sin() * 2.0).sin() * 9.0;
+                let ridge = (u as f32 * 0.225 + (fy * 8.0).sin() * 2.0).sin() * 9.0;
                 let spot = ((x / 6).wrapping_mul(31) ^ (y / 6).wrapping_mul(17)) % 19;
                 if spot == 0 {
                     v -= 22.0;
@@ -672,8 +676,66 @@ impl Skin {
             }
         }
 
+        // Broad recessed frames survive mip filtering at squad zoom.
+        // Use the existing fine grain inside them at inspection zoom.
+        let edge = x.min(DESIGN_PX - 1 - x).min(y.min(DESIGN_PX - 1 - y));
+        let bevel = u.min(CELL_PX - 1 - u).min(w.min(CELL_PX - 1 - w));
+        let dx = x.abs_diff(64);
+        let dy = y.abs_diff(64);
+        match self.style {
+            MaterialStyle::ArmorPlate => {
+                if edge < 6 {
+                    v *= 0.38;
+                } else if edge < 10 {
+                    v += 46.0;
+                } else if dx < 45 && (48..76).contains(&y) {
+                    // Inset visor with bright running lights.
+                    v = if (56..64).contains(&y) && dx < 36 && x % 23 > 4 {
+                        252.0
+                    } else {
+                        (v * 0.36).max(48.0)
+                    };
+                } else if dx > 38 && dy < 45 {
+                    v *= 0.70;
+                }
+            }
+            MaterialStyle::Industrial => {
+                if edge < 7 || (36..42).contains(&dx) {
+                    v *= 0.38;
+                } else if edge < 11 {
+                    v += 47.0;
+                } else if dx < 32 && dy < 27 {
+                    // Louvres with a raised leading edge and a deep shadow.
+                    v = match y % 13 {
+                        0..=6 => (v * 0.32).max(46.0),
+                        7..=9 => 248.0,
+                        _ => v,
+                    };
+                }
+            }
+            MaterialStyle::Chitin => {
+                if dx < 6 {
+                    v += 38.0;
+                } else if (y + dx / 2) % 40 < 7 {
+                    v *= 0.45;
+                }
+            }
+            MaterialStyle::Crystal if (25..33).contains(&(dx + dy)) => v *= 0.42,
+            _ => {}
+        }
+        // A one-texel specular lip and shadow on the metal surrounds.
+        if matches!(
+            self.style,
+            MaterialStyle::ArmorPlate | MaterialStyle::Industrial
+        ) {
+            v += match bevel {
+                15 => 32.0,
+                19 => -35.0,
+                _ => 0.0,
+            };
+        }
         let l = v.clamp(0.0, 255.0) as u8;
-        (l, l, l, self.accent_alpha(x, y))
+        (l, l, l, self.accent_alpha(u, w))
     }
 
     /// Team-accent mask, stored in the atlas alpha channel: 255 where the shader
@@ -686,12 +748,13 @@ impl Skin {
         if self.blank {
             return 0;
         }
-        let fx = x as f32 / CELL_PX as f32;
-        let fy = y as f32 / CELL_PX as f32;
+        let fx = (x as f32 + 0.5) / CELL_PX as f32;
+        let fy = (y as f32 + 0.5) / CELL_PX as f32;
+        let (x, y) = (x * DESIGN_PX / CELL_PX, y * DESIGN_PX / CELL_PX);
         let on = match self.style {
             // Shoulder/chest band across the upper plate row plus a vertical stripe.
             MaterialStyle::ArmorPlate => {
-                (20..40).contains(&y) || ((52..76).contains(&x) && y < 104)
+                (16..34).contains(&y) || (y > 75 && (77..97).contains(&(y - x.abs_diff(64) / 2)))
             }
             // The caution-chevron band and a lower banner strip.
             MaterialStyle::Industrial => {

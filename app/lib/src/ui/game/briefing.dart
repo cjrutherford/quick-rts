@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../engine/game_engine.dart';
 import '../../state/studio_controller.dart';
+import '../insignia.dart';
 import '../shared.dart';
 import 'controls_reference.dart';
 import 'landscape.dart';
@@ -118,7 +119,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
       children: [
         Row(
           children: [
-            const Icon(Icons.shield_outlined, color: StudioColors.teal, size: 29),
+            Insignia.citadel.image(36),
             const SizedBox(width: 10),
             Expanded(
               child: Column(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../state/studio_controller.dart';
+import '../insignia.dart';
 import '../shared.dart';
 import 'controls_reference.dart';
 
@@ -45,7 +46,7 @@ class GameHud extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Icon(Icons.shield_outlined, color: StudioColors.teal, size: 18),
+          Insignia.citadel.image(24),
           const SizedBox(width: 8),
           Text(
             title.toUpperCase(),
@@ -79,7 +80,8 @@ class GameHud extends StatelessWidget {
           ),
           const SizedBox(width: 16),
           _ResourceChip(
-            icon: Icons.monetization_on,
+            icon: Insignia.gold,
+            label: 'Gold',
             iconColor: StudioColors.amber,
             value: controller.playerGold,
             background: const Color(0xFF1C1917),
@@ -87,7 +89,8 @@ class GameHud extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           _ResourceChip(
-            icon: Icons.diamond,
+            icon: Insignia.aether,
+            label: 'Aether',
             iconColor: StudioColors.cyan,
             value: controller.playerAether,
             background: const Color(0xFF0C1929),
@@ -135,6 +138,23 @@ class GameHud extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
+          IconButton(
+            tooltip: controller.missionVoice.enabled
+                ? 'Mute radio and unit voices'
+                : 'Enable voice and repeat orders',
+            onPressed: controller.toggleMissionVoice,
+            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+            padding: EdgeInsets.zero,
+            iconSize: 17,
+            color: controller.missionVoice.enabled
+                ? StudioColors.emerald
+                : StudioColors.textMuted,
+            icon: Icon(
+              controller.missionVoice.enabled
+                  ? Icons.record_voice_over
+                  : Icons.voice_over_off,
+            ),
+          ),
           Tooltip(
             message: controller.soundEnabled ? 'Mute SFX' : 'Unmute SFX',
             child: InkWell(
@@ -258,13 +278,15 @@ class GameHud extends StatelessWidget {
 class _ResourceChip extends StatelessWidget {
   const _ResourceChip({
     required this.icon,
+    required this.label,
     required this.iconColor,
     required this.value,
     required this.background,
     required this.border,
   });
 
-  final IconData icon;
+  final Insignia icon;
+  final String label;
   final Color iconColor;
   final int value;
   final Color background;
@@ -272,22 +294,29 @@ class _ResourceChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: border),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: iconColor, size: 14),
-          const SizedBox(width: 4),
-          Text(
-            '$value',
-            style: TextStyle(color: iconColor, fontWeight: FontWeight.bold, fontSize: 11),
-          ),
-        ],
+    return Tooltip(
+      message: label,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: border),
+        ),
+        child: Row(
+          children: [
+            icon.image(17),
+            const SizedBox(width: 4),
+            Text(
+              '$value',
+              style: TextStyle(
+                color: iconColor,
+                fontWeight: FontWeight.bold,
+                fontSize: 11,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -51,6 +51,7 @@ extension StudioCommands on StudioController {
   }
 
   void exitGameMode() {
+    missionVoice.stop();
     isGameMode = false;
     isPlaying = false;
     missionComplete = false;
@@ -101,6 +102,7 @@ extension StudioCommands on StudioController {
       log("Unknown scenario '$scenario'; state left unchanged.");
       return false;
     }
+    missionVoice.stop();
     selectedScenario = scenario;
     gameStatus = 'PLAYING';
     controlGroups.clear();
@@ -189,7 +191,27 @@ extension StudioCommands on StudioController {
     log('Box selected ${selectedUnits.length} unit(s).');
   }
 
+  // A box selection containing soldiers always orders the mobile units.
+  List<BuildingState> get selectedProducers {
+    final selection = selectedUnits;
+    if (selection.isEmpty || selection.any((u) => u.speed > 0)) return const [];
+    final ids = selection.map((u) => u.id).toSet();
+    return buildings
+        .where(
+          (b) =>
+              ids.contains(b.entityBits) && productionOptionsForDef(b.defId).isNotEmpty,
+        )
+        .toList();
+  }
+
   Future<void> moveSelected(double x, double y) async {
+    final producers = selectedProducers;
+    if (producers.isNotEmpty) {
+      for (final building in producers) {
+        await setRally(building, x, y);
+      }
+      return;
+    }
     // Classify the click from state before the order, for the tutorial only.
     final tutorialEvent = tutorial.active ? _classifyRightClick(x, y) : null;
     if (!selectedUnits.any((u) => u.alliance == 0)) playErrorFeedback();
@@ -358,7 +380,7 @@ extension StudioCommands on StudioController {
     final structure = pendingStructure;
     if (structure == null) return;
     final result = await engine.checkPlacement(structure.defId, x, y);
-    if (pendingStructure == null) return; // cancelled while awaiting
+    if (pendingStructure != structure) return; // cancelled or changed while awaiting
     placementAllowed = result.allowed;
     placementReason = result.reason;
     notifyStateChanged();
@@ -430,7 +452,13 @@ extension StudioCommands on StudioController {
 
   /// Send finished units to a point.
   Future<void> setRally(BuildingState building, double x, double y) async {
-    await engine.setRallyPoint(building.entityBits, x, y);
+    if (!await engine.setRallyPoint(building.entityBits, x, y)) {
+      playErrorFeedback();
+      log('Choose open ground for the rally point.');
+      return;
+    }
+    buildings = await engine.buildings();
+    orderPing = OrderPing(x, y, DateTime.now());
     log('Rally point set for ${building.name}.');
     _statusStale = true;
     notifyStateChanged();
@@ -514,10 +542,16 @@ extension StudioCommands on StudioController {
 
   void releaseCameraKey(int keyCode) => _heldCameraKeys.remove(keyCode);
 
-  void releaseAllCameraKeys() => _heldCameraKeys.clear();
+  void releaseAllCameraKeys() {
+    _heldCameraKeys.clear();
+    alertJumpPending = false;
+    edgePanDir = ui.Offset.zero;
+    panningCamera = false;
+  }
 
   /// Applies held pan keys and Game Mode screen-edge scrolling for one frame.
-  Future<void> applyHeldCameraPan() async {
+  Future<void> applyHeldCameraPan(double seconds) async {
+    if (panningCamera || briefingVisible) return;
     var dx = 0.0;
     var dy = 0.0;
     for (final code in _heldCameraKeys) {
@@ -526,17 +560,17 @@ extension StudioCommands on StudioController {
       dx += dir.dx;
       dy += dir.dy;
     }
-    if (isGameMode && edgePanDir != ui.Offset.zero) {
+    if (_heldCameraKeys.isEmpty && isGameMode && edgePanDir != ui.Offset.zero) {
       dx += edgePanDir.dx;
       dy += edgePanDir.dy;
     }
     if (dx == 0 && dy == 0) return;
-    final length = dx.abs() + dy.abs();
+    final length = ui.Offset(dx, dy).distance;
     if (length > 1) {
       dx /= length;
       dy /= length;
     }
-    await panCamera(dx * _panSpeed / 60.0, dy * _panSpeed / 60.0);
+    await panCamera(dx * _panSpeed * seconds, dy * _panSpeed * seconds);
   }
 
   /// Pan by a world-space delta. Used by keyboard, middle-drag and edge scroll.
@@ -654,6 +688,7 @@ extension StudioCommands on StudioController {
   void showBriefing(bool visible) {
     briefingVisible = visible;
     if (visible) {
+      missionVoice.stop();
       isPlaying = false;
       objectives = const [];
       missionMessage = null;
@@ -723,6 +758,9 @@ extension StudioCommands on StudioController {
     missionTitle = missions[index].name;
     missionId = missions[index].id;
     objectives = await engine.objectives();
+    missionComplete = false;
+    gameStatus = _lastAudioGameStatus = 'PLAYING';
+    missionVoice.start(objectives);
     missionMarkers = await _fetchMissionMarkers();
     units = await engine.unitList();
     playerGold = await engine.playerGold();
@@ -761,6 +799,7 @@ extension StudioCommands on StudioController {
   void exitMission() {
     tutorial.deactivate();
     isPlaying = false;
+    missionVoice.stop();
     isGameMode = false;
     updateFogOfWar(false);
     engine.setSkirmishAi(false);
@@ -981,9 +1020,11 @@ extension StudioCommands on StudioController {
     missionId = doc['id'] as String? ?? missionDraft.id;
     missionTitle = doc['name'] as String? ?? missionDraft.name;
     objectives = await engine.objectives();
+    missionComplete = false;
+    gameStatus = _lastAudioGameStatus = 'PLAYING';
+    missionVoice.start(objectives);
     missionMarkers = await _fetchMissionMarkers();
     missionMessage = null;
-    missionComplete = false;
     briefingVisible = false;
     isPlaytestingCustomMission = true;
     isGameMode = true;
@@ -1008,6 +1049,7 @@ extension StudioCommands on StudioController {
     }
     missionDraft = MissionDraft.fromMissionDocument(doc);
     isPlaytestingCustomMission = false;
+    missionVoice.stop();
     isGameMode = false;
     isPlaying = false;
     briefingVisible = false;

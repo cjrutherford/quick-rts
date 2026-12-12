@@ -144,6 +144,17 @@ pub enum FactionId {
     Neutral,
 }
 
+impl FactionId {
+    pub(crate) fn alliance(&self) -> u8 {
+        match self {
+            Self::Vanguard => 0,
+            Self::CrimsonSwarm => 1,
+            Self::ObsidianOrder => 2,
+            Self::Neutral => 3,
+        }
+    }
+}
+
 const UNITS_JSON: &str = include_str!("../content/units.json");
 
 /// All definitions, parsed once.

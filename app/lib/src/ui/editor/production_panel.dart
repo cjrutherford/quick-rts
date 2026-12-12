@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../rust/bridge.dart/api.dart';
 import '../../state/studio_controller.dart';
+import '../insignia.dart';
 import '../shared.dart';
 
 /// Type scale for the economy panel, matching the density of the other panels.
@@ -46,6 +47,16 @@ class ProductionPanel extends StatelessWidget {
       padding: const EdgeInsets.all(10),
       children: [
         _SupplyRow(controller: controller),
+        for (final option in controller.buildableStructures)
+          if (_economyShortcut(option))
+            _StructureButton(controller: controller, option: option),
+        if (controller.isPlacingStructure)
+          Text(
+            controller.pendingStructure!.defId == 'vanguard_refinery'
+                ? 'Click a free Aether Rift to extract automatically. Right-click cancels.'
+                : 'Click open ground to build. Right-click cancels.',
+            style: _S.caption,
+          ),
         const SizedBox(height: 10),
         if (controller.selectedUnits.any((u) => u.defId == 'vanguard_worker'))
           const Padding(
@@ -121,6 +132,9 @@ class _SupplyRow extends StatelessWidget {
   }
 }
 
+bool _economyShortcut(ProductionOption option) =>
+    option.defId == 'vanguard_supply_depot' || option.defId == 'vanguard_refinery';
+
 /// Structures the player can place, with live affordability.
 class _BuildSection extends StatelessWidget {
   const _BuildSection({required this.controller});
@@ -129,9 +143,9 @@ class _BuildSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final options = controller.buildableStructures;
+    final options = controller.buildableStructures.where((o) => !_economyShortcut(o));
     if (options.isEmpty) {
-      return Text('No structures available.', style: _S.caption);
+      return const SizedBox.shrink();
     }
 
     return Column(
@@ -193,7 +207,19 @@ class _StructureButton extends StatelessWidget {
                   : StudioColors.amber.withValues(alpha: 0.6),
             ),
           ),
-          child: Text(option.name.replaceFirst('Vanguard ', ''), style: _S.caption),
+          child: Insignia.label(
+            option.defId,
+            Text(
+              "${active ? 'Placing' : 'Build'} ${option.name.replaceFirst('Vanguard ', '')}"
+              "${option.supply > 0 ? ' +${option.supply} supply' : ''}"
+              ' · ${option.costGold}g'
+              "${option.costAether > 0 ? ' + ${option.costAether}a' : ''}",
+              style: TextStyle(
+                fontSize: 11,
+                color: active ? StudioColors.teal : StudioColors.textPrimary,
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -230,10 +256,9 @@ class _BuildingCard extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  building.name,
-                  style: _S.value,
-                  overflow: TextOverflow.ellipsis,
+                child: Insignia.label(
+                  building.defId,
+                  Text(building.name, style: _S.value, overflow: TextOverflow.ellipsis),
                 ),
               ),
               if (building.maxHp > 0)
@@ -243,6 +268,20 @@ class _BuildingCard extends StatelessWidget {
                 ),
             ],
           ),
+          if (options.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                selected && controller.selectedProducers.isNotEmpty
+                    ? building.rallyX == null
+                          ? 'Recruits exit here. Right-click open ground to set a rally flag.'
+                          : 'Recruits walk to the flag. Right-click to move it.'
+                    : 'Select this building on the map to set its rally point.',
+                style: _S.caption.copyWith(
+                  color: selected ? StudioColors.amber : StudioColors.textMuted,
+                ),
+              ),
+            ),
           if (queue.isNotEmpty) ...[
             const SizedBox(height: 6),
             for (final item in queue)
@@ -372,11 +411,15 @@ class _TrainButton extends StatelessWidget {
             minimumSize: Size.zero,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          child: Text(
-            'Train ${option.name.replaceFirst('Vanguard ', '')} · ${option.costGold}g'
-            "${option.costAether > 0 ? ' + ${option.costAether} aether' : ''}"
-            "${!supplyOk ? ' · needs ${option.supply} supply' : ''}",
-            style: const TextStyle(fontSize: 12),
+          child: Insignia.label(
+            option.defId,
+            Text(
+              'Train ${option.name.replaceFirst('Vanguard ', '')} · ${option.costGold}g'
+              "${option.costAether > 0 ? ' + ${option.costAether} aether' : ''}"
+              "${option.supply > 0 ? ' · ${option.supply} supply' : ''}",
+              style: const TextStyle(fontSize: 12),
+            ),
+            enabled: affordable && supplyOk,
           ),
         ),
       ),

@@ -83,8 +83,8 @@
       "label": "Basin Skirmishers",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_mite", "x": 0.48, "y": 0.35, "count": 5, "spread": 0.16 },
-          { "def_id": "swarm_ravager", "x": 0.56, "y": 0.44, "count": 1 }
+          { "def_id": "swarm_mite", "x": 0.48, "y": 0.35, "count": 7, "spread": 0.16 },
+          { "def_id": "swarm_ravager", "x": 0.56, "y": 0.44, "count": 2, "spread": 0.14 }
         ]
       }
     },
@@ -99,8 +99,8 @@
       "label": "Hatchery Counter-Charge",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_ravager", "x": 0.64, "y": 0.0, "count": 2, "spread": 0.14 },
-          { "def_id": "swarm_broodling", "x": 0.58, "y": 0.42, "count": 3, "spread": 0.16 }
+          { "def_id": "swarm_ravager", "x": 0.64, "y": 0.0, "count": 4, "spread": 0.14 },
+          { "def_id": "swarm_broodling", "x": 0.58, "y": 0.42, "count": 5, "spread": 0.16 }
         ]
       }
     }

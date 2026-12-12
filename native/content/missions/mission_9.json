@@ -83,8 +83,8 @@
       "label": "Citadel Sortie",
       "wave": {
         "spawns": [
-          { "def_id": "obsidian_sentinel", "x": 0.45, "y": 0.45, "count": 3, "spread": 0.14 },
-          { "def_id": "obsidian_warden", "x": 0.50, "y": 0.48, "count": 2, "spread": 0.11 }
+          { "def_id": "obsidian_sentinel", "x": 0.45, "y": 0.45, "count": 5, "spread": 0.14 },
+          { "def_id": "obsidian_warden", "x": 0.50, "y": 0.48, "count": 4, "spread": 0.11 }
         ]
       }
     },
@@ -99,8 +99,8 @@
       "label": "Inner Sanctum Guard",
       "wave": {
         "spawns": [
-          { "def_id": "obsidian_colossus", "x": 0.60, "y": 0.60, "count": 1 },
-          { "def_id": "obsidian_sentinel", "x": 0.55, "y": 0.55, "count": 3, "spread": 0.16 }
+          { "def_id": "obsidian_colossus", "x": 0.60, "y": 0.60, "count": 3, "spread": 0.14 },
+          { "def_id": "obsidian_sentinel", "x": 0.55, "y": 0.55, "count": 6, "spread": 0.16 }
         ]
       }
     }
