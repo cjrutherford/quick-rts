@@ -500,7 +500,9 @@ fn iron_pass_high_density_viewport_captures_the_opening_army() {
         let bytes = render_until_ready(renderer, &game);
         assert_eq!(bytes.len(), 1600 * 1200 * 4);
         let blue = bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| p[2] > 120 && p[2].saturating_sub(p[0]) > 60)
             .count();
         assert!(

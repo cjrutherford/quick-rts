@@ -1243,9 +1243,9 @@ mod tests {
         m.box_([-0.2, -0.1, 0.0], [0.2, 0.1, 0.3]);
         let (vertices, _) = m.build();
         assert_eq!(vertices.len(), 36);
-        for face in vertices.chunks_exact(6) {
-            for tri in face.chunks_exact(3) {
-                let [a, b, c] = [tri[0].tex_coords, tri[1].tex_coords, tri[2].tex_coords];
+        for face in vertices.as_chunks::<6>().0 {
+            for [v0, v1, v2] in face.as_chunks::<3>().0 {
+                let [a, b, c] = [v0.tex_coords, v1.tex_coords, v2.tex_coords];
                 let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
                 assert!(
                     (area.abs() - 1.0).abs() < 1e-6,
