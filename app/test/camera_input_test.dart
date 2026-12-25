@@ -13,8 +13,8 @@ import 'studio_controller_test.dart' show CountingEngine;
 final wide = math.sqrt(4 / 3);
 
 void main() {
-  Future<StudioController> mount(WidgetTester tester) async {
-    final c = StudioController(engine: CountingEngine(), isWeb: true)
+  Future<StudioController> mount(WidgetTester tester, {bool web = true}) async {
+    final c = StudioController(engine: CountingEngine(), isWeb: web)
       ..initialized = true
       ..isGameMode = true;
     addTearDown(c.dispose);
@@ -86,10 +86,37 @@ void main() {
     tester.view.devicePixelRatio = 2;
     tester.view.physicalSize = const Size(1600, 1200);
     addTearDown(tester.view.reset);
-    final c = await mount(tester);
+    final c = await mount(tester, web: false);
     await tester.pump(const Duration(milliseconds: 120));
     expect(c.engine.viewportWidth, 1600);
     expect(c.engine.viewportHeight, 1200);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('web adapts only the battlefield after sustained slow frames', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1920, 960);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = await mount(tester);
+    Future<void> check(int width) async {
+      c.frame.pulse();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(c.engine.viewportWidth, width);
+      expect(c.engine.viewportHeight, width ~/ 2);
+      expect(c.canvasSize, const Size(1920, 960));
+    }
+
+    await check(1280);
+    var step = 0;
+    for (final ms in [40, 40, 10, 10]) {
+      for (var i = 0; i < 24; i++) {
+        c.webFrameBudget.record(Duration(milliseconds: ms));
+      }
+      await check([960, 768, 960, 1280][step++]);
+    }
     await tester.pumpWidget(const SizedBox());
   });
 }

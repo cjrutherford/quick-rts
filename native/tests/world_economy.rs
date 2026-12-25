@@ -386,3 +386,38 @@ fn attack_move_resumes_after_a_skirmish_and_respects_cliffs() {
     }
     assert!(g.world.get::<&Unit>(e).unwrap().position.x > 0.4);
 }
+
+#[test]
+fn elevation_cliffs_block_both_planners_until_a_ramp_opens() {
+    use native::game::FlowField;
+    for n in [96, 384] {
+        let mut g = GameState::new();
+        g.clear_units();
+        g.resize_map(n);
+        let mid = n / 2;
+        for col in &mut g.map.elevation[..mid] {
+            col.fill(0.);
+        }
+        for col in &mut g.map.elevation[mid..] {
+            col.fill(0.8);
+        }
+        let start = g.grid_to_world((mid as i32 - 5, 12));
+        let end = g.grid_to_world((mid as i32 + 5, 12));
+        let field = || FlowField::new((mid + 5, 12), end, &g.map);
+        assert!(!g.map.clear_line(start, end));
+        assert!(!g.map.clear_line(end, start));
+        assert!(g.find_path(start, end).is_none());
+        assert_eq!(field().integration_field[mid - 5][12], u16::MAX);
+        for x in 0..n {
+            let h = (0.4 + (x as f32 - mid as f32) * 10. / n as f32).clamp(0., 0.8);
+            g.map.elevation[x][mid..mid + 4].fill(h);
+        }
+        assert!(g.find_path(start, end).is_some());
+        assert_ne!(
+            FlowField::new((mid + 5, 12), end, &g.map).integration_field[mid - 5][12],
+            u16::MAX
+        );
+        g.map.elevation[mid][13] = 0.;
+        assert!(!g.map.can_step(mid as i32 - 1, 12, mid as i32, 13));
+    }
+}

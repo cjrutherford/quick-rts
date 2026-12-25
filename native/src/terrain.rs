@@ -294,6 +294,23 @@ pub fn cell_biome(game: &GameState, x: usize, y: usize) -> Biome {
     if !game.map.grid[x][y] {
         return Biome::Rock;
     }
+    // Surface the actual traversal boundary at any map resolution. Ignore
+    // water here so a carved basin still has its natural shoreline.
+    let n = game.map.size();
+    if [
+        (x.saturating_sub(1), y),
+        ((x + 1).min(n - 1), y),
+        (x, y.saturating_sub(1)),
+        (x, (y + 1).min(n - 1)),
+    ]
+    .into_iter()
+    .any(|(u, v)| {
+        !game.map.water[u][v]
+            && (game.map.elevation[x][y] - game.map.elevation[u][v]).abs()
+                > game.map.max_step_rise()
+    }) {
+        return Biome::Rock;
+    }
     biome_at(
         game.map.elevation[x][y],
         slope_at(game, x, y),
@@ -312,7 +329,16 @@ pub fn cell_biome(game: &GameState, x: usize, y: usize) -> Biome {
 pub fn cell_color(game: &GameState, x: usize, y: usize) -> [f32; 3] {
     let biome = cell_biome(game, x, y);
     let mut base = match game.theater.surfaces.get(x).and_then(|r| r.get(y)) {
-        Some(1) => [0.49, 0.36, 0.22],
+        Some(1 | 5) if biome != Biome::Rock => {
+            let earth = [0.49, 0.36, 0.22];
+            let ground = biome.color_for_theme(game.map.theme);
+            let wear = if game.theater.surfaces[x][y] == 1 {
+                0.84
+            } else {
+                0.38
+            };
+            std::array::from_fn(|i| ground[i] + (earth[i] - ground[i]) * wear)
+        }
         Some(s @ (2 | 3)) => {
             let laid = if *s == 2 {
                 [0.28, 0.52, 0.54]

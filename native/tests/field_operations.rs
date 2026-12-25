@@ -62,6 +62,15 @@ fn bridge_requires_a_worker_and_reopens_the_water_cells() {
     assert!(g.mission.as_ref().unwrap().progress[3].complete);
     assert!(g.map.is_walkable(x, y));
     assert!(g.world.get::<&Unit>(worker).is_ok());
+    assert!(g.map.clear_line(
+        glam::Vec3::new(-0.38, 0., 0.),
+        glam::Vec3::new(0.10, 0., 0.)
+    ));
+    let bank = g.world_to_grid(glam::Vec3::new(-0.15, 0.09, 0.));
+    assert!(
+        g.map.is_water(bank.0, bank.1),
+        "river beside the deck must remain intact"
+    );
 }
 
 #[test]

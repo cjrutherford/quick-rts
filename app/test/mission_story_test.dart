@@ -257,6 +257,9 @@ void main() {
     );
     await render();
     expect(find.text('Objectives 1/4'), findsOneWidget);
+    expect(find.text('Hold the pass'), findsNothing);
+    await tester.tap(find.byTooltip('Show objectives (O)'));
+    await render();
     expect(find.text('Later'), findsNothing);
     expect(find.text('Because of Hold the pass.'), findsNothing);
     final size = tester.getSize(find.byType(ObjectiveTracker));
@@ -268,6 +271,9 @@ void main() {
     await tester.pump();
     expect(c.camX, closeTo(.4, .001));
     expect(c.camY, closeTo(-.3, .001));
+    await render();
+    expect(find.text('Hold the pass'), findsNothing);
+    c.cycleObjectives();
     expect(mapClicks, 1);
 
     c.cycleObjectives();

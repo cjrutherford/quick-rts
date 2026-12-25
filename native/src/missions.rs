@@ -1906,22 +1906,30 @@ impl GameState {
                 }
             }
             if op.passage {
-                self.paint_water(x + 0.14, y, 0.19, false);
+                // A worker builds an eastbound deck from the signal post.
+                // Match both banks, leaving the channel intact beside it.
+                let n = self.map.size() as i32;
                 let (cx, cy) = self.world_to_grid(glam::Vec3::new(x + 0.14, y, 0.));
-                let radius = (0.10 * self.map.size() as f32) as i32;
-                for dx in -radius..=radius {
-                    for dy in -radius..=radius {
-                        let (a, b) = ((cx + dx) as usize, (cy + dy) as usize);
-                        if a < self.map.size()
-                            && b < self.map.size()
-                            && dx * dx + dy * dy <= radius * radius
+                let radius = (0.10 * n as f32) as i32;
+                let half_width = if op.worker { radius / 4 } else { radius };
+                let left = (cx - radius).max(0) as usize;
+                let right = (cx + radius).min(n - 1) as usize;
+                for b in (cy - half_width).max(0)..=(cy + half_width).min(n - 1) {
+                    let b = b as usize;
+                    let west = self.map.elevation[left][b];
+                    let east = self.map.elevation[right][b];
+                    for a in left..=right {
+                        if !op.worker
+                            && (a as i32 - cx).pow(2) + (b as i32 - cy).pow(2) > radius.pow(2)
                         {
-                            self.map.grid[a][b] = true;
-                            self.map.water[a][b] = false;
-                            if dy.abs() < radius / 4 {
-                                self.theater.surfaces[a][b] = 3;
-                            }
-                            self.map.elevation[a][b] = 0.;
+                            continue;
+                        }
+                        self.map.grid[a][b] = true;
+                        self.map.water[a][b] = false;
+                        if op.worker {
+                            let t = (a - left) as f32 / (right - left) as f32;
+                            self.map.elevation[a][b] = west + t * (east - west);
+                            self.theater.surfaces[a][b] = 3;
                         }
                     }
                 }

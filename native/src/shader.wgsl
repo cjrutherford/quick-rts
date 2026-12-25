@@ -471,6 +471,27 @@ fn ground_swell(gp: vec2<f32>) -> f32 {
     return value_noise(gp * 6.5) * 0.64 + value_noise(gp * 17.0 + 9.3) * 0.36;
 }
 
+// WebGL2 fallback. Use the mesh's baked biome, relief and shadow colours
+// with a single grain sample instead of procedural micro-normal layers.
+@fragment
+fn fs_terrain_gl(in: TerrainVertexOutput) -> @location(0) vec4<f32> {
+    let wp = in.world_pos.xy;
+    let n = normalize(in.normal);
+    let grain = value_noise(wp * globals.view_extent.y * 46.0);
+    let light = 0.55 * in.shade.y + 0.53 * in.shade.x * max(dot(n, LIGHT_DIR), 0.0);
+    var col = in.color * light * (0.93 + 0.14 * grain);
+    if (in.is_water > 0.3) {
+        let ripple = sin(wp.x * 91.0 + wp.y * 47.0 + globals.time.x * 1.6);
+        let water = in.color * (0.93 + 0.08 * ripple + 0.12 * grain);
+        let shore = 1.0 - smoothstep(0.36, 0.60, in.is_water);
+        let mix_water = smoothstep(0.33, 0.43, in.is_water)
+            * (1.0 - smoothstep(0.004, 0.016, in.world_pos.z - WATER_SURFACE_Z));
+        col = mix(col, water + vec3<f32>(0.22 * shore), mix_water);
+    }
+    col = mix(col, FOG_COLOR, fog_amount(in.world_pos));
+    return vec4<f32>(apply_fog_of_war(col, fog_of_war_sample(wp)), 1.0);
+}
+
 @fragment
 fn fs_terrain(in: TerrainVertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);

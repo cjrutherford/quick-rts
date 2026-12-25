@@ -1,4 +1,4 @@
-use crate::game::{DefinitionRef, GameState, MAP_SIZE, Selected, Unit};
+use crate::game::{DefinitionRef, GameState, MAP_SIZE, Selected, TERRAIN_Z_SCALE, Unit};
 use crate::livery::{Livery, SIDES};
 use glam::{Mat4, Vec3};
 use wgpu::{
@@ -98,10 +98,6 @@ const TERRAIN_GRID_STRIDE: usize = TERRAIN_VISUAL_SIZE + 1;
 const TERRAIN_SURFACE_VERTS: usize = TERRAIN_GRID_STRIDE * TERRAIN_GRID_STRIDE;
 const TERRAIN_SKIRT_VERTS: usize = 4 * 2 * TERRAIN_GRID_STRIDE;
 const TERRAIN_VERTEX_COUNT: usize = TERRAIN_SURFACE_VERTS + TERRAIN_SKIRT_VERTS;
-/// Maps biome elevation units (`-0.35..1.6`) into proportional world Z height
-/// for the `2.0`-wide battlefield so hills read as realistic 3D ridges rather
-/// than screen-filling spikes, and water sits as a recessed flat plane.
-const TERRAIN_Z_SCALE: f32 = 0.20;
 const WATER_SURFACE_Z: f32 = -0.024;
 const TERRAIN_SKIRT_BOTTOM_Z: f32 = -0.16;
 
@@ -175,17 +171,12 @@ fn accent_pad(liveries: &[Livery; SIDES], alliance: Option<u8>, flash: f32) -> [
     }
 }
 
-/// Four samples: the most every backend, WebGL2 included, promises for the
-/// formats used here. Units are a few dozen pixels tall, so an unfiltered edge
-/// is a large share of what the player is trying to recognise.
-const SAMPLES: u32 = 4;
-/// Stencil, so overlapping cast shadows darken the ground once, not twice.
+/// Keep four samples on desktop and WebGPU. The WebGL2 fallback can run
+/// in software, where multisample storage and resolve dominate small frames.
+fn samples(backend: &str) -> u32 {
+    if backend == "webgl2" { 1 } else { 4 }
+}
 const DEPTH_FORMAT: TextureFormat = TextureFormat::Depth24PlusStencil8;
-const MULTISAMPLE: wgpu::MultisampleState = wgpu::MultisampleState {
-    count: SAMPLES,
-    mask: !0,
-    alpha_to_coverage_enabled: false,
-};
 
 const RT_MESH: f32 = 0.0;
 const RT_RING: f32 = 1.0;
@@ -647,7 +638,7 @@ struct RenderTargets {
     render_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
     /// The multisampled colour buffer, resolved into the visible target.
-    msaa_view: wgpu::TextureView,
+    msaa_view: Option<wgpu::TextureView>,
     readback: Vec<std::sync::Arc<ReadbackSlot>>,
     capture_slot: std::sync::Arc<ReadbackSlot>,
 }
@@ -831,21 +822,25 @@ fn upload_mesh(
     }
 }
 
+// WebGL2 reuses every other vertex in each direction, including skirts.
+fn terrain_step(backend: &str) -> usize {
+    if backend == "webgl2" { 2 } else { 1 }
+}
+
 /// Builds the static index buffer for the continuous `(TERRAIN_VISUAL_SIZE+1)^2`
 /// subdivided heightmap surface plus four solid diorama edge skirts.
-fn build_terrain_indices() -> Vec<u32> {
+fn build_terrain_indices(step: usize) -> Vec<u32> {
     let stride = TERRAIN_GRID_STRIDE;
-    let mut indices = Vec::with_capacity(
-        TERRAIN_VISUAL_SIZE * TERRAIN_VISUAL_SIZE * 6 + 4 * TERRAIN_VISUAL_SIZE * 6,
-    );
+    let side_cells = TERRAIN_VISUAL_SIZE / step;
+    let mut indices = Vec::with_capacity(side_cells * (side_cells + 4) * 6);
 
     // Connected top surface.
-    for x in 0..TERRAIN_VISUAL_SIZE {
-        for y in 0..TERRAIN_VISUAL_SIZE {
+    for x in (0..TERRAIN_VISUAL_SIZE).step_by(step) {
+        for y in (0..TERRAIN_VISUAL_SIZE).step_by(step) {
             let i00 = (x * stride + y) as u32;
-            let i10 = ((x + 1) * stride + y) as u32;
-            let i01 = (x * stride + y + 1) as u32;
-            let i11 = ((x + 1) * stride + y + 1) as u32;
+            let i10 = ((x + step) * stride + y) as u32;
+            let i01 = (x * stride + y + step) as u32;
+            let i11 = ((x + step) * stride + y + step) as u32;
             indices.extend_from_slice(&[i00, i10, i11, i00, i11, i01]);
         }
     }
@@ -853,10 +848,10 @@ fn build_terrain_indices() -> Vec<u32> {
     // Four vertical diorama edge skirts.
     for side in 0..4 {
         let base = (TERRAIN_SURFACE_VERTS + side * 2 * stride) as u32;
-        for i in 0..TERRAIN_VISUAL_SIZE {
+        for i in (0..TERRAIN_VISUAL_SIZE).step_by(step) {
             let top0 = base + (i * 2) as u32;
             let bot0 = top0 + 1;
-            let top1 = base + ((i + 1) * 2) as u32;
+            let top1 = base + ((i + step) * 2) as u32;
             let bot1 = top1 + 1;
             indices.extend_from_slice(&[top0, bot0, bot1, top0, bot1, top1]);
         }
@@ -1468,6 +1463,7 @@ fn fill_terrain_props(game: &GameState, out: &mut Vec<MapProp>) {
 
 /// Allocates the colour texture, depth view, and staging readback buffers for `(width, height)`.
 fn create_render_targets(
+    samples: u32,
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     width: u32,
@@ -1475,7 +1471,7 @@ fn create_render_targets(
 ) -> (
     wgpu::Texture,
     wgpu::TextureView,
-    wgpu::TextureView,
+    Option<wgpu::TextureView>,
     Vec<std::sync::Arc<ReadbackSlot>>,
     std::sync::Arc<ReadbackSlot>,
 ) {
@@ -1504,7 +1500,7 @@ fn create_render_targets(
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: SAMPLES,
+            sample_count: samples,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
             usage: TextureUsages::RENDER_ATTACHMENT,
@@ -1513,22 +1509,24 @@ fn create_render_targets(
         })
         .create_view(&TextureViewDescriptor::default());
 
-    let msaa_view = device
-        .create_texture(&TextureDescriptor {
-            size: Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: SAMPLES,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: TextureUsages::RENDER_ATTACHMENT,
-            label: Some("Multisampled Colour"),
-            view_formats: &[],
-        })
-        .create_view(&TextureViewDescriptor::default());
+    let msaa_view = (samples > 1).then(|| {
+        device
+            .create_texture(&TextureDescriptor {
+                size: Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: TextureUsages::RENDER_ATTACHMENT,
+                label: Some("Multisampled Colour"),
+                view_formats: &[],
+            })
+            .create_view(&TextureViewDescriptor::default())
+    });
 
     let unaligned_bytes_per_row = std::mem::size_of::<u32>() as u32 * width;
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -1752,6 +1750,10 @@ impl Renderer {
         // Use WebGL2-compatible limits on GL/WebGL2 backends so downlevel
         // contexts never fail device creation, while keeping full texture
         // resolution offered by the adapter.
+        let multisample = wgpu::MultisampleState {
+            count: samples(backend_name),
+            ..Default::default()
+        };
         let required_limits = if adapter_info.backend == wgpu::Backend::Gl {
             wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
         } else {
@@ -2038,7 +2040,11 @@ impl Renderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_terrain"),
+                entry_point: Some(if backend_name == "webgl2" {
+                    "fs_terrain_gl"
+                } else {
+                    "fs_terrain"
+                }),
                 targets: std::slice::from_ref(&color_target),
                 compilation_options: Default::default(),
             }),
@@ -2053,7 +2059,7 @@ impl Renderer {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: MULTISAMPLE,
+            multisample,
             multiview: None,
             cache: None,
         });
@@ -2131,7 +2137,7 @@ impl Renderer {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: MULTISAMPLE,
+            multisample,
             multiview: None,
             cache: None,
         });
@@ -2168,7 +2174,7 @@ impl Renderer {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: MULTISAMPLE,
+            multisample,
             multiview: None,
             cache: None,
         });
@@ -2211,7 +2217,7 @@ impl Renderer {
                     stencil,
                     bias: wgpu::DepthBiasState::default(),
                 }),
-                multisample: MULTISAMPLE,
+                multisample,
                 multiview: None,
                 cache: None,
             })
@@ -2251,9 +2257,9 @@ impl Renderer {
             .collect();
 
         let (render_texture, depth_view, msaa_view, readback, capture_slot) =
-            create_render_targets(&device, format, width, height);
+            create_render_targets(samples(backend_name), &device, format, width, height);
 
-        let terrain_indices = build_terrain_indices();
+        let terrain_indices = build_terrain_indices(terrain_step(backend_name));
         let terrain_index_count = terrain_indices.len() as u32;
         let terrain_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Terrain Vertex Buffer"),
@@ -2433,8 +2439,13 @@ impl Renderer {
             );
         }
 
-        let (render_texture, depth_view, msaa_view, readback, capture_slot) =
-            create_render_targets(&self.device, self.format, width, height);
+        let (render_texture, depth_view, msaa_view, readback, capture_slot) = create_render_targets(
+            samples(self.backend_name),
+            &self.device,
+            self.format,
+            width,
+            height,
+        );
         let mut cur = self.targets.write().unwrap_or_else(|e| e.into_inner());
         cur.width = width;
         cur.height = height;
@@ -2871,7 +2882,12 @@ impl Renderer {
         // Environmental 3D props (evergreen pine groves & mossy boulders) + ground shadows.
         {
             let props = self.terrain_props.lock().unwrap_or_else(|e| e.into_inner());
+            let (sin, cos) = tilt_trig();
             for prop in props.iter() {
+                let screen_y = (prop.y - game.camera.pos.y) * cos + prop.z * sin;
+                if screen_y.abs() > half_y + 0.005 + 2.0 * prop.scale.max(prop.shadow_scale) {
+                    continue;
+                }
                 if (prop.x - game.camera.pos.x).abs()
                     > half_x + 0.005 + 2.0 * prop.scale.max(prop.shadow_scale)
                 {
@@ -3337,6 +3353,16 @@ impl Renderer {
             }
             let mesh = entity_mesh(id, def.0);
             let elev = game.get_elevation_at(unit.position.x, unit.position.y) * TERRAIN_Z_SCALE;
+            if self.backend_name == "webgl2" {
+                let (sin, cos) = tilt_trig();
+                let padding = 0.32 / game.field_scale;
+                if (unit.position.x - game.camera.pos.x).abs() > half_x + padding
+                    || ((unit.position.y - game.camera.pos.y) * cos + elev * sin).abs()
+                        > half_y + padding
+                {
+                    continue;
+                }
+            }
             let (cf, sf) = if unit.speed > 0.0 || def.0 == "vanguard_supply_truck" {
                 (unit.facing.cos(), unit.facing.sin())
             } else if stands_at_an_angle(mesh) {
@@ -3485,8 +3511,8 @@ impl Renderer {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Render Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &targets_guard.msaa_view,
-                    resolve_target: Some(target),
+                    view: targets_guard.msaa_view.as_ref().unwrap_or(target),
+                    resolve_target: targets_guard.msaa_view.as_ref().map(|_| target),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: 0.008,
@@ -3494,8 +3520,11 @@ impl Renderer {
                             b: 0.016,
                             a: 1.0,
                         }),
-                        // Only the resolved image is ever read.
-                        store: wgpu::StoreOp::Discard,
+                        store: if targets_guard.msaa_view.is_some() {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -3524,7 +3553,7 @@ impl Renderer {
             // The tilt leaves x untouched. The surface is indexed in x-major
             // strips, so crop both sides without rebuilding the mesh or
             // cutting off elevated ground. Skirts follow the surface indices.
-            let n = TERRAIN_VISUAL_SIZE as u32;
+            let n = (TERRAIN_VISUAL_SIZE / terrain_step(self.backend_name)) as u32;
             let strip = |x: f32| ((x + 1.) * 0.5 * n as f32).clamp(0., n as f32);
             let first = strip(game.camera.pos.x - half_x).floor() as u32;
             let end = strip(game.camera.pos.x + half_x).ceil() as u32;
@@ -4198,7 +4227,11 @@ mod tests {
     #[test]
     fn terrain_vertex_layout_matches_wgsl() {
         assert_eq!(std::mem::size_of::<TerrainVertex>(), 48);
-        let indices = build_terrain_indices();
+        let coarse = build_terrain_indices(terrain_step("webgl2"));
+        let n = TERRAIN_VISUAL_SIZE / 2;
+        assert_eq!(coarse.len(), n * (n + 4) * 6);
+        assert!(coarse.iter().all(|&i| (i as usize) < TERRAIN_VERTEX_COUNT));
+        let indices = build_terrain_indices(1);
         assert_eq!(
             indices.len(),
             TERRAIN_VISUAL_SIZE * TERRAIN_VISUAL_SIZE * 6 + 4 * TERRAIN_VISUAL_SIZE * 6

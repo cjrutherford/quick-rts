@@ -175,6 +175,9 @@ impl GameState {
     pub fn install_world(&mut self, plan: &WorldPlan) {
         let n = self.map.size();
         self.theater.surfaces = vec![vec![0; n]; n];
+        // Crossings cut through authored barriers back to the underlying
+        // hillside. Flattening them to sea level leaves a cliff at either end.
+        let ground = self.map.elevation.clone();
         for f in &plan.features {
             let a = point(f.a);
             let d = point(f.b) - a;
@@ -196,8 +199,8 @@ impl GameState {
                 }
                 continue;
             }
-            for x in 0..n {
-                for y in 0..n {
+            for (x, column) in ground.iter().enumerate() {
+                for (y, &base_height) in column.iter().enumerate() {
                     let v = self.grid_to_world((x as i32, y as i32)) - a;
                     let t = (v.dot(d) / d.length_squared().max(1e-8)).clamp(0., 1.);
                     let r = (v - d * t).length() / f.width;
@@ -207,6 +210,15 @@ impl GameState {
                     let surface = &mut self.theater.surfaces[x][y];
                     match f.kind.as_str() {
                         "river" => {
+                            // Erode the two banks independently within the painted
+                            // corridor. Keep a continuous channel down its centre.
+                            let p = v + a;
+                            let bank = 0.84
+                                + 0.11 * (p.x * 28. + p.y * 34.).sin()
+                                + 0.05 * (p.x * 81. - p.y * 73.).cos();
+                            if r > bank {
+                                continue;
+                            }
                             self.map.water[x][y] = true;
                             self.map.elevation[x][y] = -0.16;
                             *surface = 0
@@ -226,16 +238,23 @@ impl GameState {
                         "ford" | "bridge" | "ramp" => {
                             self.map.water[x][y] = false;
                             self.map.grid[x][y] = true;
-                            self.map.elevation[x][y] = if f.kind == "ramp" {
-                                0.24 * (1. - r)
-                            } else {
-                                0.
-                            };
+                            self.map.elevation[x][y] = base_height.max(0.);
                             *surface = if f.kind == "ford" { 2 } else { 3 }
                         }
                         _ => {
-                            if self.map.grid[x][y] && !self.map.water[x][y] {
-                                *surface = 1
+                            if self.map.grid[x][y] && !self.map.water[x][y] && *surface == 0 {
+                                // Keep a worn centre and break up the straight brush edge.
+                                let p = v + a;
+                                let verge = r
+                                    + 0.10 * (p.x * 89. + p.y * 61.).sin()
+                                    + 0.07 * (p.y * 177. - p.x * 105.).cos();
+                                *surface = if verge < 0.61 {
+                                    1
+                                } else if verge < 0.86 {
+                                    5
+                                } else {
+                                    0
+                                }
                             }
                         }
                     }

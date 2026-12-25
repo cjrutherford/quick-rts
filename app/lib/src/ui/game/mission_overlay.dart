@@ -32,8 +32,8 @@ class MissionOverlay extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             Positioned(
-              top: 10,
-              left: 10,
+              top: compact ? 12 : 20,
+              left: compact ? 12 : 20,
               child: ObjectiveTracker(
                 key: ValueKey(c.missionId),
                 controller: c,
@@ -139,7 +139,7 @@ class _ObjectiveTrackerState extends State<ObjectiveTracker> {
     final reasons = detail == ObjectiveDetail.reasons;
     final capacity = ((widget.availableHeight - 45) / (reasons ? 115 : 55)).floor().clamp(
       1,
-      reasons ? 2 : 4,
+      reasons ? 2 : 3,
     );
     final pages = (open.length / capacity).ceil();
     final page = _page < pages ? _page : 0;

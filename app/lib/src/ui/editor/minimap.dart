@@ -52,22 +52,24 @@ class Minimap extends StatelessWidget {
               onSecondaryTapDown: (d) => _orderTo(d.localPosition, box),
               onPanStart: (d) => _centreOn(d.localPosition, box),
               onPanUpdate: (d) => _centreOn(d.localPosition, box),
-              child: CustomPaint(
-                size: box,
-                painter: _MinimapPainter(
-                  grid: grid,
-                  appearance: appearance,
-                  visibility: controller.fogOfWarEnabled
-                      ? controller.visibilityGrid
-                      : Uint8List(0),
-                  units: controller.units,
-                  liveries: controller.liveries,
-                  markers: controller.pendingMarkers,
-                  alert: controller.lastAlert,
-                  camX: controller.camX,
-                  camY: controller.camY,
-                  camHalfExtent: controller.camHalfExtent,
-                  canvasSize: controller.canvasSize,
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  size: box,
+                  painter: _MinimapPainter(
+                    grid: grid,
+                    appearance: appearance,
+                    visibility: controller.fogOfWarEnabled
+                        ? controller.visibilityGrid
+                        : Uint8List(0),
+                    units: controller.units,
+                    liveries: controller.liveries,
+                    markers: controller.pendingMarkers,
+                    alert: controller.lastAlert,
+                    camX: controller.camX,
+                    camY: controller.camY,
+                    camHalfExtent: controller.camHalfExtent,
+                    canvasSize: controller.canvasSize,
+                  ),
                 ),
               ),
             );
@@ -135,6 +137,9 @@ class _MinimapPainter extends CustomPainter {
 
     final hasFog = visibility.length == MapGrid.size * MapGrid.size;
 
+    if (hasFog) {
+      canvas.drawRect(Offset.zero & size, paint..color = const Color(0xFF0A0D14));
+    }
     final stride = (MapGrid.size / size.width.clamp(96, 192)).ceil();
     for (var x = 0; x < MapGrid.size; x += stride) {
       for (var row = 0; row < MapGrid.size; row += stride) {
@@ -142,9 +147,8 @@ class _MinimapPainter extends CustomPainter {
         final y = MapGrid.size - 1 - row;
         final index = MapGrid.indexOf(x, y);
         final vis = hasFog ? visibility[index] : 2;
-        if (vis == 0) {
-          paint.color = const Color(0xFF0A0D14);
-        } else if (index < appearance.length) {
+        if (vis == 0) continue;
+        if (index < appearance.length) {
           final c = appearance[index];
           if (vis == 1) {
             paint.color = Color.fromARGB(

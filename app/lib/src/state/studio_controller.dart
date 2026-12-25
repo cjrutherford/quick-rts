@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import '../audio/mission_voice.dart';
 import '../audio/sound_engine.dart';
 import 'barks.dart';
+import 'web_frame_budget.dart';
 import '../data/authoring_models.dart';
 import '../data/project_store.dart';
 import '../data/save_store.dart';
@@ -208,6 +209,7 @@ class StudioController extends ChangeNotifier {
   }
 
   Future<void> locateObjective(MissionMarker marker) async {
+    objectiveDetail = ObjectiveDetail.chip;
     final zone = marker.kind == 'hold_zone';
     final x = zone ? (marker.x0 + marker.x1) / 2 : marker.x;
     final y = zone ? (marker.y0 + marker.y1) / 2 : marker.y;
@@ -477,7 +479,7 @@ class StudioController extends ChangeNotifier {
   final RadioDesk radio = RadioDesk();
 
   /// How much of the objective tracker is open.
-  ObjectiveDetail objectiveDetail = ObjectiveDetail.list;
+  ObjectiveDetail objectiveDetail = ObjectiveDetail.chip;
 
   void cycleObjectives() {
     objectiveDetail = ObjectiveDetail
@@ -913,8 +915,8 @@ class StudioController extends ChangeNotifier {
         await _refreshPixelImage();
       }
       await _drainAudioEvents();
-      // Only the canvas listens to this.
-      frame.pulse();
+      // Web presents asynchronously and pulses when its image is ready.
+      if (!isWeb || !engine.rendererReady) frame.pulse();
     }
 
     if (statusDue) {
@@ -1094,6 +1096,7 @@ class StudioController extends ChangeNotifier {
   }
 
   Timer? _pausedReadback;
+  final webFrameBudget = WebFrameBudget();
   bool _webFramePending = false;
   bool _webFrameRequested = false;
 
@@ -1152,6 +1155,7 @@ class StudioController extends ChangeNotifier {
   Future<void> _readPixels() async {
     final w = engine.viewportWidth;
     final h = engine.viewportHeight;
+    final timer = isWeb && isPlaying ? (Stopwatch()..start()) : null;
     final data = await engine.renderFrameToBytes();
     if (data.isEmpty || _disposed) return;
     // Skip any stale-dimension buffer still draining from before a resize.
@@ -1161,6 +1165,7 @@ class StudioController extends ChangeNotifier {
       return;
     }
     await surface.update(data, w, h);
+    if (timer != null && isPlaying && !_disposed) webFrameBudget.record(timer.elapsed);
   }
 
   /// Resizes the GPU render target to match the live workspace pane.

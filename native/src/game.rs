@@ -10,6 +10,8 @@ const IDLE_TURN: f32 = 0.70;
 
 /// Mirrored by MapGrid.size in the client.
 pub const MAP_SIZE: usize = 96;
+/// Shared by the renderer and movement. One map spans two world units.
+pub const TERRAIN_Z_SCALE: f32 = 0.20;
 pub fn layer_size(len: usize) -> Option<usize> {
     if len == 4096 {
         return Some(MAP_SIZE);
@@ -239,10 +241,39 @@ impl Map {
     pub fn size(&self) -> usize {
         self.grid.len()
     }
-    // Both route planners must agree on diagonal clearance at shorelines.
+    pub(crate) fn max_step_rise(&self) -> f32 {
+        1.35 * 2.0 / (self.size() as f32 * TERRAIN_Z_SCALE)
+    }
+
+    /// Ground units can climb hills but cannot scale a face steeper than
+    /// 1.35 units of vertical rise per horizontal unit, in either direction.
+    /// Measure the rendered grade so changing grid resolution preserves it.
     pub fn can_step(&self, x: i32, y: i32, nx: i32, ny: i32) -> bool {
-        self.is_walkable(nx, ny)
-            && (x == nx || y == ny || (self.is_walkable(x, ny) && self.is_walkable(nx, y)))
+        if !self.is_walkable(nx, ny)
+            || x < 0
+            || y < 0
+            || x >= self.size() as i32
+            || y >= self.size() as i32
+        {
+            return false;
+        }
+        let limit = self.max_step_rise();
+        let from = self.elevation[x as usize][y as usize];
+        let to = self.elevation[nx as usize][ny as usize];
+        if x == nx || y == ny {
+            return (from - to).abs() <= limit;
+        }
+        // Both sides must be clear. A diagonal between two equal-height
+        // tiles must not jump across a ravine or cut a cliff corner.
+        self.is_walkable(x, ny)
+            && self.is_walkable(nx, y)
+            && (from - to).abs() <= limit * std::f32::consts::SQRT_2
+            && [
+                self.elevation[x as usize][ny as usize],
+                self.elevation[nx as usize][y as usize],
+            ]
+            .into_iter()
+            .all(|side| (from - side).abs() <= limit && (side - to).abs() <= limit)
     }
     /// Whether a unit can walk straight from `a` to `b` without clipping a corner.
     pub fn clear_line(&self, a: Vec3, b: Vec3) -> bool {
@@ -1015,7 +1046,10 @@ impl GameState {
                 };
 
                 if dir.length_squared() > 0.0 {
-                    flow_moves.push((id, dir * unit.speed * WORLD_MOVE_SCALE * dt));
+                    let delta = dir * unit.speed * WORLD_MOVE_SCALE * dt;
+                    if self.map.clear_line(unit.position, unit.position + delta) {
+                        flow_moves.push((id, delta));
+                    }
                 }
             }
         }
@@ -1067,10 +1101,7 @@ impl GameState {
                 } else {
                     let next = unit.position + dir * (step / dist).min(1.);
                     let cell = |p: f32| ((p + 1.) * 0.5 * self.map.size() as f32).floor() as i32;
-                    let (gx, gy) = (cell(next.x), cell(next.y));
-                    if !self
-                        .map
-                        .can_step(cell(unit.position.x), cell(unit.position.y), gx, gy)
+                    if !self.map.clear_line(unit.position, next)
                         && self
                             .map
                             .is_walkable(cell(unit.position.x), cell(unit.position.y))
@@ -1663,6 +1694,9 @@ impl GameState {
                 continue;
             }
             if let Ok(mut unit) = self.world.get::<&mut Unit>(id) {
+                if unit.position != pos && !self.map.clear_line(unit.position, pos) {
+                    continue;
+                }
                 unit.position.x = pos.x.clamp(-1.0, 1.0);
                 unit.position.y = pos.y.clamp(-1.0, 1.0);
             }
@@ -3510,6 +3544,7 @@ impl GameState {
                 }
             }
         }
+        self.invalidate_flow_fields();
     }
 
     /// Paints (or clears) surface water, sinking the bed so the result reads as a

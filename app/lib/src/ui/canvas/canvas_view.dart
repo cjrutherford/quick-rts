@@ -65,6 +65,7 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     c.releaseAllCameraKeys();
     _resizeTimer?.cancel();
+    _markerHover.dispose();
     super.dispose();
   }
 
@@ -76,8 +77,8 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
     final density = MediaQuery.devicePixelRatioOf(context);
     var w = paneSize.width * density;
     var h = paneSize.height * density;
-    const maxW = 1920.0;
-    const maxH = 1200.0;
+    final maxW = c.isWeb ? c.webFrameBudget.maxWidth.toDouble() : 1920.0;
+    final maxH = c.isWeb ? maxW * .75 : 1200.0;
     if (w > maxW || h > maxH) {
       final scale = (maxW / w) < (maxH / h) ? (maxW / w) : (maxH / h);
       w *= scale;
@@ -101,6 +102,7 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
 
   /// Where the placement ghost sits, in canvas-local pixels.
   Offset? _placementPointer;
+  final _markerHover = ValueNotifier<Offset?>(null);
 
   /// Middle-drag anchor, so the map tracks the cursor 1:1.
   Offset? _panAnchor;
@@ -146,6 +148,9 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
 
   void _hover(PointerHoverEvent event, Size size) {
     _updateEdgePan(event.localPosition, size);
+    _markerHover.value = c.isGameMode && !c.isPlacingStructure
+        ? event.localPosition
+        : null;
     if (!c.isPlacingStructure) return;
     final point = _world(event.localPosition);
     setState(() => _placementPointer = event.localPosition);
@@ -444,7 +449,6 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
               : GameEngine.canvasHeight.toDouble(),
         );
         _canvasSize = liveSize;
-        _scheduleRendererResize(liveSize);
         return _buildViewport(context, liveSize);
       },
     );
@@ -477,12 +481,14 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: c.frame,
       builder: (context, _) {
+        _scheduleRendererResize(liveSize);
         return ListenableBuilder(
           listenable: c,
           builder: (context, _) {
             return MouseRegion(
               onHover: (e) => _hover(e, liveSize),
               onExit: (_) {
+                _markerHover.value = null;
                 c.edgePanDir = Offset.zero;
                 if (mounted && _placementPointer != null) {
                   setState(() => _placementPointer = null);
@@ -537,6 +543,7 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
                                   for (final b in c.buildings)
                                     b.entityBits: b.name.replaceFirst('Vanguard ', ''),
                                 },
+                                markerHover: _markerHover,
                                 markers: c.pendingMarkers,
                                 world: c.isGameMode ? const {} : c.missionDraft.world,
                                 draftObjectives: c.isGameMode
@@ -590,7 +597,11 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
     if (image == null) {
       return const SizedBox.expand();
     }
-    return RawImage(image: image, fit: BoxFit.fill, filterQuality: FilterQuality.medium);
+    return RawImage(
+      image: image,
+      fit: BoxFit.fill,
+      filterQuality: c.isWeb ? FilterQuality.low : FilterQuality.medium,
+    );
   }
 }
 
@@ -682,7 +693,8 @@ class _PlacementGhost extends StatelessWidget {
 /// - Transient order ping confirmation ring
 /// - Crisp HP bars for selected or damaged units
 class _TacticalOverlayPainter extends CustomPainter {
-  const _TacticalOverlayPainter({
+  _TacticalOverlayPainter({
+    required this.markerHover,
     required this.units,
     required this.fieldScale,
     required this.placingRefinery,
@@ -697,8 +709,9 @@ class _TacticalOverlayPainter extends CustomPainter {
     required this.camX,
     required this.camY,
     required this.camHalfExtent,
-  });
+  }) : super(repaint: markerHover);
 
+  final ValueNotifier<Offset?> markerHover;
   final List<UnitBridge> units;
   final double fieldScale;
   final bool placingRefinery;
@@ -754,19 +767,31 @@ class _TacticalOverlayPainter extends CustomPainter {
         _drawLabel(canvas, at(b['expansion']), 'OUTPOST', Colors.redAccent);
       }
     }
-    // 1. Live mission objective zones & beacons
+    // Keep map symbols visible. Only the closest hovered objective gets
+    // a text plate, so an offscreen anchor can never leave a clipped label.
+    final cursor = markerHover.value;
+    (Offset, String, Color)? hovered;
+    var nearest = 22.0;
     for (final m in markers) {
-      if (m.kind == 'hold_zone') {
-        _drawZone(canvas, size, m.x0, m.y0, m.x1, m.y1, m.label, StudioColors.teal);
+      final zone = m.kind == 'hold_zone';
+      final color = zone || m.optional ? StudioColors.teal : StudioColors.amber;
+      final Offset anchor;
+      if (zone) {
+        _drawZone(canvas, size, m.x0, m.y0, m.x1, m.y1, '', color);
+        anchor = _toPx((m.x0 + m.x1) / 2, (m.y0 + m.y1) / 2, size);
       } else if (m.kind == 'reach' || m.kind == 'escort') {
-        _drawBeacon(
-          canvas,
-          size,
-          m.x,
-          m.y,
-          m.label,
-          m.optional ? StudioColors.teal : StudioColors.amber,
-        );
+        anchor = _toPx(m.x, m.y, size);
+      } else {
+        continue;
+      }
+      if (!(Offset.zero & size).deflate(12).contains(anchor)) continue;
+      _drawSymbol(canvas, anchor, color);
+      if (cursor != null) {
+        final distance = (cursor - anchor).distance;
+        if (distance < nearest) {
+          nearest = distance;
+          hovered = (anchor, m.label, color);
+        }
       }
     }
 
@@ -999,6 +1024,9 @@ class _TacticalOverlayPainter extends CustomPainter {
         );
       }
     }
+    if (hovered != null) {
+      _drawLabel(canvas, hovered.$1, hovered.$2, hovered.$3, viewport: size);
+    }
   }
 
   void _drawZone(
@@ -1055,6 +1083,11 @@ class _TacticalOverlayPainter extends CustomPainter {
     Color color,
   ) {
     final p = _toPx(wx, wy, size);
+    _drawSymbol(canvas, p, color);
+    _drawLabel(canvas, p + const Offset(14, -6), label, color);
+  }
+
+  void _drawSymbol(Canvas canvas, Offset p, Color color) {
     canvas.drawCircle(p, 12, Paint()..color = color.withValues(alpha: 0.16));
     canvas.drawCircle(
       p,
@@ -1065,10 +1098,9 @@ class _TacticalOverlayPainter extends CustomPainter {
         ..color = color.withValues(alpha: 0.88),
     );
     canvas.drawCircle(p, 3, Paint()..color = color);
-    _drawLabel(canvas, p + const Offset(14, -6), label, color);
   }
 
-  void _drawLabel(Canvas canvas, Offset pos, String text, Color color) {
+  void _drawLabel(Canvas canvas, Offset pos, String text, Color color, {Size? viewport}) {
     if (text.isEmpty) return;
     final tp = TextPainter(
       text: TextSpan(
@@ -1084,6 +1116,19 @@ class _TacticalOverlayPainter extends CustomPainter {
       ellipsis: '…',
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: 200);
+    if (viewport != null) {
+      final left = pos.dx + tp.width + 36 <= viewport.width
+          ? pos.dx + 22
+          : pos.dx - tp.width - 22;
+      if (viewport.width < tp.width + 32 || viewport.height < tp.height + 32) {
+        tp.dispose();
+        return;
+      }
+      pos = Offset(
+        left.clamp(16, viewport.width - tp.width - 16),
+        (pos.dy - tp.height / 2).clamp(16, viewport.height - tp.height - 16),
+      );
+    }
     final plate = Rect.fromLTWH(pos.dx - 5, pos.dy - 3, tp.width + 10, tp.height + 6);
     canvas.drawRRect(
       RRect.fromRectAndRadius(plate, const Radius.circular(4)),
