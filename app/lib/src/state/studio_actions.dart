@@ -126,7 +126,10 @@ extension StudioCommands on StudioController {
   /// Pulls engine state immediately, used after a discrete action rather than
   /// waiting for the next frame.
   Future<void> _refreshNow() async {
-    units = await engine.unitList();
+    final direct = hasGameSurface && engine.rendererReady;
+    units = direct
+        ? presentGameFrame(isPlaying ? _tickCredit.clamp(0.0, 1.0) : 1)
+        : await engine.unitList();
     mapGrid = await engine.mapGrid();
     if (mapGrid.isNotEmpty) MapGrid.size = math.sqrt(mapGrid.length).round();
     mapElevation = await engine.mapElevation();
@@ -137,7 +140,7 @@ extension StudioCommands on StudioController {
     _sceneDirty = false;
     _mapDirty = false;
     _syncInspectorFromSelection();
-    if (engine.rendererReady) await _refreshPixelImage();
+    if (engine.rendererReady && !direct) await _refreshPixelImage();
     frame.pulse();
   }
 
@@ -157,6 +160,18 @@ extension StudioCommands on StudioController {
     log('Despawned selected units.');
   }
 
+  // Keep selection feedback synchronous with input. The next display
+  // callback presents the scene and overlay together, without another map
+  // transfer, checksum or full render inside the pointer handler.
+  Future<void> _refreshSelection() async {
+    if (!hasGameSurface || !isPlaying) {
+      await _refreshNow();
+      return;
+    }
+    units = await engine.unitList();
+    _syncInspectorFromSelection();
+  }
+
   Future<void> selectAt(double x, double y) async {
     if (!isGameMode && !isPlaying) {
       await engine.selectAnyAt(x, y);
@@ -164,7 +179,7 @@ extension StudioCommands on StudioController {
       await engine.handleInput('select', x, y);
     }
     invalidateScene();
-    await _refreshNow();
+    await _refreshSelection();
     if (selectedUnits.any((u) => u.alliance == 0)) {
       tutorial.observe(TutorialEvent.select);
     }
@@ -188,7 +203,7 @@ extension StudioCommands on StudioController {
       await engine.selectArea(a.dx, a.dy, b.dx, b.dy);
     }
     invalidateScene();
-    await _refreshNow();
+    await _refreshSelection();
     if (selectedUnits.any((u) => u.alliance == 0)) {
       tutorial.observe(TutorialEvent.boxSelect);
     }
@@ -224,7 +239,7 @@ extension StudioCommands on StudioController {
     if (tutorialEvent != null) tutorial.observe(tutorialEvent);
     orderPing = OrderPing(x, y, DateTime.now());
     invalidateScene();
-    await _refreshNow();
+    if (!hasGameSurface || !isPlaying) await _refreshNow();
     log('Issued move order to (${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)})');
   }
 
@@ -587,13 +602,23 @@ extension StudioCommands on StudioController {
   /// Pan by a world-space delta. Used by keyboard, middle-drag and edge scroll.
   Future<void> panCamera(double dx, double dy) async {
     if (dx == 0 && dy == 0) return;
-    _adoptCamera(await engine.panCamera(dx, dy));
+    final camera = await engine.panCamera(dx, dy);
+    if (_disposed) return;
+    final canvasOnly = isWeb && isPlaying;
+    _adoptCamera(camera, notify: !canvasOnly);
+    if (canvasOnly) frame.pulse();
     tutorial.observe(TutorialEvent.cameraPan);
   }
 
   /// Zoom toward a world point, so the position under the cursor stays put.
   Future<void> zoomCamera(double factor, double focusX, double focusY) async {
-    _adoptCamera(await engine.zoomCamera(factor, focusX, focusY));
+    final camera = await engine.zoomCamera(factor, focusX, focusY);
+    if (_disposed) return;
+    // During play the HUD already refreshes on its status timer. Only the
+    // battlefield needs to rebuild at wheel speed.
+    final canvasOnly = isWeb && isPlaying;
+    _adoptCamera(camera, notify: !canvasOnly);
+    if (canvasOnly) frame.pulse();
     tutorial.observe(TutorialEvent.cameraZoom);
   }
 

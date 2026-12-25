@@ -2,6 +2,7 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui_web' as ui_web;
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:web/web.dart' as web;
@@ -151,8 +152,8 @@ class WebEngineApi implements RustLibApi {
   /// invoked; the app's own frame pull is the first code to go through it, and it
   /// failed on the first frame, every frame, silently inside the controller's
   /// error throttle.
-  Future<Uint8List> _bytesCall(String name) async {
-    final raw = _exports.callMethodVarArgs<JSAny?>(name.toJS, const []);
+  Future<Uint8List> _bytesCall(String name, double phase, int margin) async {
+    final raw = _exports.callMethodVarArgs<JSAny?>(name.toJS, [phase.toJS, margin.toJS]);
     final resolved = await (raw.dartify() as Future<JSAny?>);
     return (resolved as JSUint8Array).toDart;
   }
@@ -181,6 +182,31 @@ class WebEngineApi implements RustLibApi {
 
   @override
   Future<void> crateApiCreateRenderer({required int width, required int height}) async {
+    if (const String.fromEnvironment('MODE') == 'game' &&
+        _exports.has('initGameSurface') &&
+        _exports.has('presentGameFrame')) {
+      final canvas = web.HTMLCanvasElement()
+        ..id = 'rts-battlefield'
+        ..width = width
+        ..height = height;
+      canvas.style
+        ..pointerEvents = 'none'
+        ..width = '100%'
+        ..height = '100%';
+      try {
+        await _exports
+            .callMethod<JSPromise<JSAny?>>('initGameSurface'.toJS, canvas)
+            .toDart;
+        ui_web.platformViewRegistry.registerViewFactory(
+          'rts-battlefield',
+          (int id) => canvas,
+        );
+        directSurface = true;
+        return;
+      } catch (error) {
+        web.console.warn('Direct rendering unavailable: $error'.toJS);
+      }
+    }
     _invoke('createRenderer', [width, height]);
 
     // Construction is asynchronous in a browser -- it awaits the adapter request,
@@ -366,7 +392,15 @@ class WebEngineApi implements RustLibApi {
 
   @override
   Future<List<UnitBridge>> crateApiGetUnitList() async {
-    final json = _call<String>('getUnitListJson');
+    return _decodeUnits(_call<String>('getUnitListJson'));
+  }
+
+  bool directSurface = false;
+
+  List<UnitBridge> present(double phase) =>
+      _decodeUnits(_call<String>('presentGameFrame', [phase]));
+
+  List<UnitBridge> _decodeUnits(String json) {
     if (json == '[]') return const [];
     final decoded = jsonDecode(json) as List<dynamic>;
     return decoded
@@ -408,17 +442,12 @@ class WebEngineApi implements RustLibApi {
   @override
   Future<void> crateApiRenderFrame() async {}
 
-  /// One frame from the Rust renderer, read back off the GPU.
-  ///
-  /// This is the single renderer on web: the same wgpu renderer that draws the
-  /// desktop build. It costs ~24.7 ms per frame at 768x576 on an RX 6600 XT
-  /// (40 fps), which clears 30 fps and misses 60 fps by about 8 ms. The
-  /// synchronous `renderFrameToBytes` export stays as an empty stub because a
-  /// browser cannot block on the GPU -- see `render_frame_to_bytes` in
-  /// `web_api.rs`.
+  /// Asynchronous pixel fallback for Studio and browsers without a direct surface.
   @override
-  Future<Uint8List> crateApiRenderFrameToBytes() async {
-    final bytes = await _bytesCall('renderFrameToBytesAsync');
+  Future<Uint8List> crateApiRenderFrameToBytes() => renderAtPhase(1);
+
+  Future<Uint8List> renderAtPhase(double phase, {int margin = 0}) async {
+    final bytes = await _bytesCall('renderFrameToBytesAsync', phase, margin);
     // Counted from here, in the app's own call, so the number means "the app asked
     // for a frame and got one" rather than "the renderer can make frames". Those
     // are different claims, and only the second one is interesting.

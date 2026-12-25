@@ -54,7 +54,7 @@ js-sys = "0.3"
 # `setTimeout` -- the macrotask yield used between readback polls -- is part of
 # the `Window` feature rather than a feature of its own. Asking for it separately
 # is rejected outright.
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "Performance"] }
+web-sys = { version = "0.3", features = ["Window", "Location", "Document", "Element", "HtmlCanvasElement", "Performance"] }
 console_error_panic_hook = "0.1"
 console_log = "1.0"
 # Needed to drive the renderer from a browser: `Renderer::new` awaits the

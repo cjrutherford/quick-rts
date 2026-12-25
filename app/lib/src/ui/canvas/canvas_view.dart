@@ -4,10 +4,12 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../../coords.dart';
 import '../../data/authoring_models.dart';
 import '../../engine/game_engine.dart';
+import '../../engine/engine_bootstrap.dart' show hasGameSurface;
 import '../../rust/bridge.dart/api.dart' show UnitBridge;
 import '../../state/studio_controller.dart';
 import '../shared.dart';
@@ -65,6 +67,9 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     c.releaseAllCameraKeys();
     _resizeTimer?.cancel();
+    if (_wheelFrame != null) {
+      SchedulerBinding.instance.cancelFrameCallbackWithId(_wheelFrame!);
+    }
     _markerHover.dispose();
     super.dispose();
   }
@@ -78,17 +83,23 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
     var w = paneSize.width * density;
     var h = paneSize.height * density;
     final maxW = c.isWeb ? c.webFrameBudget.maxWidth.toDouble() : 1920.0;
-    final maxH = c.isWeb ? maxW * .75 : 1200.0;
+    final maxH = c.isWeb ? maxW * .625 : 1200.0;
     if (w > maxW || h > maxH) {
       final scale = (maxW / w) < (maxH / h) ? (maxW / w) : (maxH / h);
       w *= scale;
       h *= scale;
     }
-    final targetW = ((w / 64.0).ceil() * 64).clamp(320, 1920);
-    // From the aligned width, not the pane's height: the renderer frames the
-    // world from the target's shape, so the two shapes have to match.
-    final targetH = ((targetW * paneSize.height / paneSize.width / 8.0).round() * 8)
-        .clamp(240, 1240);
+    // WebGPU pads staging rows internally and strips padding on readback.
+    // Matching the physical pane exactly avoids resampling the entire image.
+    final targetW = c.isWeb
+        ? w.round().clamp(64, 1920) + 2 * c.frameMargin
+        : ((w / 64.0).ceil() * 64).clamp(320, 1920);
+    final targetH = c.isWeb
+        ? h.round().clamp(64, 1200) + 2 * c.frameMargin
+        : ((targetW * paneSize.height / paneSize.width / 8.0).round() * 8).clamp(
+            240,
+            1240,
+          );
     if (targetW == _lastRequestedW && targetH == _lastRequestedH) return;
     _lastRequestedW = targetW;
     _lastRequestedH = targetH;
@@ -325,10 +336,21 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
   bool get _spaceIsDown =>
       HardwareKeyboard.instance.logicalKeysPressed.contains(LogicalKeyboardKey.space);
 
-  /// Wheel zooms toward the cursor, so the point being inspected stays put.
-  ///
-  /// Each notch is a fixed ratio rather than a fixed step, so zoom feels the
-  /// same whether the multiplier is 0.9 or 1.1.
+  int? _wheelFrame;
+  double _scrollPixels = 0;
+  Offset _wheelFocus = Offset.zero;
+
+  // Browser trackpads stream fractional pixel deltas. Integrate those pixels
+  // once per display frame, with no animation backlog after the wheel stops.
+  void _flushWheel(Duration _) {
+    _wheelFrame = null;
+    final pixels = _scrollPixels.clamp(-160.0, 160.0);
+    _scrollPixels = 0;
+    if (!mounted || pixels == 0) return;
+    final focus = _flat(_wheelFocus);
+    unawaited(c.zoomCamera(math.exp(-pixels * .0012), focus.dx, focus.dy));
+  }
+
   void _onWheel(PointerSignalEvent e) {
     if (e is! PointerScrollEvent) return;
     if (e.scrollDelta.dx.abs() > e.scrollDelta.dy.abs()) {
@@ -344,6 +366,14 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
       return;
     }
     if (e.scrollDelta.dy == 0) return;
+    if (c.isWeb) {
+      GestureBinding.instance.pointerSignalResolver.register(e, (_) {
+        _scrollPixels += e.scrollDelta.dy;
+        _wheelFocus = e.localPosition;
+        _wheelFrame ??= SchedulerBinding.instance.scheduleFrameCallback(_flushWheel);
+      });
+      return;
+    }
     final factor = e.scrollDelta.dy > 0 ? 0.88 : 1.14;
     final p = _flat(e.localPosition);
     c.zoomCamera(factor, p.dx, p.dy);
@@ -525,37 +555,41 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
                       ),
                       Positioned.fill(
                         child: IgnorePointer(
-                          child: ClipRect(
-                            child: CustomPaint(
-                              size: liveSize,
-                              painter: _TacticalOverlayPainter(
-                                fieldScale: c.fieldScale,
-                                units: c.units,
-                                placingRefinery:
-                                    c.pendingStructure?.defId == 'vanguard_refinery',
-                                heights: c.mapElevation,
-                                rallies: {
-                                  for (final b in c.selectedProducers)
-                                    if (b.rallyX != null && b.rallyY != null)
-                                      b.entityBits: Offset(b.rallyX!, b.rallyY!),
-                                },
-                                buildingNames: {
-                                  for (final b in c.buildings)
-                                    b.entityBits: b.name.replaceFirst('Vanguard ', ''),
-                                },
-                                markerHover: _markerHover,
-                                markers: c.pendingMarkers,
-                                world: c.isGameMode ? const {} : c.missionDraft.world,
-                                draftObjectives: c.isGameMode
-                                    ? const []
-                                    : c.missionDraft.objectives,
-                                draftTriggers: c.isGameMode
-                                    ? const []
-                                    : c.missionDraft.triggers,
-                                orderPing: c.orderPing,
-                                camX: c.camX,
-                                camY: c.camY,
-                                camHalfExtent: c.camHalfExtent,
+                          // Moving health bars should not repaint the command deck
+                          // or the browser platform view behind them.
+                          child: RepaintBoundary(
+                            child: ClipRect(
+                              child: CustomPaint(
+                                size: liveSize,
+                                painter: _TacticalOverlayPainter(
+                                  fieldScale: c.fieldScale,
+                                  units: c.units,
+                                  placingRefinery:
+                                      c.pendingStructure?.defId == 'vanguard_refinery',
+                                  heights: c.mapElevation,
+                                  rallies: {
+                                    for (final b in c.selectedProducers)
+                                      if (b.rallyX != null && b.rallyY != null)
+                                        b.entityBits: Offset(b.rallyX!, b.rallyY!),
+                                  },
+                                  buildingNames: {
+                                    for (final b in c.buildings)
+                                      b.entityBits: b.name.replaceFirst('Vanguard ', ''),
+                                  },
+                                  markerHover: _markerHover,
+                                  markers: c.pendingMarkers,
+                                  world: c.isGameMode ? const {} : c.missionDraft.world,
+                                  draftObjectives: c.isGameMode
+                                      ? const []
+                                      : c.missionDraft.objectives,
+                                  draftTriggers: c.isGameMode
+                                      ? const []
+                                      : c.missionDraft.triggers,
+                                  orderPing: c.orderPing,
+                                  camX: c.camX,
+                                  camY: c.camY,
+                                  camHalfExtent: c.camHalfExtent,
+                                ),
                               ),
                             ),
                           ),
@@ -593,14 +627,61 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
   /// Scales cleanly to fill the responsive workspace pane while preserving 1:1
   /// alignment with [WorldCoords] and tactical overlays.
   Widget _surface() {
+    if (hasGameSurface) {
+      return const IgnorePointer(child: HtmlElementView(viewType: 'rts-battlefield'));
+    }
     final image = c.pixelImage;
     if (image == null) {
       return const SizedBox.expand();
     }
-    return RawImage(
+    final density = MediaQuery.devicePixelRatioOf(context);
+    final innerW = image.width - 2 * c.presentedMargin;
+    final innerH = image.height - 2 * c.presentedMargin;
+    final exact =
+        innerW == (_canvasSize.width * density).round() &&
+        innerH == (_canvasSize.height * density).round();
+    Widget pixels = RawImage(
       image: image,
       fit: BoxFit.fill,
-      filterQuality: c.isWeb ? FilterQuality.low : FilterQuality.medium,
+      filterQuality: !c.isWeb
+          ? FilterQuality.medium
+          : exact
+          ? FilterQuality.none
+          : FilterQuality.low,
+    );
+    if (c.presentedMargin > 0) {
+      // Keep the extra terrain outside the clip until the camera moves.
+      final width = _canvasSize.width * image.width / innerW;
+      final height = _canvasSize.height * image.height / innerH;
+      pixels = OverflowBox(
+        minWidth: width,
+        maxWidth: width,
+        minHeight: height,
+        maxHeight: height,
+        child: pixels,
+      );
+    }
+    // Reproject the last completed frame while the GPU is drawing the new
+    // view. Orthographic projection makes this exact even on elevated land.
+    final source = c.presentedCamera;
+    if (!c.isWeb ||
+        source == null ||
+        (source.halfExtent == c.camHalfExtent &&
+            source.x == c.camX &&
+            source.y == c.camY)) {
+      return pixels;
+    }
+    final scale = source.halfExtent / c.camHalfExtent;
+    final center = WorldCoords.worldToPixel(
+      Offset(source.x, source.y),
+      _canvasSize,
+      Offset(c.camX, c.camY),
+      c.camHalfExtent,
+    );
+    final offset = center - _canvasSize.center(Offset.zero) * scale;
+    return Transform.translate(
+      offset: offset,
+      child: Transform.scale(scale: scale, alignment: Alignment.topLeft, child: pixels),
     );
   }
 }
@@ -832,7 +913,20 @@ class _TacticalOverlayPainter extends CustomPainter {
     final single = units.where((u) => u.isSelected).take(2).length == 1;
     final view = WorldCoords.viewHalfExtents(camHalfExtent, size);
     final scale = size.height / (2 * view.height * fieldScale);
+    final overview = scale < 250;
+    final compact = scale < 480;
     final badges = <Offset>[];
+    // Leave the map clear at distance. One tooltip shares the objective
+    // hover layer so nearby structures and resources cannot stack labels.
+    void inspect(Offset anchor, String text, Color color) {
+      if (cursor == null) return;
+      final distance = (anchor - cursor).distance;
+      if (distance < nearest) {
+        nearest = distance;
+        hovered = (anchor, text, color);
+      }
+    }
+
     const roles = {
       'vanguard_worker': ('Harvester · Repair', Icons.build),
       'vanguard_commander': ('Commander', Icons.star),
@@ -862,15 +956,15 @@ class _TacticalOverlayPainter extends CustomPainter {
           );
           continue;
         }
-        if (scale < 330 && !u.isSelected) continue;
-        _drawLabel(
-          canvas,
-          p + const Offset(8, -18),
-          aether
-              ? 'Aether Rift · ${u.resourceRemaining}'
-              : 'Gold · ${u.resourceRemaining}',
-          aether ? StudioColors.cyan : StudioColors.amber,
-        );
+        final resource = aether
+            ? 'Aether Rift · ${u.resourceRemaining}'
+            : 'Gold · ${u.resourceRemaining}';
+        final color = aether ? StudioColors.cyan : StudioColors.amber;
+        if (compact && !u.isSelected) {
+          inspect(p, resource, color);
+        } else {
+          _drawLabel(canvas, p + const Offset(8, -18), resource, color, viewport: size);
+        }
         continue;
       }
       if (u.maxHp <= 1) continue;
@@ -928,12 +1022,20 @@ class _TacticalOverlayPainter extends CustomPainter {
       }
       final role = u.alliance == 0 ? roles[u.defId] : null;
       final selectedName = single && u.isSelected ? role?.$1 : null;
+      final building = buildingNames[u.id];
+      if (compact && building != null && !u.isSelected) {
+        inspect(_toPx(u.x, u.y, size), building, Colors.white);
+      }
       final name = u.defId == 'vanguard_supply_truck'
           ? 'RELIEF CONVOY'
-          : buildingNames[u.id] ?? selectedName;
+          : (compact && !u.isSelected ? null : building) ?? selectedName;
       final showHealth =
           u.defId == "vanguard_supply_truck" || u.isSelected || u.hp < u.maxHp;
-      final badge = role != null && scale < 535 && selectedName == null;
+      final badge =
+          role != null &&
+          scale < 535 &&
+          selectedName == null &&
+          (!overview || u.isSelected || u.defId == 'vanguard_commander');
       if (name == null && !showHealth && !badge) continue;
       final p = _toPx(u.x, u.y, size);
       if (p.dx < -20 || p.dx > size.width + 20 || p.dy < -20 || p.dy > size.height + 20) {
@@ -942,7 +1044,7 @@ class _TacticalOverlayPainter extends CustomPainter {
       if (badge && !badges.any((q) => (p - q).distanceSquared < 18 * 18)) {
         badges.add(p);
         final icon = role.$2;
-        final center = p + Offset(0, (scale * .023).clamp(7, 13));
+        final center = p + Offset(0, (scale * .029).clamp(11, 16));
         canvas.drawCircle(center, 8, Paint()..color = const Color(0xE5091423));
         final glyph = TextPainter(
           text: TextSpan(
@@ -1024,8 +1126,9 @@ class _TacticalOverlayPainter extends CustomPainter {
         );
       }
     }
-    if (hovered != null) {
-      _drawLabel(canvas, hovered.$1, hovered.$2, hovered.$3, viewport: size);
+    final tooltip = hovered;
+    if (tooltip != null) {
+      _drawLabel(canvas, tooltip.$1, tooltip.$2, tooltip.$3, viewport: size);
     }
   }
 

@@ -27,6 +27,31 @@ void main() {
     return c;
   }
 
+  testWidgets('web wheel integrates pixel distance and cancels opposite bursts', (
+    tester,
+  ) async {
+    final c = await mount(tester);
+    Future<void> wheel(double delta) => tester.sendEventToBinding(
+      PointerScrollEvent(position: const Offset(440, 260), scrollDelta: Offset(0, delta)),
+    );
+    for (var i = 0; i < 8; i++) {
+      await wheel(2);
+    }
+    await tester.pump();
+    expect(c.camZoom, closeTo(2 * math.exp(-16 * .0012), 1e-6));
+    await wheel(-16);
+    await tester.pump();
+    expect(c.camZoom, closeTo(2, 1e-6));
+    await wheel(120);
+    await wheel(-120);
+    await tester.pump();
+    expect(c.camZoom, closeTo(2, 1e-6));
+    await wheel(1500);
+    await tester.pump();
+    expect(c.camZoom, greaterThan(1.6));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('middle drag consumes each segment once and releases on cancel', (
     tester,
   ) async {
@@ -93,6 +118,32 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('web preserves odd pixel dimensions and tolerates isolated stalls', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1401, 503);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = await mount(tester);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(c.frameMargin, 24);
+    expect(c.engine.viewportWidth, 1449);
+    expect(c.engine.viewportHeight - 2 * c.frameMargin, 503);
+    void sample(int ms) =>
+        c.webFrameBudget.record(Duration(milliseconds: ms), width: 1401, height: 503);
+    for (var i = 0; i < 23; i++) {
+      sample(15);
+    }
+    sample(100);
+    expect(c.webFrameBudget.maxWidth, 1920);
+    for (var i = 0; i < 23; i++) {
+      sample(40);
+    }
+    sample(100);
+    expect(c.webFrameBudget.maxWidth, 1280);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('web adapts only the battlefield after sustained slow frames', (
     tester,
   ) async {
@@ -104,18 +155,22 @@ void main() {
       c.frame.pulse();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 120));
-      expect(c.engine.viewportWidth, width);
-      expect(c.engine.viewportHeight, width ~/ 2);
+      expect(c.engine.viewportWidth - 2 * c.frameMargin, width);
+      expect(c.engine.viewportHeight - 2 * c.frameMargin, width ~/ 2);
       expect(c.canvasSize, const Size(1920, 960));
     }
 
-    await check(1280);
+    await check(1920);
     var step = 0;
-    for (final ms in [40, 40, 10, 10]) {
+    for (final ms in [40, 40, 40, 10, 10, 10]) {
       for (var i = 0; i < 24; i++) {
-        c.webFrameBudget.record(Duration(milliseconds: ms));
+        c.webFrameBudget.record(
+          Duration(milliseconds: ms),
+          width: c.engine.viewportWidth - 2 * c.frameMargin,
+          height: c.engine.viewportHeight - 2 * c.frameMargin,
+        );
       }
-      await check([960, 768, 960, 1280][step++]);
+      await check([1600, 1280, 960, 1280, 1600, 1920][step++]);
     }
     await tester.pumpWidget(const SizedBox());
   });

@@ -7,6 +7,8 @@ import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+import '../engine/engine_bootstrap.dart';
 
 import '../audio/mission_voice.dart';
 import '../audio/sound_engine.dart';
@@ -645,6 +647,10 @@ class StudioController extends ChangeNotifier {
   /// Latest GPU frame, when the WGPU renderer is producing pixels.
   final PixelSurface surface = PixelSurface();
 
+  // Extra physical pixels around the live map hide short readback delays.
+  int get frameMargin => isWeb && isGameMode && !hasGameSurface ? 24 : 0;
+  int presentedMargin = 0;
+  CameraMirror? presentedCamera;
   ui.Image? get pixelImage => surface.image;
   bool get hasPixelImage => surface.hasImage;
 
@@ -808,10 +814,18 @@ class StudioController extends ChangeNotifier {
   }
 
   Future<void> _loop() async {
+    Duration? previousVsync;
+    Duration? vsync;
     while (_running && !_disposed) {
       final started = DateTime.now();
       try {
-        await _frame();
+        // Callback execution can be late even when display refreshes are
+        // evenly spaced. Sample movement at the browser's frame timestamp.
+        final interval = previousVsync == null || vsync == null
+            ? null
+            : vsync - previousVsync;
+        previousVsync = vsync;
+        await _frame(interval);
       } catch (e, st) {
         // A swallowed frame error is how a broken canvas looks identical to a
         // slow one. Report it once per second rather than every frame.
@@ -822,6 +836,14 @@ class StudioController extends ChangeNotifier {
           debugPrintStack(stackTrace: st);
         }
       }
+      if (hasGameSurface && isPlaying && !_disposed) {
+        // Resume in Flutter's mid-frame microtasks before overlays are painted.
+        final next = Completer<Duration>();
+        SchedulerBinding.instance.scheduleFrameCallback((time) => next.complete(time));
+        vsync = await next.future;
+        continue;
+      }
+      vsync = previousVsync = null;
       final elapsed = DateTime.now().difference(started).inMilliseconds;
       final remaining = _frameBudgetMs - elapsed;
       if (remaining > 0) {
@@ -836,12 +858,12 @@ class StudioController extends ChangeNotifier {
   /// detected. See [_frame].
   bool _rendererWasReady = false;
 
-  Future<void> _frame() async {
+  Future<void> _frame(Duration? interval) async {
     if (!initialized || _disposed) return;
     frames++;
 
     // The engine advances in fixed 1/60 s steps. Never replay a long stall.
-    final micros = _simulationClock.elapsedMicroseconds.clamp(0, 100000);
+    final micros = (interval ?? _simulationClock.elapsed).inMicroseconds.clamp(0, 100000);
     _simulationClock
       ..reset()
       ..start();
@@ -857,7 +879,7 @@ class StudioController extends ChangeNotifier {
       }
     }
 
-    final elapsed = _panClock.elapsedMicroseconds;
+    final elapsed = (interval ?? _panClock.elapsed).inMicroseconds;
     _panClock.reset();
     if (_heldCameraKeys.isNotEmpty || (isGameMode && edgePanDir != ui.Offset.zero)) {
       // Bound the first frame after a suspended browser tab.
@@ -890,13 +912,29 @@ class StudioController extends ChangeNotifier {
 
     // The point of this branch: a paused, idle studio does no engine work and
     // triggers no rebuild at all.
-    if (!_sceneDirty && !statusDue) {
+    if (!_sceneDirty && !statusDue && !(isWeb && isPlaying)) {
       idleFrames++;
       return;
     }
 
+    // Fractional steps move the displayed units even between simulation ticks.
+    final direct = hasGameSurface && rendererUp;
+    if (direct && isPlaying) {
+      webFrameBudget.record(
+        Duration(microseconds: micros),
+        width: engine.viewportWidth,
+        height: engine.viewportHeight,
+      );
+    }
+    if (direct && (_sceneDirty || isPlaying)) {
+      // The canvas and health bars use one snapshot at the same fractional tick.
+      units = presentGameFrame(isPlaying ? _tickCredit.clamp(0.0, 1.0) : 1);
+      frame.pulse();
+    } else if (isWeb && isPlaying && !_sceneDirty && rendererUp) {
+      await _refreshPixelImage();
+    }
     if (_sceneDirty) {
-      units = await engine.unitList();
+      if (!direct) units = await engine.unitList();
       if (_mapDirty) {
         mapGrid = await engine.mapGrid();
         if (mapGrid.isNotEmpty) {
@@ -911,7 +949,7 @@ class StudioController extends ChangeNotifier {
       _sceneDirty = false;
       sceneNotifications++;
 
-      if (engine.rendererReady) {
+      if (engine.rendererReady && !direct) {
         await _refreshPixelImage();
       }
       await _drainAudioEvents();
@@ -1145,8 +1183,13 @@ class StudioController extends ChangeNotifier {
       }
     } finally {
       _webFramePending = false;
-      if (_webFrameRequested) _sceneDirty = true;
+      final requested = _webFrameRequested;
       _webFrameRequested = false;
+      // The simulation has already advanced while waiting for the GPU. Submit
+      // that state now instead of waiting another full timer interval.
+      if (requested && !_disposed && engine.rendererReady) {
+        await _refreshPixelImage();
+      }
     }
   }
 
@@ -1156,7 +1199,22 @@ class StudioController extends ChangeNotifier {
     final w = engine.viewportWidth;
     final h = engine.viewportHeight;
     final timer = isWeb && isPlaying ? (Stopwatch()..start()) : null;
-    final data = await engine.renderFrameToBytes();
+    final submittedCamera = isWeb
+        ? CameraMirror(camX, camY, camZoom, camHalfExtent)
+        : null;
+    final phase =
+        _tickCredit +
+        _simulationClock.elapsedMicroseconds *
+            60 *
+            (isGameMode ? gameSpeed : 1) /
+            1000000;
+    final margin = frameMargin;
+    final data = isWeb && (isPlaying || margin > 0)
+        ? await engine.renderAtPhase(
+            isPlaying ? phase.clamp(0.0, 1.0) : 1,
+            margin: margin,
+          )
+        : await engine.renderFrameToBytes();
     if (data.isEmpty || _disposed) return;
     // Skip any stale-dimension buffer still draining from before a resize.
     if (w != engine.viewportWidth ||
@@ -1165,7 +1223,11 @@ class StudioController extends ChangeNotifier {
       return;
     }
     await surface.update(data, w, h);
-    if (timer != null && isPlaying && !_disposed) webFrameBudget.record(timer.elapsed);
+    presentedMargin = margin;
+    presentedCamera = submittedCamera;
+    if (timer != null && isPlaying && !_disposed) {
+      webFrameBudget.record(timer.elapsed, width: w - 2 * margin, height: h - 2 * margin);
+    }
   }
 
   /// Resizes the GPU render target to match the live workspace pane.

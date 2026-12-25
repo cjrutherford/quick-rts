@@ -725,12 +725,10 @@ impl GameState {
             let cell = (x as usize, y as usize);
             let field = routes
                 .entry(cell)
-                .or_insert_with(|| FlowField::new(cell, exit, &self.map));
+                .or_insert_with(|| FlowTarget::new(cell, exit, &self.map));
             let _ = self.world.remove_one::<Orders>(e);
             let _ = self.world.remove_one::<Path>(e);
-            let _ = self
-                .world
-                .insert(e, (Routed(now + 45 * 60), FlowTarget(field.clone())));
+            let _ = self.world.insert(e, (Routed(now + 45 * 60), field.clone()));
         }
         for (e, p, g) in moves {
             if let Some(goal) = g {

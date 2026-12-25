@@ -2,10 +2,13 @@
 /// as the API implementation.
 library;
 
+import 'dart:typed_data';
+
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 
 import '../rust/bridge.dart/frb_generated.dart';
 import 'web_engine_web.dart';
+import '../rust/bridge.dart/api.dart' show UnitBridge;
 import 'webgpu_support.dart';
 
 /// Loads the browser engine and injects it as the [RustLib] API implementation.
@@ -56,3 +59,10 @@ Future<WebgpuSupport> probeWebgpuSupport({
   }
   return WebgpuSupport.unknown;
 }
+
+/// Browser-only visual sampling, outside the generated native bridge.
+Future<Uint8List>? renderWebFrame(double phase, int margin) =>
+    _api?.renderAtPhase(phase, margin: margin);
+
+bool get hasGameSurface => _api?.directSurface ?? false;
+List<UnitBridge> presentGameFrame(double phase) => _api!.present(phase);

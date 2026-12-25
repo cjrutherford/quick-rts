@@ -48,6 +48,14 @@ class CountingEngine extends GameEngine {
   }
 
   Completer<Uint8List>? delayedFrame;
+  final sampledPhases = <double>[];
+
+  @override
+  Future<Uint8List> renderAtPhase(double phase, {int margin = 0}) {
+    sampledPhases.add(phase);
+    return renderFrameToBytes();
+  }
+
   @override
   bool get rendererReady => delayedFrame != null;
   @override
@@ -358,6 +366,23 @@ void main() {
         reason: 'the loop should be taking the idle branch',
       );
     });
+
+    test(
+      'web playback samples motion between ticks and stops sampling on pause',
+      () async {
+        await controller.init();
+        engine.delayedFrame = Completer<Uint8List>()..complete(Uint8List(0));
+        controller.togglePlay();
+        await runFor(300);
+        expect(engine.sampledPhases, everyElement(inInclusiveRange(0.0, 1.0)));
+        expect(engine.sampledPhases.any((p) => p > 0 && p < 1), isTrue);
+        controller.togglePlay();
+        final count = engine.sampledPhases.length;
+        controller.invalidateScene();
+        await runFor(80);
+        expect(engine.sampledPhases, hasLength(count));
+      },
+    );
 
     test('a slow web frame cannot freeze combat or queue duplicate readbacks', () async {
       await controller.init();

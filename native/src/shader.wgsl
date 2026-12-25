@@ -471,14 +471,12 @@ fn ground_swell(gp: vec2<f32>) -> f32 {
     return value_noise(gp * 6.5) * 0.64 + value_noise(gp * 17.0 + 9.3) * 0.36;
 }
 
-// WebGL2 fallback. Use the mesh's baked biome, relief and shadow colours
-// with a single grain sample instead of procedural micro-normal layers.
+// Light and grain are baked by sync_terrain_mesh when loading the map.
 @fragment
 fn fs_terrain_gl(in: TerrainVertexOutput) -> @location(0) vec4<f32> {
     let wp = in.world_pos.xy;
-    let n = normalize(in.normal);
-    let grain = value_noise(wp * globals.view_extent.y * 46.0);
-    let light = 0.55 * in.shade.y + 0.53 * in.shade.x * max(dot(n, LIGHT_DIR), 0.0);
+    let light = in.shade.x;
+    let grain = in.shade.y;
     var col = in.color * light * (0.93 + 0.14 * grain);
     if (in.is_water > 0.3) {
         let ripple = sin(wp.x * 91.0 + wp.y * 47.0 + globals.time.x * 1.6);
@@ -732,21 +730,8 @@ fn livery_pattern(pattern: i32, p: vec3<f32>, face: vec2<f32>, near: f32) -> f32
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    // Sample textures in uniform control flow at the top of the fragment shader
-    // so WebGPU validation stays satisfied across every render_type branch.
-    // Browsers reject derivatives taken inside a per-fragment branch, and naga
-    // does not notice, so this stays at the top level.
-    let local_width = fwidth(in.local_pos);
-    let skin_texel = textureSampleBias(skin_atlas, skin_sampler, in.uv, -0.45);
-    let skin = skin_texel.rgb;
-    // Alpha channel = team accent mask (0 body material, 1 accent trim).
-    // Distance boost: view_extent.x is the visible half-extent (1.0 = whole map,
-    // ~0.1 = close-up). Zoomed out, grow the mask (lower threshold) and brighten
-    // the accent so a ~13px unit still reads its team.
     let far = smoothstep(0.12, 0.7, globals.view_extent.x);
-    let accent_mask = smoothstep(0.32 - 0.12 * far, 0.68 - 0.12 * far, skin_texel.a);
     let fow_vis = fog_of_war_sample(in.world_pos.xy);
-
     // Selection ring: an annulus, so the selected unit stays visible inside it.
     // Quad vertices span `[-0.5, 0.5]`, so `* 2.0` maps the circle to `[0, 1]`.
     if (in.render_type == RT_RING) {
@@ -808,20 +793,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let radius2 = dot(in.local_xy, in.local_xy);
         let opacity = in.is_water * (1.0 - smoothstep(0.0, 1.0, radius2));
         return vec4<f32>(in.color, opacity * fow_vis);
-    }
-
-    if (in.render_type == RT_SHADOW) {
-        let r = length(in.local_xy);
-        if (r > 1.0) {
-            discard;
-        }
-        let contact = exp(-dot(in.local_xy + vec2<f32>(0.14, -0.14),
-            in.local_xy + vec2<f32>(0.14, -0.14)) * 6.0);
-        let alpha = (0.41 * exp(-r*r*2.0) + 0.34*contact) * (1.0 - smoothstep(0.67, 1.0, r));
-        if (alpha < 0.02) {
-            discard;
-        }
-        return vec4<f32>(0.03, 0.04, 0.07, alpha);
     }
 
     // Muzzle flash / impact burst ring: bright expanding glow fading over age.
@@ -923,140 +894,241 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(base, 1.0);
     }
 
-    if (in.render_type == RT_MESH) {
-        let n = normalize(in.normal);
-        let ndl = max(dot(n, LIGHT_DIR), 0.0);
-        let back_ndl = max(dot(n, BACK_LIGHT_DIR), 0.0);
+    return vec4<f32>(in.color, 1.0);
+}
 
-        // Which livery, if any. Resources and scenery keep their own colours.
-        let owned = in.accent.w > 0.5;
-        let side = clamp(i32(in.accent.w + 0.5) - 1, 0, 2);
-        let hull_paint = globals.livery[side * 2];
-        let trim_paint = globals.livery[side * 2 + 1];
-        let pattern = i32(trim_paint.w + 0.5);
-        var gloss = select(0.10, hull_paint.w, owned);
+// Ground decals need neither the skin atlas nor a fog lookup.
+struct ContactVertex {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) local_xy: vec2<f32>,
+};
 
-        // Position across whichever way this face points, in model units.
-        let an = abs(in.local_normal);
-        var face = in.local_pos.xy;
-        if (an.x > an.y && an.x > an.z) {
-            face = in.local_pos.yz;
-        } else if (an.y > an.z) {
-            face = in.local_pos.xz;
-        }
-        // How many pixels a model unit covers decides how much detail survives.
-        let px = max(local_width.x + local_width.y + local_width.z, 1e-5);
-        let near = 1.0 - smoothstep(0.012, 0.045, px);
+@vertex
+fn vs_contact(model: VertexInput, inst: InstanceInput) -> ContactVertex {
+    let world = inst.pos_scale.xyz + model.position * inst.pos_scale.w;
+    var clip = globals.view_proj * vec4<f32>(world, 1.0);
+    clip.z += depth_nudge(inst.pos_scale.w, 0.12);
+    return ContactVertex(clip, model.position.xy);
+}
 
-        // Paint is authored as it should look, so undo the display curve.
-        let hull = pow(hull_paint.rgb, vec3<f32>(1.9));
-        let trim = pow(trim_paint.rgb, vec3<f32>(1.9));
-        let deep = pow(in.accent.rgb, vec3<f32>(1.45)) * 0.80;
-        var team = select(in.color, deep, owned);
-        var body = select(in.color * 0.86, hull, owned);
-        var glow = vec3<f32>(0.0);
-        if (owned) {
-            let mark = livery_pattern(pattern, in.local_pos, face, near);
-            switch pattern {
-                case 1, 2: {
-                    body = mix(body, mix(hull * 0.42, deep, 0.55), mark);
-                    team = mix(team, deep * 0.52, mark);
-                }
-                case 3: {
-                    body = mix(body, mix(deep, hull, 0.25), mark * 0.80);
-                    team = mix(team, mix(deep, hull, 0.72), mark * 0.85);
-                }
-                case 4: { team = mix(team, trim, mark); }
-                case 5: {
-                    glow = in.accent.rgb * mark * (0.55 + 0.20 * sin(globals.time.x * 2.0 + in.local_pos.x * 7.0));
-                    body = mix(body, deep, mark);
-                }
-                case 6: {
-                    team = mix(team, mix(vec3<f32>(0.03), trim, step(0.5, mark)), step(0.01, mark));
-                }
-                case 7: {
-                    body *= mix(0.62, 1.30, mark);
-                    team *= mix(0.60, 1.18, mark);
-                }
-                case 8: {
-                    body = mix(body * 0.80, mix(body, in.accent.rgb, 0.45) * 1.5, mark);
-                    team *= mix(0.86, 1.35, mark);
-                }
-                default: {}
-            }
-        }
+@fragment
+fn fs_contact(in: ContactVertex) -> @location(0) vec4<f32> {
+    let r = length(in.local_xy);
+    if (r > 1.0) {
+        discard;
+    }
+    let contact = exp(-dot(in.local_xy + vec2<f32>(0.14, -0.14),
+        in.local_xy + vec2<f32>(0.14, -0.14)) * 6.0);
+    let alpha = (0.41 * exp(-r*r*2.0) + 0.34*contact) * (1.0 - smoothstep(0.67, 1.0, r));
+    if (alpha < 0.02) {
+        discard;
+    }
+    return vec4<f32>(0.03, 0.04, 0.07, alpha);
+}
 
-        // Small parts use solid finishes, so the hull stripe does not repeat on
-        // every tread, eye and barrel. Must match meshes::Material.
-        var surface = body;
-        var plated = 1.0;
-        switch u32(in.material + 0.5) {
-            case 0u: {
-                surface = body * mix(vec3<f32>(1.0), skin * 1.25, select(1.0, 0.60, owned));
-                if (owned) {
-                    surface = mix(surface, team * (0.55 + 0.55 * skin), accent_mask);
-                    glow += team * (0.05 + 0.20 * far) * accent_mask;
-                }
+// Opaque meshes never discard. Keep this separate from cutout overlays so
+// the rasterizer can reject hidden fragments before shading them.
+@fragment
+fn fs_mesh(in: VertexOutput) -> @location(0) vec4<f32> {
+    // Sample textures in uniform control flow at the top of the fragment shader
+    // so WebGPU validation stays satisfied across every render_type branch.
+    // Browsers reject derivatives taken inside a per-fragment branch, and naga
+    // does not notice, so this stays at the top level.
+    let local_width = fwidth(in.local_pos);
+    let skin_texel = textureSampleBias(skin_atlas, skin_sampler, in.uv, -0.45);
+    let skin = skin_texel.rgb;
+    // Alpha channel = team accent mask (0 body material, 1 accent trim).
+    // Distance boost: view_extent.x is the visible half-extent (1.0 = whole map,
+    // ~0.1 = close-up). Zoomed out, grow the mask (lower threshold) and brighten
+    // the accent so a ~13px unit still reads its team.
+    let far = smoothstep(0.12, 0.7, globals.view_extent.x);
+    let accent_mask = smoothstep(0.32 - 0.12 * far, 0.68 - 0.12 * far, skin_texel.a);
+    let fow_vis = fog_of_war_sample(in.world_pos.xy);
+
+    let n = normalize(in.normal);
+    let ndl = max(dot(n, LIGHT_DIR), 0.0);
+    let back_ndl = max(dot(n, BACK_LIGHT_DIR), 0.0);
+
+    // Which livery, if any. Resources and scenery keep their own colours.
+    let owned = in.accent.w > 0.5;
+    let side = clamp(i32(in.accent.w + 0.5) - 1, 0, 2);
+    let hull_paint = globals.livery[side * 2];
+    let trim_paint = globals.livery[side * 2 + 1];
+    let pattern = i32(trim_paint.w + 0.5);
+    var gloss = select(0.10, hull_paint.w, owned);
+
+    // Position across whichever way this face points, in model units.
+    let an = abs(in.local_normal);
+    var face = in.local_pos.xy;
+    if (an.x > an.y && an.x > an.z) {
+        face = in.local_pos.yz;
+    } else if (an.y > an.z) {
+        face = in.local_pos.xz;
+    }
+    // How many pixels a model unit covers decides how much detail survives.
+    let px = max(local_width.x + local_width.y + local_width.z, 1e-5);
+    let near = 1.0 - smoothstep(0.012, 0.045, px);
+
+    // Paint is authored as it should look, so undo the display curve.
+    let hull = pow(hull_paint.rgb, vec3<f32>(1.9));
+    let trim = pow(trim_paint.rgb, vec3<f32>(1.9));
+    let deep = pow(in.accent.rgb, vec3<f32>(1.45)) * 0.80;
+    var team = select(in.color, deep, owned);
+    var body = select(in.color * 0.86, hull, owned);
+    var glow = vec3<f32>(0.0);
+    if (owned) {
+        let mark = livery_pattern(pattern, in.local_pos, face, near);
+        switch pattern {
+            case 1, 2: {
+                body = mix(body, mix(hull * 0.42, deep, 0.55), mark);
+                team = mix(team, deep * 0.52, mark);
             }
-            case 1u: { surface = vec3<f32>(0.090, 0.104, 0.130); gloss = max(gloss, 0.45); plated = 0.7; glow *= 0.0; }
-            case 2u: { surface = select(in.color, trim, owned); gloss = 1.0; plated = 0.0; }
-            case 3u: {
-                surface = mix(select(in.color, in.accent.rgb, owned), vec3<f32>(1.0), 0.30);
-                glow = surface * 0.42;
-                plated = 0.0;
+            case 3: {
+                body = mix(body, mix(deep, hull, 0.25), mark * 0.80);
+                team = mix(team, mix(deep, hull, 0.72), mark * 0.85);
             }
-            case 4u: {
-                surface = team;
-                glow += team * (0.05 + 0.18 * far);
+            case 4: { team = mix(team, trim, mark); }
+            case 5: {
+                glow = in.accent.rgb * mark * (0.55 + 0.20 * sin(globals.time.x * 2.0 + in.local_pos.x * 7.0));
+                body = mix(body, deep, mark);
             }
-            case 5u: { surface = select(vec3<f32>(0.86, 0.80, 0.67), mix(vec3<f32>(0.80, 0.74, 0.62), trim, 0.25), owned); plated = 0.0; glow *= 0.0; }
-            case 6u: { surface = vec3<f32>(0.035, 0.060, 0.090); gloss = 1.4; plated = 0.0; glow *= 0.0; }
-            case 8u: { surface = vec3<f32>(0.40, 0.37, 0.34); gloss = 0.05; plated = 0.0; }
-            case 9u: { surface = vec3<f32>(0.36, 0.25, 0.16); gloss = 0.05; plated = 0.0; }
-            case 10u: { surface = vec3<f32>(1.0, 0.84, 0.50); glow = surface * 0.45; plated = 0.0; }
-            case 11u: { surface = vec3<f32>(1.0, 0.42, 0.10); glow = surface * 0.55; plated = 0.0; }
+            case 6: {
+                team = mix(team, mix(vec3<f32>(0.03), trim, step(0.5, mark)), step(0.01, mark));
+            }
+            case 7: {
+                body *= mix(0.62, 1.30, mark);
+                team *= mix(0.60, 1.18, mark);
+            }
+            case 8: {
+                body = mix(body * 0.80, mix(body, in.accent.rgb, 0.45) * 1.5, mark);
+                team *= mix(0.86, 1.35, mark);
+            }
             default: {}
         }
-        // Hides and crystals have no rivets.
-        let seams = panel_seams(face) * near * plated
-            * select(0.0, 1.0, owned && pattern != 7 && pattern != 8);
-        surface *= 1.0 + seams;
-
-        // A low warm sun against a cool sky. Shade is where the form is, so it is
-        // kept coloured and well below the lit side rather than filled back in.
-        let ao = mix(1.0, in.ao, select(0.55, 0.92, owned));
-        let facing_sun = smoothstep(0.02, 0.92, ndl);
-        let sky = mix(
-            vec3<f32>(0.17, 0.16, 0.16),
-            vec3<f32>(0.33, 0.39, 0.50),
-            clamp(n.z * 0.5 + 0.5, 0.0, 1.0)
-        );
-        // Sunlight comes back up off the ground onto the lower walls.
-        let bounce = vec3<f32>(0.20, 0.19, 0.11) * (1.0 - smoothstep(0.0, 0.45, in.local_height))
-            * clamp(0.6 - n.z, 0.0, 1.0);
-        let lighting = (sky + bounce) * ao * ao
-            + vec3<f32>(1.28, 1.13, 0.90) * (facing_sun * 0.86 * mix(1.0, ao, 0.55))
-            + vec3<f32>(0.50, 0.62, 0.84) * (back_ndl * 0.13 * ao);
-
-        // Orthographic, so every pixel is seen from the same direction.
-        let view_dir = vec3<f32>(0.0, -0.819, 0.574);
-        let half_dir = normalize(LIGHT_DIR + view_dir);
-        let nh = max(dot(n, half_dir), 0.0);
-        let specular = (pow(nh, 14.0) * 0.16 + pow(nh, 60.0) * 0.55) * gloss * ao;
-        // Polished armour mirrors a bright horizon over dark ground.
-        let mirror = reflect(-view_dir, n);
-        let horizon = smoothstep(-0.10, 0.12, mirror.z) * (1.0 - 0.65 * smoothstep(0.12, 0.85, mirror.z));
-        let reflection = mix(surface, vec3<f32>(0.72, 0.80, 0.90), 0.45) * horizon * gloss * 0.20 * ao;
-        let rim = pow(1.0 - clamp(dot(n, view_dir), 0.0, 1.0), 2.6);
-        let edge = vec3<f32>(0.60, 0.74, 0.95) * rim * (0.05 + 0.24 * back_ndl) * ao;
-
-        let base_light = mix(0.66, 1.0, smoothstep(0.0, 0.22, in.local_height));
-        var lit = surface * lighting * base_light + reflection + edge
-            + vec3<f32>(1.0, 0.92, 0.78) * specular + glow;
-        lit = mix(lit, FOG_COLOR, fog_amount(in.world_pos) * 0.72);
-        lit = apply_fog_of_war(lit, fow_vis);
-        return vec4<f32>(lit, 1.0);
     }
 
-    return vec4<f32>(in.color, 1.0);
+    // Small parts use solid finishes, so the hull stripe does not repeat on
+    // every tread, eye and barrel. Must match meshes::Material.
+    var surface = body;
+    var plated = 1.0;
+    switch u32(in.material + 0.5) {
+        case 0u: {
+            surface = body * mix(vec3<f32>(1.0), skin * 1.25, select(1.0, 0.60, owned));
+            if (owned) {
+                surface = mix(surface, team * (0.55 + 0.55 * skin), accent_mask);
+                glow += team * (0.05 + 0.20 * far) * accent_mask;
+            }
+        }
+        case 1u: { surface = vec3<f32>(0.090, 0.104, 0.130); gloss = max(gloss, 0.45); plated = 0.7; glow *= 0.0; }
+        case 2u: { surface = select(in.color, trim, owned); gloss = 1.0; plated = 0.0; }
+        case 3u: {
+            surface = mix(select(in.color, in.accent.rgb, owned), vec3<f32>(1.0), 0.30);
+            glow = surface * 0.42;
+            plated = 0.0;
+        }
+        case 4u: {
+            surface = team;
+            glow += team * (0.05 + 0.18 * far);
+        }
+        case 5u: { surface = select(vec3<f32>(0.86, 0.80, 0.67), mix(vec3<f32>(0.80, 0.74, 0.62), trim, 0.25), owned); plated = 0.0; glow *= 0.0; }
+        case 6u: { surface = vec3<f32>(0.035, 0.060, 0.090); gloss = 1.4; plated = 0.0; glow *= 0.0; }
+        case 8u: { surface = vec3<f32>(0.40, 0.37, 0.34); gloss = 0.05; plated = 0.0; }
+        case 9u: { surface = vec3<f32>(0.36, 0.25, 0.16); gloss = 0.05; plated = 0.0; }
+        case 10u: { surface = vec3<f32>(1.0, 0.84, 0.50); glow = surface * 0.45; plated = 0.0; }
+        case 11u: { surface = vec3<f32>(1.0, 0.42, 0.10); glow = surface * 0.55; plated = 0.0; }
+        default: {}
+    }
+    // Hides and crystals have no rivets.
+    let seams = panel_seams(face) * near * plated
+        * select(0.0, 1.0, owned && pattern != 7 && pattern != 8);
+    surface *= 1.0 + seams;
+
+    // A low warm sun against a cool sky. Shade is where the form is, so it is
+    // kept coloured and well below the lit side rather than filled back in.
+    let ao = mix(1.0, in.ao, select(0.55, 0.92, owned));
+    let facing_sun = smoothstep(0.02, 0.92, ndl);
+    let sky = mix(
+        vec3<f32>(0.17, 0.16, 0.16),
+        vec3<f32>(0.33, 0.39, 0.50),
+        clamp(n.z * 0.5 + 0.5, 0.0, 1.0)
+    );
+    // Sunlight comes back up off the ground onto the lower walls.
+    let bounce = vec3<f32>(0.20, 0.19, 0.11) * (1.0 - smoothstep(0.0, 0.45, in.local_height))
+        * clamp(0.6 - n.z, 0.0, 1.0);
+    let lighting = (sky + bounce) * ao * ao
+        + vec3<f32>(1.28, 1.13, 0.90) * (facing_sun * 0.86 * mix(1.0, ao, 0.55))
+        + vec3<f32>(0.50, 0.62, 0.84) * (back_ndl * 0.13 * ao);
+
+    // Orthographic, so every pixel is seen from the same direction.
+    let view_dir = vec3<f32>(0.0, -0.819, 0.574);
+    let half_dir = normalize(LIGHT_DIR + view_dir);
+    let nh = max(dot(n, half_dir), 0.0);
+    let specular = (pow(nh, 14.0) * 0.16 + pow(nh, 60.0) * 0.55) * gloss * ao;
+    // Polished armour mirrors a bright horizon over dark ground.
+    let mirror = reflect(-view_dir, n);
+    let horizon = smoothstep(-0.10, 0.12, mirror.z) * (1.0 - 0.65 * smoothstep(0.12, 0.85, mirror.z));
+    let reflection = mix(surface, vec3<f32>(0.72, 0.80, 0.90), 0.45) * horizon * gloss * 0.20 * ao;
+    let rim = pow(1.0 - clamp(dot(n, view_dir), 0.0, 1.0), 2.6);
+    let edge = vec3<f32>(0.60, 0.74, 0.95) * rim * (0.05 + 0.24 * back_ndl) * ao;
+
+    let base_light = mix(0.66, 1.0, smoothstep(0.0, 0.22, in.local_height));
+    var lit = surface * lighting * base_light + reflection + edge
+        + vec3<f32>(1.0, 0.92, 0.78) * specular + glow;
+    lit = mix(lit, FOG_COLOR, fog_amount(in.world_pos) * 0.72);
+    lit = apply_fog_of_war(lit, fow_vis);
+    return vec4<f32>(lit, 1.0);
+}
+
+// Small models on software GL cover very few pixels per triangle. Shade the
+// shared corners once and interpolate light across each visible face.
+struct CompactMesh {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) lit: vec3<f32>,
+    @location(1) world_xy: vec2<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) @interpolate(flat) accent: vec4<f32>,
+};
+
+@vertex
+fn vs_compact(model: VertexInput, inst: InstanceInput) -> CompactMesh {
+    let v = place(model, inst);
+    let owned = v.accent.w > 0.5;
+    let side = clamp(i32(v.accent.w + 0.5) - 1, 0, 2);
+    let hull = globals.livery[side * 2].rgb;
+    let trim = globals.livery[side * 2 + 1].rgb;
+    let team = v.accent.rgb * 0.8;
+    var surface = select(v.color * 0.86, hull * hull, owned);
+    var glow = 0.0;
+    switch u32(model.material + 0.5) {
+        case 1u: { surface = vec3<f32>(0.090, 0.104, 0.130); }
+        case 2u: { surface = select(v.color, trim * trim, owned); }
+        case 3u: { surface = mix(select(v.color, v.accent.rgb, owned), vec3<f32>(1.0), 0.30); glow = 0.42; }
+        case 4u: { surface = select(v.color, team, owned); glow = 0.12; }
+        case 5u: { surface = vec3<f32>(0.86, 0.80, 0.67); }
+        case 6u: { surface = vec3<f32>(0.035, 0.060, 0.090); }
+        case 8u: { surface = vec3<f32>(0.40, 0.37, 0.34); }
+        case 9u: { surface = vec3<f32>(0.36, 0.25, 0.16); }
+        case 10u: { surface = vec3<f32>(1.0, 0.84, 0.50); glow = 0.45; }
+        case 11u: { surface = vec3<f32>(1.0, 0.42, 0.10); glow = 0.55; }
+        default: {}
+    }
+    let sun = smoothstep(0.02, 0.92, dot(v.normal, LIGHT_DIR));
+    let sky = vec3<f32>(0.26, 0.30, 0.36) + 0.12 * v.normal.z;
+    let light = (sky + vec3<f32>(1.10, 0.97, 0.78) * sun) * mix(0.30, 1.0, model.ao)
+        * mix(0.66, 1.0, smoothstep(0.0, 0.22, model.position.z));
+    var out: CompactMesh;
+    out.clip_position = v.clip_position;
+    out.lit = mix(surface * (light + glow), FOG_COLOR, fog_amount(v.world_pos) * 0.72);
+    out.world_xy = v.world_pos.xy;
+    out.uv = model.tex_coords;
+    out.accent = vec4<f32>(team * light, select(0.0, 1.0, owned && model.material == 0.0));
+    return out;
+}
+
+@fragment
+fn fs_compact(in: CompactMesh) -> @location(0) vec4<f32> {
+    let texel = textureSample(skin_atlas, skin_sampler, in.uv);
+    let paint = mix(in.lit * (0.4 + 0.75 * texel.rgb), in.accent.rgb, smoothstep(0.28, 0.64, texel.a));
+    let col = mix(in.lit, paint, in.accent.w);
+    return vec4<f32>(apply_fog_of_war(col, fog_of_war_sample(in.world_xy)), 1.0);
 }

@@ -751,7 +751,17 @@ fn openness(positions: &[[f32; 3]], normals: &[[f32; 3]]) -> Vec<f32> {
 /// projection in [MeshBuilder::box_] stays readable and no shape definition needs
 /// to know the atlas grid exists.
 pub fn build_at(index: usize) -> (Vec<Vertex>, Vec<u32>) {
-    let (mut vertices, indices) = build(kind_of(index)).build();
+    build_at_detail(index, false)
+}
+
+pub(crate) fn build_at_detail(index: usize, compact: bool) -> (Vec<Vertex>, Vec<u32>) {
+    let kind = kind_of(index);
+    let model = if compact {
+        crate::models::compact_foliage(kind).unwrap_or_else(|| build(kind))
+    } else {
+        build(kind)
+    };
+    let (mut vertices, indices) = model.build();
     let (u0, v0, du, dv) = crate::skins::cell_uv(index);
     for v in &mut vertices {
         v.tex_coords = [u0 + v.tex_coords[0] * du, v0 + v.tex_coords[1] * dv];
@@ -1086,6 +1096,17 @@ pub fn build(kind: MeshKind) -> MeshBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_foliage_keeps_height_and_reduces_triangles() {
+        for kind in [MeshKind::PineTree, MeshKind::LeafTree, MeshKind::Shrub] {
+            let (full, indices) = build_at(kind as usize);
+            let (small, reduced) = build_at_detail(kind as usize, true);
+            let height = |v: &[Vertex]| v.iter().map(|p| p.position[2]).fold(0., f32::max);
+            assert!((height(&full) - height(&small)).abs() < 0.02);
+            assert!(!reduced.is_empty() && reduced.len() * 5 < indices.len() * 3);
+        }
+    }
 
     #[test]
     fn every_vertex_has_a_uv_inside_its_atlas_cell() {

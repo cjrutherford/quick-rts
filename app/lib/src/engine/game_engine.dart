@@ -177,8 +177,7 @@ class GameEngine {
     onChanged();
   }
 
-  /// True when the zero-copy GPU texture path is usable. Never true today: it
-  /// has never been exercised, and the CPU readback path is the honest default.
+  /// Native Flutter texture registration is separate from the web canvas.
   bool get zeroCopyAvailable => false;
 
   // --- lifecycle ---------------------------------------------------------
@@ -199,8 +198,8 @@ class GameEngine {
 
   /// Resizes the offscreen WGPU render target to match the live workspace pane.
   bool resizeRenderer(int width, int height) {
-    final w = width.clamp(64, 1920);
-    final h = height.clamp(64, 1200);
+    final w = width.clamp(64, 1984);
+    final h = height.clamp(64, 1264);
     if (w == _viewportWidth && h == _viewportHeight) return true;
     if (!_rendererReady) {
       _viewportWidth = w;
@@ -616,6 +615,9 @@ class GameEngine {
   }
 
   // --- rendering ---------------------------------------------------------
+
+  Future<Uint8List> renderAtPhase(double phase, {int margin = 0}) =>
+      renderWebFrame(phase, margin) ?? renderFrameToBytes();
 
   Future<Uint8List> renderFrameToBytes() => bridge.renderFrameToBytes();
 

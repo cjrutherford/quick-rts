@@ -332,6 +332,10 @@ pub fn get_simulation_checksum_hex() -> String {
 /// use typed arrays because they carry 400 elements each.
 #[wasm_bindgen(js_name = getUnitListJson)]
 pub fn get_unit_list_json() -> String {
+    unit_list_at(&GAME_STATE.read().unwrap(), 1.0)
+}
+
+fn unit_list_at(game: &crate::game::GameState, phase: f32) -> String {
     #[derive(serde::Serialize)]
     struct UnitOut {
         id: u64,
@@ -351,7 +355,6 @@ pub fn get_unit_list_json() -> String {
         def_id: String,
     }
 
-    let game = GAME_STATE.read().unwrap();
     let mut out = Vec::new();
     for (id, unit) in game.world.query::<&Unit>().iter() {
         let is_selected = game.world.get::<&Selected>(id).is_ok();
@@ -384,10 +387,11 @@ pub fn get_unit_list_json() -> String {
             .map(|d| d.0.to_string())
             .unwrap_or_default();
 
+        let pos = unit.display_position(game.tick_count, phase);
         out.push(UnitOut {
             id: id.to_bits().get(),
-            x: unit.position.x,
-            y: unit.position.y,
+            x: pos.x,
+            y: pos.y,
             color_r: unit.color[0],
             color_g: unit.color[1],
             color_b: unit.color[2],
@@ -411,11 +415,8 @@ pub fn get_unit_list_json() -> String {
 
 // --- rendering -------------------------------------------------------------
 
-// The browser build renders with Flutter's 2D canvas rather than the WGPU
-// renderer's pixel readback, which would move ~1.7 MB per frame across the JS
-// boundary. `renderFrameToBytes` therefore always returns empty, which is what
-// makes `main.dart` select the 2D painter. See
-// docs/plans/one-renderer-plan.md for the migration that removes this split.
+// The game presents directly to a canvas and returns overlay coordinates.
+// Studio and browsers without a usable surface use asynchronous readback.
 
 // The browser-side renderer, once construction has finished.
 //
@@ -450,6 +451,36 @@ thread_local! {
     /// and a browser with WebGPU both fail to construct, for entirely different
     /// reasons, and the caller needs to be able to tell them apart.
     static BROWSER_RENDERER_ERROR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Render directly into the Flutter platform view when available.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = initGameSurface)]
+pub async fn init_game_surface(canvas: web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
+    let renderer = crate::renderer::Renderer::new_canvas(canvas.width(), canvas.height(), canvas)
+        .await
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    BROWSER_RENDERER.with(|slot| *slot.borrow_mut() = Some(std::rc::Rc::new(renderer)));
+    Ok(())
+}
+
+/// Hold a single simulation snapshot for both layers. No pixel readback.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = presentGameFrame)]
+pub fn present_game_frame(phase: f32) -> Result<String, JsValue> {
+    let phase = phase.clamp(0.0, 1.0);
+    BROWSER_RENDERER.with(|slot| {
+        let renderer = slot.borrow();
+        let renderer = renderer
+            .as_ref()
+            .ok_or_else(|| JsValue::from_str("renderer unavailable"))?;
+        let game = GAME_STATE.read().unwrap();
+        renderer
+            .present(&game, phase)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        note_frame_drawn();
+        Ok(unit_list_at(&game, phase))
+    })
 }
 
 /// Kicks off renderer construction. Returns `true` if one is already present.
@@ -676,7 +707,7 @@ pub async fn spike_surface(canvas_id: &str, frames: u32) -> String {
 
     // Warmup, excluded: pipeline compilation, not frame cost.
     for _ in 0..5 {
-        if let Err(e) = renderer.present(&game) {
+        if let Err(e) = renderer.present(&game, 1.0) {
             return format!(
                 "{{\"error\":\"present failed: {}\"}}",
                 e.to_string().replace('"', "'")
@@ -687,7 +718,7 @@ pub async fn spike_surface(canvas_id: &str, frames: u32) -> String {
     let mut timings: Vec<f64> = Vec::with_capacity(frames as usize);
     for _ in 0..frames {
         let started = now_seconds();
-        if let Err(e) = renderer.present(&game) {
+        if let Err(e) = renderer.present(&game, 1.0) {
             return format!(
                 "{{\"error\":\"present failed: {}\"}}",
                 e.to_string().replace('"', "'")
@@ -831,7 +862,10 @@ pub fn render_frame_to_bytes() -> Vec<u8> {
 /// app's actual frame.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(js_name = renderFrameToBytesAsync)]
-pub async fn render_frame_to_bytes_async() -> Result<Vec<u8>, JsValue> {
+pub async fn render_frame_to_bytes_async(
+    phase: Option<f32>,
+    margin: Option<u32>,
+) -> Result<Vec<u8>, JsValue> {
     let Some(renderer) = BROWSER_RENDERER.with(|r| r.borrow().clone()) else {
         return Err(JsValue::from_str(
             "the browser renderer is not ready yet; await rendererStatus first",
@@ -845,7 +879,11 @@ pub async fn render_frame_to_bytes_async() -> Result<Vec<u8>, JsValue> {
         let game = GAME_STATE.read().map_err(|_| {
             JsValue::from_str("the simulation state lock was poisoned by an earlier panic")
         })?;
-        renderer.begin_capture(&game)
+        renderer.begin_capture(
+            &game,
+            phase.unwrap_or(1.0).clamp(0.0, 1.0),
+            margin.unwrap_or(0),
+        )
     };
 
     let deadline = crate::renderer::now_seconds() + 10.0;

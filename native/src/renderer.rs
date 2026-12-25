@@ -171,10 +171,24 @@ fn accent_pad(liveries: &[Livery; SIDES], alliance: Option<u8>, flash: f32) -> [
     }
 }
 
-/// Keep four samples on desktop and WebGPU. The WebGL2 fallback can run
-/// in software, where multisample storage and resolve dominate small frames.
-fn samples(backend: &str) -> u32 {
-    if backend == "webgl2" { 1 } else { 4 }
+// Choose once so uploads, resizes, ground projection and draw ranges agree.
+#[derive(Clone, Copy)]
+struct RenderDetail {
+    samples: u32,
+    terrain_step: usize,
+    compact: bool,
+}
+
+impl RenderDetail {
+    fn new(backend: &str, software: bool, performance: bool) -> Self {
+        let compact = performance || (backend == "webgl2" && software);
+        let coarse = compact || backend == "webgl2";
+        Self {
+            samples: if coarse { 1 } else { 4 },
+            terrain_step: if coarse { 2 } else { 1 },
+            compact,
+        }
+    }
 }
 const DEPTH_FORMAT: TextureFormat = TextureFormat::Depth24PlusStencil8;
 
@@ -211,7 +225,7 @@ const WAYPOINT_DOT_COLOR: [f32; 3] = [0.0, 0.8, 1.0];
 /// have to sit together. `InstanceWriterShim` keeps that invariant while letting
 /// call sites read the same as before.
 struct InstanceWriterShim<'a> {
-    writers: Vec<InstanceWriter>,
+    writers: &'a mut [InstanceWriter],
     /// Kept so the shim can report which mesh a slot belongs to when debugging a
     /// range. Unused in normal rendering, hence the underscore-free name and the
     /// accessor below rather than a field read at every call site.
@@ -232,11 +246,6 @@ impl InstanceWriterShim<'_> {
     /// Marks a boundary in one writer.
     fn mark(&mut self, mesh: usize) -> u32 {
         self.writers[mesh].mark()
-    }
-
-    /// Marks a boundary in every writer at once.
-    fn mark_all(&mut self) -> Vec<u32> {
-        self.writers.iter().map(InstanceWriter::mark).collect()
     }
 }
 
@@ -367,6 +376,9 @@ fn draw_landmarks(game: &GameState, w: &mut InstanceWriterShim<'_>, visibility: 
                        angle: f32,
                        color: [f32; 3]| {
             let (px, py) = (x + dx, y + dy);
+            if !game.is_explored_by_player(Vec3::new(px, py, 0.)) {
+                return;
+            }
             let z = (game.get_elevation_at(px, py) * TERRAIN_Z_SCALE).max(WATER_SURFACE_Z) + 0.004;
             let (gx, gy) = game.world_to_grid(glam::Vec3::new(px, py, 0.));
             for a in (gx - 2).max(0)..=(gx + 2).min(game.map.size() as i32 - 1) {
@@ -525,6 +537,16 @@ fn draw_landmarks(game: &GameState, w: &mut InstanceWriterShim<'_>, visibility: 
 }
 
 /// Accumulates instances for one frame under a hard capacity bound.
+/// Capacity survives camera moves. Contents are reset before each draw, so
+/// previously visible units and fog can never leak into a different view.
+#[derive(Default)]
+struct FrameScratch {
+    writers: Vec<InstanceWriter>,
+    visibility: Vec<f32>,
+    packed: Vec<InstanceData>,
+    ranges: Vec<Option<(u32, u32)>>,
+}
+
 struct InstanceWriter {
     data: Vec<InstanceData>,
     cap: usize,
@@ -564,6 +586,8 @@ pub struct Renderer {
     terrain_pipeline: wgpu::RenderPipeline,
     render_pipeline: wgpu::RenderPipeline,
     vfx_pipeline: wgpu::RenderPipeline,
+    contact_pipeline: wgpu::RenderPipeline,
+    overlay_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     outline_pipelines: Vec<wgpu::RenderPipeline>,
     globals_buffer: wgpu::Buffer,
@@ -595,6 +619,7 @@ pub struct Renderer {
     backend_name: &'static str,
     /// True when running on a CPU software rasteriser (e.g. Mesa lavapipe in CI).
     is_software_adapter: bool,
+    detail: RenderDetail,
     /// Present target, when rendering straight to the browser's canvas.
     ///
     /// `None` on the desktop and in the readback path, which render to
@@ -602,6 +627,7 @@ pub struct Renderer {
     /// [Self::present].
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     surface: Option<wgpu::Surface<'static>>,
+    surface_format: TextureFormat,
     /// The colour format the pipelines and render target were built with.
     ///
     /// Not always `Rgba8UnormSrgb`: a browser canvas dictates its own format and
@@ -629,6 +655,7 @@ pub struct Renderer {
     terrain_vertices: std::sync::Mutex<Vec<TerrainVertex>>,
     terrain_props: std::sync::Mutex<Vec<MapProp>>,
     terrain_hash: std::sync::Mutex<Option<u64>>,
+    scratch: std::sync::Mutex<FrameScratch>,
 }
 
 /// Size-dependent colour/depth targets and GPU->CPU staging buffers.
@@ -725,6 +752,15 @@ pub fn view_half_extents(half: f32, aspect: f32) -> (f32, f32) {
     }
 }
 
+// Extend the image beyond the viewport without changing pixels per world unit.
+fn padded_extents(half: f32, width: u32, height: u32, margin: u32) -> (f32, f32) {
+    let border = 2 * margin.min(32).min((width.min(height) - 1) / 2);
+    let w = (width - border) as f32;
+    let h = (height - border) as f32;
+    let (x, y) = view_half_extents(half, w / h);
+    (x * (width as f32 / w), y * (height as f32 / h))
+}
+
 /// Sine and cosine of the camera tilt.
 pub fn tilt_trig() -> (f32, f32) {
     let radians = crate::coords::TILT_DEGREES.to_radians();
@@ -796,14 +832,34 @@ pub(crate) async fn yield_to_event_loop() {
     let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 }
 
+// Procedural primitives emit triangle corners independently. Share only
+// byte-identical corners, preserving hard normals, UV seams, joints and AO.
+fn index_corners(
+    vertices: &[crate::assets::Vertex],
+    indices: &mut [u32],
+) -> Vec<crate::assets::Vertex> {
+    let mut seen = std::collections::HashMap::with_capacity(vertices.len());
+    let mut unique = Vec::with_capacity(vertices.len());
+    for index in indices {
+        let vertex = &vertices[*index as usize];
+        *index = *seen.entry(bytemuck::bytes_of(vertex)).or_insert_with(|| {
+            let next = unique.len() as u32;
+            unique.push(*vertex);
+            next
+        });
+    }
+    unique
+}
+
 /// Uploads a CPU mesh to the GPU.
 fn upload_mesh(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     label: &str,
     vertices: Vec<crate::assets::Vertex>,
-    indices: Vec<u32>,
+    mut indices: Vec<u32>,
 ) -> GpuMesh {
+    let vertices = index_corners(&vertices, &mut indices);
     let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
         contents: bytemuck::cast_slice(&vertices),
@@ -822,9 +878,25 @@ fn upload_mesh(
     }
 }
 
-// WebGL2 reuses every other vertex in each direction, including skirts.
-fn terrain_step(backend: &str) -> usize {
-    if backend == "webgl2" { 2 } else { 1 }
+/// Sample the two triangles actually drawn by build_terrain_indices. Using
+/// the simulation cell height here produces a vertical jump at every boundary.
+fn ground_height(vertices: &[TerrainVertex], step: usize, pos: Vec3) -> f32 {
+    let cells = TERRAIN_VISUAL_SIZE / step;
+    let axis = |v: f32| {
+        let f = (v * 0.5 + 0.5).clamp(0., 1.) * cells as f32;
+        let i = (f as usize).min(cells - 1);
+        (i * step, f - i as f32)
+    };
+    let (x, u) = axis(pos.x);
+    let (y, v) = axis(pos.y);
+    let z = |a: usize, b: usize| vertices[a * TERRAIN_GRID_STRIDE + b].pos[2];
+    let start = z(x, y);
+    let end = z(x + step, y + step);
+    if u >= v {
+        start * (1. - u) + z(x + step, y) * (u - v) + end * v
+    } else {
+        start * (1. - v) + z(x, y + step) * (v - u) + end * u
+    }
 }
 
 /// Builds the static index buffer for the continuous `(TERRAIN_VISUAL_SIZE+1)^2`
@@ -857,6 +929,30 @@ fn build_terrain_indices(step: usize) -> Vec<u32> {
         }
     }
     indices
+}
+
+/// Feather inward on the small visibility mask, never raising a cell above
+/// its actual sight level. This leaves gameplay and the minimap untouched.
+fn soften_shroud(mask: &mut [u8; MAP_SIZE * MAP_SIZE]) {
+    let source = *mask;
+    for y in 0..MAP_SIZE {
+        for x in 0..MAP_SIZE {
+            let i = y * MAP_SIZE + x;
+            if source[i] == 0 {
+                continue;
+            }
+            let left = x.saturating_sub(1);
+            let right = (x + 1).min(MAP_SIZE - 1);
+            let row = |y: usize| {
+                let base = y * MAP_SIZE;
+                source[base + left] as u16
+                    + 2 * source[base + x] as u16
+                    + source[base + right] as u16
+            };
+            let sum = row(y.saturating_sub(1)) + 2 * row(y) + row((y + 1).min(MAP_SIZE - 1));
+            mask[i] = source[i].min(((sum + 8) / 16) as u8);
+        }
+    }
 }
 
 /// Fast FNV-1a content hash of everything that affects terrain height or biome colour.
@@ -1747,11 +1843,24 @@ impl Renderer {
             "[rts spike] adapter OK ({backend_name}): {adapter_info:?}"
         )));
 
+        #[cfg(target_arch = "wasm32")]
+        let performance = web_sys::window()
+            .and_then(|window| window.location().search().ok())
+            .is_some_and(|query| {
+                query
+                    .trim_start_matches('?')
+                    .split('&')
+                    .any(|p| p == "performance=1")
+            });
+        #[cfg(not(target_arch = "wasm32"))]
+        let performance = false;
+        let detail = RenderDetail::new(backend_name, is_software_adapter, performance);
+
         // Use WebGL2-compatible limits on GL/WebGL2 backends so downlevel
         // contexts never fail device creation, while keeping full texture
         // resolution offered by the adapter.
         let multisample = wgpu::MultisampleState {
-            count: samples(backend_name),
+            count: detail.samples,
             ..Default::default()
         };
         let required_limits = if adapter_info.backend == wgpu::Backend::Gl {
@@ -1792,20 +1901,32 @@ impl Renderer {
             None => TextureFormat::Rgba8UnormSrgb,
         };
 
+        // WebGPU canvas formats are linear UNORM, but the shader produces
+        // linear light. Use an sRGB view so presentation performs the same
+        // conversion as the offscreen renderer, including after resize.
+        let surface_format = format;
+        let format = if surface.is_some() && backend_name == "webgpu" {
+            surface_format.add_srgb_suffix()
+        } else {
+            surface_format
+        };
         let surface = match surface {
             Some(s) => {
                 s.configure(
                     &device,
                     &wgpu::SurfaceConfiguration {
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                        format,
+                        format: surface_format,
                         width: width.max(1),
                         height: height.max(1),
                         // Fifo is the one present mode every browser supports.
                         present_mode: wgpu::PresentMode::Fifo,
                         desired_maximum_frame_latency: 2,
                         alpha_mode: wgpu::CompositeAlphaMode::Auto,
-                        view_formats: vec![],
+                        view_formats: (format != surface_format)
+                            .then_some(format)
+                            .into_iter()
+                            .collect(),
                     },
                 );
                 Some(s)
@@ -2040,7 +2161,7 @@ impl Renderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some(if backend_name == "webgl2" {
+                entry_point: Some(if detail.terrain_step == 2 {
                     "fs_terrain_gl"
                 } else {
                     "fs_terrain"
@@ -2111,36 +2232,44 @@ impl Renderer {
             ],
         };
 
-        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Render Pipeline"),
-            layout: Some(&render_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[vertex_layout.clone(), instance_vertex_layout.clone()],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[color_target],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::LessEqual,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample,
-            multiview: None,
-            cache: None,
-        });
+        let make_render = |label: &str, vertex: &str, entry: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&render_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vertex),
+                    buffers: &[vertex_layout.clone(), instance_vertex_layout.clone()],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    targets: std::slice::from_ref(&color_target),
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample,
+                multiview: None,
+                cache: None,
+            })
+        };
+        let render_pipeline = if detail.compact {
+            make_render("compact", "vs_compact", "fs_compact")
+        } else {
+            make_render("render", "vs_main", "fs_mesh")
+        };
+        let overlay_pipeline = make_render("overlay", "vs_main", "fs_main");
 
         let vfx_color_target = Some(wgpu::ColorTargetState {
             format,
@@ -2148,36 +2277,40 @@ impl Renderer {
             write_mask: wgpu::ColorWrites::ALL,
         });
 
-        let vfx_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("VFX Pipeline"),
-            layout: Some(&render_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[vertex_layout.clone(), instance_vertex_layout.clone()],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[vfx_color_target],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::LessEqual,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample,
-            multiview: None,
-            cache: None,
-        });
+        let make_vfx = |label: &str, vertex: &str, entry: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&render_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vertex),
+                    buffers: &[vertex_layout.clone(), instance_vertex_layout.clone()],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    targets: std::slice::from_ref(&vfx_color_target),
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: false,
+                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample,
+                multiview: None,
+                cache: None,
+            })
+        };
+        let vfx_pipeline = make_vfx("vfx", "vs_main", "fs_main");
+        let contact_pipeline = make_vfx("contact", "vs_contact", "fs_contact");
 
         // Flat silhouettes of the unit meshes: cast shadows, and the dark contour
         // that separates a unit from ground of a similar brightness.
@@ -2243,7 +2376,10 @@ impl Renderer {
         );
         // One pipeline per direction instead of a per-draw offset: WebGL2 has no
         // base instance and queue writes land before the pass begins.
-        let outline_pipelines: Vec<_> = (0..4)
+        // Each outline is a full additional draw of the scene. Software GL
+        // keeps the contact shadow, selection ring and livery in the main pass.
+        let outline_count = if detail.compact { 0 } else { 4 };
+        let outline_pipelines: Vec<_> = (0..outline_count)
             .map(|i| {
                 silhouette_pipeline(
                     "Outline Pipeline",
@@ -2257,9 +2393,9 @@ impl Renderer {
             .collect();
 
         let (render_texture, depth_view, msaa_view, readback, capture_slot) =
-            create_render_targets(samples(backend_name), &device, format, width, height);
+            create_render_targets(detail.samples, &device, format, width, height);
 
-        let terrain_indices = build_terrain_indices(terrain_step(backend_name));
+        let terrain_indices = build_terrain_indices(detail.terrain_step);
         let terrain_index_count = terrain_indices.len() as u32;
         let terrain_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Terrain Vertex Buffer"),
@@ -2334,7 +2470,7 @@ impl Renderer {
                 // own atlas cell. The renderer draws all meshes from one bind group,
                 // so a vertex cannot carry a per-mesh texture reference -- the cell
                 // is the only thing distinguishing one skin from another.
-                let (vertices, indices) = crate::meshes::build_at(index);
+                let (vertices, indices) = crate::meshes::build_at_detail(index, detail.compact);
                 upload_mesh(
                     &device,
                     &queue,
@@ -2347,12 +2483,15 @@ impl Renderer {
 
         Ok(Self {
             surface,
+            surface_format,
             format,
             device,
             queue,
             terrain_pipeline,
             render_pipeline,
             vfx_pipeline,
+            contact_pipeline,
+            overlay_pipeline,
             shadow_pipeline,
             outline_pipelines,
             globals_buffer,
@@ -2364,6 +2503,7 @@ impl Renderer {
             skin_bind_group,
             backend_name,
             is_software_adapter,
+            detail,
             targets: std::sync::RwLock::new(RenderTargets {
                 width,
                 height,
@@ -2383,6 +2523,7 @@ impl Renderer {
             terrain_vertices: std::sync::Mutex::new(Vec::with_capacity(TERRAIN_VERTEX_COUNT)),
             terrain_props: std::sync::Mutex::new(Vec::new()),
             terrain_hash: std::sync::Mutex::new(None),
+            scratch: Default::default(),
         })
     }
 
@@ -2408,8 +2549,9 @@ impl Renderer {
     /// and single-threaded wasm (`Rc<Renderer>`) can resize safely without
     /// conflicting with an in-flight async capture.
     pub fn resize(&self, width: u32, height: u32) -> bool {
-        let width = width.clamp(64, 1920);
-        let height = height.clamp(64, 1200);
+        let border = if cfg!(target_arch = "wasm32") { 64 } else { 0 };
+        let width = width.clamp(64, 1920 + border);
+        let height = height.clamp(64, 1200 + border);
         {
             let cur = self.targets.read().unwrap_or_else(|e| e.into_inner());
             if cur.width == width && cur.height == height {
@@ -2428,19 +2570,22 @@ impl Renderer {
                 &self.device,
                 &wgpu::SurfaceConfiguration {
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    format: self.format,
+                    format: self.surface_format,
                     width,
                     height,
                     present_mode: wgpu::PresentMode::Fifo,
                     desired_maximum_frame_latency: 2,
                     alpha_mode: wgpu::CompositeAlphaMode::Auto,
-                    view_formats: vec![],
+                    view_formats: (self.format != self.surface_format)
+                        .then_some(self.format)
+                        .into_iter()
+                        .collect(),
                 },
             );
         }
 
         let (render_texture, depth_view, msaa_view, readback, capture_slot) = create_render_targets(
-            samples(self.backend_name),
+            self.detail.samples,
             &self.device,
             self.format,
             width,
@@ -2470,6 +2615,16 @@ impl Renderer {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         fill_terrain_vertices(game, &mut verts);
+        if self.detail.terrain_step == 2 {
+            // The fallback shader interpolates light and grain. Bake them once
+            // per map revision, including skirts, keeping water and fog live.
+            let sun = Vec3::new(-0.6126, -0.3216, 0.7220);
+            for (i, v) in verts.iter_mut().enumerate() {
+                let diffuse = Vec3::from_array(v.normal).dot(sun).max(0.0);
+                let light = 0.55 * v.shade[1] + 0.53 * v.shade[0] * diffuse;
+                v.shade = [light, prop_hash(i, 0, 46)];
+            }
+        }
         self.queue
             .write_buffer(&self.terrain_vertex_buffer, 0, bytemuck::cast_slice(&verts));
         let mut props = self.terrain_props.lock().unwrap_or_else(|e| e.into_inner());
@@ -2525,7 +2680,7 @@ impl Renderer {
     ///
     /// Only valid on a renderer built with a surface.
     #[cfg(target_arch = "wasm32")]
-    pub fn present(&self, game: &GameState) -> anyhow::Result<()> {
+    pub fn present(&self, game: &GameState, phase: f32) -> anyhow::Result<()> {
         let surface = self
             .surface
             .as_ref()
@@ -2545,12 +2700,15 @@ impl Renderer {
                     &self.device,
                     &wgpu::SurfaceConfiguration {
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                        format: self.format,
+                        format: self.surface_format,
                         width: w,
                         height: h,
                         present_mode: wgpu::PresentMode::Fifo,
                         alpha_mode: wgpu::CompositeAlphaMode::Auto,
-                        view_formats: vec![],
+                        view_formats: (self.format != self.surface_format)
+                            .then_some(self.format)
+                            .into_iter()
+                            .collect(),
                         desired_maximum_frame_latency: 2,
                     },
                 );
@@ -2559,9 +2717,12 @@ impl Renderer {
             Err(e) => return Err(anyhow::anyhow!("{e:?}")),
         };
 
-        let view = frame.texture.create_view(&TextureViewDescriptor::default());
+        let view = frame.texture.create_view(&TextureViewDescriptor {
+            format: Some(self.format),
+            ..Default::default()
+        });
         let elapsed = now_seconds() - self.started_at_secs;
-        self.draw_frame_into(game, elapsed as f32, &view);
+        self.draw_frame_into(game, elapsed as f32, &view, phase, 0);
         frame.present();
         Ok(())
     }
@@ -2573,11 +2734,16 @@ impl Renderer {
     /// single-threaded wasm is a hard deadlock, not a slowdown: the same thread
     /// that would take the write lock is the one suspended inside the await.
     #[cfg(target_arch = "wasm32")]
-    pub fn begin_capture(&self, game: &GameState) -> u64 {
+    pub fn begin_capture(&self, game: &GameState, phase: f32, margin: u32) -> u64 {
         let wanted = self.render_generation() + 1;
         // This is the live browser viewport. Keep water and lighting moving
         // on the same clock as the desktop display.
-        self.draw_frame(game, (now_seconds() - self.started_at_secs) as f32);
+        self.draw_interpolated(
+            game,
+            (now_seconds() - self.started_at_secs) as f32,
+            phase,
+            margin,
+        );
         self.enqueue_capture(wanted);
         wanted
     }
@@ -2594,8 +2760,10 @@ impl Renderer {
             std::sync::Arc::clone(&targets.capture_slot)
         };
         if slot.rendered_at() == wanted && matches!(slot.state(), ReadbackState::Ready) {
-            let mut pixels = Vec::new();
-            slot.copy_pixels_into(&mut pixels);
+            // This capture belongs to one browser request. Transfer the packed
+            // rows directly to wasm-bindgen instead of cloning a full frame.
+            let pixels =
+                std::mem::take(&mut *slot.pixels.lock().unwrap_or_else(|e| e.into_inner()));
             slot.mark_free();
             // `unmap` is queued rather than immediate on the web, and the next
             // capture's `map_async` asserts the buffer is not still mapped.
@@ -2683,13 +2851,17 @@ impl Renderer {
     /// produced different pixels, which broke the render suite's stability check
     /// and would have made every screenshot a one-off.
     fn draw_frame(&self, game: &GameState, elapsed: f32) {
+        self.draw_interpolated(game, elapsed, 1.0, 0);
+    }
+
+    fn draw_interpolated(&self, game: &GameState, elapsed: f32, phase: f32, margin: u32) {
         let view = {
             let targets = self.targets.read().unwrap_or_else(|e| e.into_inner());
             targets
                 .render_texture
                 .create_view(&TextureViewDescriptor::default())
         };
-        self.draw_frame_into(game, elapsed, &view);
+        self.draw_frame_into(game, elapsed, &view, phase, margin);
     }
 
     /// Draws a frame into an arbitrary colour target.
@@ -2699,7 +2871,15 @@ impl Renderer {
     /// offscreen texture we own. Everything else -- uniforms, pipelines, depth --
     /// is identical, which is the point: zero-copy changes where the pixels land,
     /// not how they are drawn.
-    fn draw_frame_into(&self, game: &GameState, elapsed: f32, target: &wgpu::TextureView) {
+    fn draw_frame_into(
+        &self,
+        game: &GameState,
+        elapsed: f32,
+        target: &wgpu::TextureView,
+        tick_fraction: f32,
+        margin: u32,
+    ) {
+        let display_position = |unit: &Unit| unit.display_position(game.tick_count, tick_fraction);
         // Zoom and pan both fall out of the projection: the visible half-extent
         // narrows the orthographic box, and translating the view by the camera
         // offset slides the world underneath it.
@@ -2707,7 +2887,7 @@ impl Renderer {
         let view_mat =
             Mat4::from_translation(Vec3::new(-game.camera.pos.x, -game.camera.pos.y, 0.0));
         let (width, height) = self.dimensions();
-        let (half_x, half_y) = view_half_extents(half, width as f32 / height.max(1) as f32);
+        let (half_x, half_y) = padded_extents(half, width, height, margin);
         let proj =
             Mat4::orthographic_rh(-half_x, half_x, -half_y, half_y, -10.0, 10.0) * tilt_matrix();
         let globals = Globals {
@@ -2727,6 +2907,11 @@ impl Renderer {
 
         // Sync the continuous heightmap surface mesh only when terrain changed.
         self.sync_terrain_mesh(game);
+        let surface = self
+            .terrain_vertices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let ground = |pos| ground_height(&surface, self.detail.terrain_step, pos);
 
         // Upload the 96x96 Fog of War visibility texture (zero heap allocation).
         let fog_on = game.fog_of_war_enabled;
@@ -2747,6 +2932,7 @@ impl Renderer {
                         };
                     }
                 }
+                soften_shroud(&mut fog_bytes);
             }
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -2773,8 +2959,17 @@ impl Renderer {
         // contiguous. A single writer cannot express that once there is more
         // than one shape.
         let kinds = crate::meshes::MeshKind::all();
-        let writers: Vec<InstanceWriter> =
-            (0..kinds.len()).map(|_| InstanceWriter::new()).collect();
+        let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+        let FrameScratch {
+            writers,
+            visibility: prop_visibility,
+            packed: all,
+            ranges,
+        } = &mut *scratch;
+        writers.resize_with(kinds.len(), InstanceWriter::new);
+        for writer in writers.iter_mut() {
+            writer.data.clear();
+        }
         let mut w = InstanceWriterShim { writers, kinds };
         let quad = crate::meshes::MeshKind::Quad as usize;
 
@@ -2795,34 +2990,46 @@ impl Renderer {
                 crate::meshes::definition_mesh(def_id)
             }
         };
-        let mut prop_visibility = vec![1.0_f32; game.map.size() * game.map.size()];
+        // A hidden model must not leave a shadow on the shroud. Mobile
+        // opponents require live sight, scenery and structures use memory.
+        let in_sight = |unit: &Unit, alliance| {
+            if alliance == 0 {
+                true
+            } else if matches!(alliance, 1 | 2) && unit.speed > 0.0 {
+                game.is_visible_to_player(unit.position)
+            } else {
+                game.is_explored_by_player(unit.position)
+            }
+        };
+        // Keep troops legible at overview scale. The same visual multiplier
+        // applies to their rings and shadows without changing map coordinates.
+        let overview = smoothstep_f32(0.6, 2.6, half * game.field_scale);
+        let model_scale = |unit: &Unit| {
+            (if unit.speed > 0.0 {
+                1.0 + 0.38 * overview
+            } else {
+                1.0
+            }) / game.field_scale
+        };
+        prop_visibility.resize(game.map.size() * game.map.size(), 1.0);
+        prop_visibility.fill(1.0);
         for (id, (unit, def)) in game.world.query::<(&Unit, &DefinitionRef)>().iter() {
             let alliance = game
                 .world
                 .get::<&crate::game::CombatStats>(id)
                 .map(|s| s.alliance)
                 .unwrap_or(0);
-            if game.fog_of_war_enabled && (alliance == 1 || alliance == 2) {
-                let visible = if unit.speed > 0.0 {
-                    game.is_visible_to_player(unit.position)
-                } else {
-                    game.is_explored_by_player(unit.position)
-                };
-                if !visible {
-                    continue;
-                }
+            if !in_sight(unit, alliance) {
+                continue;
             }
             let mesh = entity_mesh(id, def.0);
-            let elev = game.get_elevation_at(unit.position.x, unit.position.y) * TERRAIN_Z_SCALE;
+            let pos = display_position(unit);
+            let elev = ground(pos);
             w.push(
                 quad,
                 InstanceData {
-                    pos: [
-                        unit.position.x + 0.006,
-                        unit.position.y - 0.006,
-                        elev + 0.004,
-                    ],
-                    scale: shadow_radius_for(mesh) / game.field_scale,
+                    pos: [pos.x + 0.006, pos.y - 0.006, elev + 0.004],
+                    scale: shadow_radius_for(mesh) * model_scale(unit),
                     color: [0.03, 0.04, 0.07],
                     render_type: RT_SHADOW,
                     normal: [0.0, 0.0, 1.0],
@@ -2830,16 +3037,16 @@ impl Renderer {
                     pad: [0.0; 4],
                 },
             );
-            let cx = (((unit.position.x + 1.0) * 0.5) * game.map.size() as f32)
+            let cx = (((pos.x + 1.0) * 0.5) * game.map.size() as f32)
                 .clamp(0.0, (game.map.size() - 1) as f32) as i32;
-            let cy = (((unit.position.y + 1.0) * 0.5) * game.map.size() as f32)
+            let cy = (((pos.y + 1.0) * 0.5) * game.map.size() as f32)
                 .clamp(0.0, (game.map.size() - 1) as f32) as i32;
             // Fade at sub-cell precision instead of clearing an entire square
             // every time the front rank crosses a grid boundary.
             // A fixed number of cells shrinks to less than the canopy on large maps.
             let cell = 2.0 / game.map.size() as f32;
             let inner =
-                shadow_radius_for(mesh) / game.field_scale + 0.032 / game.field_scale.sqrt();
+                shadow_radius_for(mesh) * model_scale(unit) + 0.032 / game.field_scale.sqrt();
             let outer = inner + 0.024 / game.field_scale;
             let reach = 0.050 / game.field_scale;
             let clear_r = ((outer + reach) / cell).ceil() as i32;
@@ -2849,9 +3056,9 @@ impl Renderer {
             let y1 = (cy + clear_r).min((game.map.size() - 1) as i32) as usize;
             for gx in x0..=x1 {
                 let row = gx * game.map.size();
-                let dx = (gx as f32 + 0.5) * cell - 1.0 - unit.position.x;
+                let dx = (gx as f32 + 0.5) * cell - 1.0 - pos.x;
                 for gy in y0..=y1 {
-                    let dy = (gy as f32 + 0.5) * cell - 1.0 - unit.position.y;
+                    let dy = (gy as f32 + 0.5) * cell - 1.0 - pos.y;
                     // The camera looks north, so a tree south of a unit stands in
                     // front of it. Clear the length of a trunk on that side.
                     let dy = if dy < 0.0 { (dy + reach).min(0.0) } else { dy };
@@ -2860,7 +3067,7 @@ impl Renderer {
                 }
             }
         }
-        draw_landmarks(game, &mut w, &mut prop_visibility);
+        draw_landmarks(game, &mut w, prop_visibility);
         for p in &game.theater.scars {
             if game.is_explored_by_player(*p) {
                 let z = (game.get_elevation_at(p.x, p.y) * TERRAIN_Z_SCALE).max(WATER_SURFACE_Z)
@@ -2885,12 +3092,16 @@ impl Renderer {
             let (sin, cos) = tilt_trig();
             for prop in props.iter() {
                 let screen_y = (prop.y - game.camera.pos.y) * cos + prop.z * sin;
-                if screen_y.abs() > half_y + 0.005 + 2.0 * prop.scale.max(prop.shadow_scale) {
+                // Include wind, rotation and the offset shadow. Only the crown
+                // can extend above the base by a full model height.
+                let radius = 0.005 + (0.55 * prop.scale).max(0.5 * prop.shadow_scale);
+                if (prop.x - game.camera.pos.x).abs() > half_x + radius
+                    || screen_y > half_y + radius
+                    || screen_y < -half_y - radius - prop.scale * sin
+                {
                     continue;
                 }
-                if (prop.x - game.camera.pos.x).abs()
-                    > half_x + 0.005 + 2.0 * prop.scale.max(prop.shadow_scale)
-                {
+                if fog_on && game.visibility[prop.cell_x][prop.cell_y] == 0 {
                     continue;
                 }
                 let opacity = prop_visibility[prop.cell_x * game.map.size() + prop.cell_y];
@@ -2931,12 +3142,13 @@ impl Renderer {
                 continue;
             }
             let mesh = entity_mesh(id, def.0);
-            let elev = game.get_elevation_at(unit.position.x, unit.position.y) * TERRAIN_Z_SCALE;
+            let pos = display_position(unit);
+            let elev = ground(pos);
             w.push(
                 quad,
                 InstanceData {
-                    pos: [unit.position.x, unit.position.y, elev + 0.008],
-                    scale: selection_ring_scale_for(mesh) / game.field_scale,
+                    pos: [pos.x, pos.y, elev + 0.008],
+                    scale: selection_ring_scale_for(mesh) * model_scale(unit),
                     color: SELECTION_RING_COLOR,
                     render_type: RT_RING,
                     normal: [0.0, 0.0, 1.0],
@@ -3341,24 +3553,17 @@ impl Renderer {
                 .map(|s| s.alliance)
                 .ok();
             let alliance = team.unwrap_or(0);
-            if game.fog_of_war_enabled && (alliance == 1 || alliance == 2) {
-                let visible = if unit.speed > 0.0 {
-                    game.is_visible_to_player(unit.position)
-                } else {
-                    game.is_explored_by_player(unit.position)
-                };
-                if !visible {
-                    continue;
-                }
+            if !in_sight(unit, alliance) {
+                continue;
             }
             let mesh = entity_mesh(id, def.0);
-            let elev = game.get_elevation_at(unit.position.x, unit.position.y) * TERRAIN_Z_SCALE;
-            if self.backend_name == "webgl2" {
+            let pos = display_position(unit);
+            let elev = ground(pos);
+            if matches!(self.backend_name, "webgl2" | "webgpu") {
                 let (sin, cos) = tilt_trig();
                 let padding = 0.32 / game.field_scale;
-                if (unit.position.x - game.camera.pos.x).abs() > half_x + padding
-                    || ((unit.position.y - game.camera.pos.y) * cos + elev * sin).abs()
-                        > half_y + padding
+                if (pos.x - game.camera.pos.x).abs() > half_x + padding
+                    || ((pos.y - game.camera.pos.y) * cos + elev * sin).abs() > half_y + padding
                 {
                     continue;
                 }
@@ -3375,7 +3580,10 @@ impl Renderer {
             let moving = unit.moved_at != 0 && unit.moved_at == game.tick_count;
             let phase = (id.to_bits().get() & 255) as f32 * 0.41;
             let stride = if moving {
-                1.0 + (unit.stride_distance * 92.0 + phase).rem_euclid(std::f32::consts::TAU)
+                1.0 + ((unit.stride_distance - unit.last_step.length() * (1.0 - tick_fraction))
+                    * 92.0
+                    + phase)
+                    .rem_euclid(std::f32::consts::TAU)
             } else {
                 0.0
             };
@@ -3408,7 +3616,7 @@ impl Renderer {
                         | MeshKind::SwarmRavager
                 )
             {
-                let (gx, gy) = game.world_to_grid(unit.position);
+                let (gx, gy) = game.world_to_grid(pos);
                 let color = if game.map.is_water(gx, gy) {
                     [0.63, 0.85, 0.92]
                 } else if game.map.theme == MapTheme::Frost {
@@ -3423,8 +3631,8 @@ impl Renderer {
                         quad,
                         mote(
                             [
-                                unit.position.x - cf * back - sf * side * 0.012,
-                                unit.position.y - sf * back + cf * side * 0.012,
+                                pos.x - cf * back - sf * side * 0.012,
+                                pos.y - sf * back + cf * side * 0.012,
                                 elev + 0.008 + t * 0.014,
                             ],
                             0.011 + t * 0.017,
@@ -3452,8 +3660,9 @@ impl Renderer {
             w.push(
                 mesh as usize,
                 InstanceData {
-                    pos: [unit.position.x, unit.position.y, elev + 0.003 + bob],
-                    scale: scale_for(mesh, def.0) / game.field_scale
+                    pos: [pos.x, pos.y, elev + 0.003 + bob],
+                    scale: scale_for(mesh, def.0)
+                        * model_scale(unit)
                         * game
                             .world
                             .get::<&crate::world::Construction>(id)
@@ -3471,21 +3680,10 @@ impl Renderer {
             );
         }
         let vfx_end = w.mark(quad);
-        // Model instances were already routed into their own writers, so their
-        // ranges are known without a further mark.
-        w.mark_all();
-
-        // Flatten every mesh's instances into one buffer, remembering where each
-        // mesh's run starts. A draw call addresses a contiguous range, so the
-        // grouping has to happen here.
-        let mut all: Vec<InstanceData> = Vec::with_capacity(
-            w.writers
-                .iter()
-                .map(|x| x.data.len())
-                .sum::<usize>()
-                .max(64),
-        );
-        let mut ranges: Vec<Option<(u32, u32)>> = vec![None; w.writers.len()];
+        // Reuse the contiguous upload and reset ranges for absent meshes.
+        all.clear();
+        ranges.resize(w.writers.len(), None);
+        ranges.fill(None);
         for (slot, writer) in w.writers.iter().enumerate() {
             if writer.data.is_empty() {
                 continue;
@@ -3497,7 +3695,7 @@ impl Renderer {
 
         if !all.is_empty() {
             self.queue
-                .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&all));
+                .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(all));
         }
 
         let mut encoder = self
@@ -3553,7 +3751,7 @@ impl Renderer {
             // The tilt leaves x untouched. The surface is indexed in x-major
             // strips, so crop both sides without rebuilding the mesh or
             // cutting off elevated ground. Skirts follow the surface indices.
-            let n = (TERRAIN_VISUAL_SIZE / terrain_step(self.backend_name)) as u32;
+            let n = (TERRAIN_VISUAL_SIZE / self.detail.terrain_step) as u32;
             let strip = |x: f32| ((x + 1.) * 0.5 * n as f32).clamp(0., n as f32);
             let first = strip(game.camera.pos.x - half_x).floor() as u32;
             let end = strip(game.camera.pos.x + half_x).ceil() as u32;
@@ -3570,9 +3768,13 @@ impl Renderer {
             let inst_stride = std::mem::size_of::<InstanceData>() as u64;
 
             // Every pass below that draws models draws the same ranges.
-            let draw_meshes = |render_pass: &mut wgpu::RenderPass<'_>| {
+            let draw_meshes = |render_pass: &mut wgpu::RenderPass<'_>, outline: bool| {
                 for (slot, range) in ranges.iter().enumerate() {
-                    if slot == quad_slot {
+                    // The outline vertex shader collapses every unowned model.
+                    // Skip entire neutral batches before submitting them.
+                    if slot == quad_slot
+                        || (outline && !w.writers[slot].data.iter().any(|i| i.pad[3] >= 0.5))
+                    {
                         continue;
                     }
                     let Some((start, count)) = *range else {
@@ -3600,7 +3802,7 @@ impl Renderer {
             if shadows_end > 0
                 && let Some((start, _)) = ranges[quad_slot]
             {
-                render_pass.set_pipeline(&self.vfx_pipeline);
+                render_pass.set_pipeline(&self.contact_pipeline);
                 render_pass.set_bind_group(0, &self.globals_bind_group, &[]);
                 render_pass.set_bind_group(1, &self.skin_bind_group, &[]);
                 render_pass.set_vertex_buffer(0, self.quad_vertex_buffer.slice(..));
@@ -3615,13 +3817,15 @@ impl Renderer {
 
             // 1c. Shadows cast by every model along the sun, on the same light the
             // models are shaded by. This is what lifts a unit off the ground.
-            render_pass.set_pipeline(&self.shadow_pipeline);
-            render_pass.set_bind_group(0, &self.globals_bind_group, &[]);
-            render_pass.set_bind_group(1, &self.skin_bind_group, &[]);
-            draw_meshes(&mut render_pass);
+            if !self.detail.compact {
+                render_pass.set_pipeline(&self.shadow_pipeline);
+                render_pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                render_pass.set_bind_group(1, &self.skin_bind_group, &[]);
+                draw_meshes(&mut render_pass, false);
+            }
 
             // 2. Opaque overlays (rings, waypoint dots) & 3D unit/structure/resource meshes.
-            render_pass.set_pipeline(&self.render_pipeline);
+            render_pass.set_pipeline(&self.overlay_pipeline);
             render_pass.set_bind_group(0, &self.globals_bind_group, &[]);
             // The atlas is bound once per pass, not once per mesh: every UV already
             // addresses its own cell, so the draws below all read the same texture.
@@ -3647,10 +3851,10 @@ impl Renderer {
 
             for outline in &self.outline_pipelines {
                 render_pass.set_pipeline(outline);
-                draw_meshes(&mut render_pass);
+                draw_meshes(&mut render_pass, true);
             }
             render_pass.set_pipeline(&self.render_pipeline);
-            draw_meshes(&mut render_pass);
+            draw_meshes(&mut render_pass, false);
 
             // 3. Alpha-blended combat VFX (glowing projectile tracers & impact flashes).
             if vfx_end > dots_end
@@ -4209,12 +4413,39 @@ mod tests {
     }
 
     #[test]
+    fn shroud_softens_only_towards_known_ground() {
+        let mut mask = [255; MAP_SIZE * MAP_SIZE];
+        mask[0] = 0;
+        mask[MAP_SIZE * 3] = 128;
+        soften_shroud(&mut mask);
+        assert_eq!(mask[0], 0);
+        assert!((128..255).contains(&mask[1]));
+        assert_eq!(mask[MAP_SIZE * 3], 128);
+        assert_eq!(mask[MAP_SIZE - 1], 255);
+    }
+
+    #[test]
     fn instance_layout_matches_wgsl_stride() {
         // shader.wgsl declares `array<InstanceData>`, whose element stride is the
         // struct size rounded up to its 16-byte alignment. A mismatch here
         // silently corrupts every instance after the first.
         assert_eq!(std::mem::size_of::<InstanceData>(), 64);
         assert_eq!(std::mem::align_of::<InstanceData>(), 4);
+    }
+
+    #[test]
+    fn indexed_foliage_preserves_every_corner() {
+        let (vertices, mut indices) =
+            crate::meshes::build_at(crate::meshes::MeshKind::LeafTree as usize);
+        let original = indices.clone();
+        let unique = index_corners(&vertices, &mut indices);
+        assert!(unique.len() < vertices.len());
+        for (before, after) in original.iter().zip(&indices) {
+            assert_eq!(
+                bytemuck::bytes_of(&vertices[*before as usize]),
+                bytemuck::bytes_of(&unique[*after as usize])
+            );
+        }
     }
 
     #[test]
@@ -4225,9 +4456,37 @@ mod tests {
     }
 
     #[test]
+    fn ground_tracks_both_triangles_at_each_detail_level() {
+        for step in [1, 2] {
+            let mut verts =
+                vec![<TerrainVertex as bytemuck::Zeroable>::zeroed(); TERRAIN_SURFACE_VERTS];
+            verts[step * TERRAIN_GRID_STRIDE].pos[2] = 1.;
+            verts[step].pos[2] = 2.;
+            let point = |u, v| {
+                let d = 2. * step as f32 / TERRAIN_VISUAL_SIZE as f32;
+                ground_height(&verts, step, Vec3::new(-1. + u * d, -1. + v * d, 0.))
+            };
+            assert!((point(0.75, 0.25) - 0.5).abs() < 1e-4);
+            assert!((point(0.25, 0.75) - 1.).abs() < 1e-4);
+            assert!(point(0.5, 0.5).abs() < 1e-4);
+            assert_eq!(ground_height(&verts, step, Vec3::ONE), 0.);
+        }
+    }
+
+    #[test]
+    fn cached_border_preserves_visible_projection() {
+        for (w, h) in [(1401, 503), (1920, 1080), (700, 900)] {
+            let (x, y) = view_half_extents(0.17, w as f32 / h as f32);
+            let (px, py) = padded_extents(0.17, w + 64, h + 64, 32);
+            assert!((px * w as f32 / (w + 64) as f32 - x).abs() < 1e-6);
+            assert!((py * h as f32 / (h + 64) as f32 - y).abs() < 1e-6);
+        }
+    }
+
+    #[test]
     fn terrain_vertex_layout_matches_wgsl() {
         assert_eq!(std::mem::size_of::<TerrainVertex>(), 48);
-        let coarse = build_terrain_indices(terrain_step("webgl2"));
+        let coarse = build_terrain_indices(RenderDetail::new("webgl2", false, false).terrain_step);
         let n = TERRAIN_VISUAL_SIZE / 2;
         assert_eq!(coarse.len(), n * (n + 4) * 6);
         assert!(coarse.iter().all(|&i| (i as usize) < TERRAIN_VERTEX_COUNT));

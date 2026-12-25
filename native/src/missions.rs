@@ -1708,6 +1708,7 @@ impl GameState {
                 };
                 if let Ok(mut u) = self.world.get::<&mut Unit>(e) {
                     if u.position != pos {
+                        u.last_step = pos - u.position;
                         u.moved_at = self.tick_count;
                         u.stride_distance += u.position.distance(pos);
                     }

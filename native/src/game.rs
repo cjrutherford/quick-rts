@@ -125,12 +125,14 @@ impl FlowField {
                     let unx = nx as usize;
                     let uny = ny as usize;
 
-                    if map.can_step(cx as i32, cy as i32, nx, ny) {
-                        let new_cost = current_dist.saturating_add(cost);
-                        if new_cost < integration_field[unx][uny] {
-                            integration_field[unx][uny] = new_cost;
-                            queue.push_back((unx, uny));
-                        }
+                    // Avoid checking terrain and cliff corners for routes that
+                    // cannot improve the current distance.
+                    let new_cost = current_dist.saturating_add(cost);
+                    if new_cost < integration_field[unx][uny]
+                        && map.can_step(cx as i32, cy as i32, nx, ny)
+                    {
+                        integration_field[unx][uny] = new_cost;
+                        queue.push_back((unx, uny));
                     }
                 }
             }
@@ -767,6 +769,19 @@ pub struct Unit {
     /// Travel since spawn and last moving tick drive the visual gait only.
     pub stride_distance: f32,
     pub moved_at: u64,
+    /// Visual displacement of the last step. Never saved or used by simulation.
+    pub last_step: Vec3,
+}
+
+impl Unit {
+    /// One position sample shared by the mesh and the browser HUD.
+    pub fn display_position(&self, tick: u64, phase: f32) -> Vec3 {
+        if phase < 1.0 && self.moved_at != 0 && self.moved_at == tick {
+            self.position - self.last_step * (1.0 - phase)
+        } else {
+            self.position
+        }
+    }
 }
 
 pub struct Selected;
@@ -780,7 +795,42 @@ pub struct Path(pub Vec<Vec3>);
 /// and the unit repaths forever without ever advancing.
 #[derive(Debug, Clone, Copy)]
 pub struct RouteGoal(pub Vec3);
-pub struct FlowTarget(pub FlowField);
+/// A squad shares a destination. Allocate the map-sized field only if a
+/// member actually encounters an obstacle. The straight segment and the
+/// per-step collision test still use the map's normal grade and corner rules.
+#[derive(Clone)]
+pub struct FlowTarget(pub std::sync::Arc<FlowOrder>);
+
+pub struct FlowOrder {
+    pub target_grid: (usize, usize),
+    pub target_world: Vec3,
+    field: std::sync::OnceLock<FlowField>,
+}
+
+impl FlowTarget {
+    pub(crate) fn new(grid: (usize, usize), goal: Vec3, map: &Map) -> Self {
+        // Resolve a blocked destination to its perimeter before testing
+        // arrival, as in the full planner.
+        if !map.is_walkable(grid.0 as i32, grid.1 as i32) {
+            return Self::from(FlowField::new(grid, goal, map));
+        }
+        Self(std::sync::Arc::new(FlowOrder {
+            target_grid: grid,
+            target_world: goal,
+            field: Default::default(),
+        }))
+    }
+}
+
+impl From<FlowField> for FlowTarget {
+    fn from(field: FlowField) -> Self {
+        Self(std::sync::Arc::new(FlowOrder {
+            target_grid: field.target_grid,
+            target_world: field.target_world,
+            field: field.into(),
+        }))
+    }
+}
 
 /// Marker attached to units spawned by a scripted mission wave so they march
 /// across the map to engage hostiles rather than idling outside local aggro range.
@@ -1007,8 +1057,8 @@ impl GameState {
             {
                 continue;
             }
-            let flow_field = &flow_target.0;
-            let dist_to_target = (flow_field.target_world - unit.position).length();
+            let order = &flow_target.0;
+            let dist_to_target = (order.target_world - unit.position).length();
 
             if dist_to_target < 0.035 / self.field_scale {
                 completed_flow_targets.push(id);
@@ -1019,7 +1069,6 @@ impl GameState {
                     (((unit.position.y + 1.0) / 2.0 * self.map.size() as f32) as i32)
                         .clamp(0, self.map.size() as i32 - 1) as usize,
                 );
-                let dir2d = flow_field.get_direction(grid_pos.0, grid_pos.1);
                 if !self.map.is_walkable(grid_pos.0 as i32, grid_pos.1 as i32) {
                     // A new structure or scripting may have enclosed a moving unit.
                     if let Some(exit) = self
@@ -1031,19 +1080,39 @@ impl GameState {
                     continue;
                 }
 
-                let dir = if dir2d.length_squared() > 0.0 {
-                    let next = (
+                // A flow vector points at the next cell, not the actual bearing
+                // to the order. Following every centre makes diagonal travel zigzag.
+                let mut aim = order.target_world;
+                if !self.map.clear_line(unit.position, aim) {
+                    let flow_field = order.field.get_or_init(|| {
+                        FlowField::new(order.target_grid, order.target_world, &self.map)
+                    });
+                    let dir2d = flow_field.get_direction(grid_pos.0, grid_pos.1);
+                    if dir2d == Vec2::ZERO {
+                        continue;
+                    }
+                    let mut next = (
                         grid_pos.0 as i32 + dir2d.x.round() as i32,
                         grid_pos.1 as i32 + dir2d.y.round() as i32,
                     );
-                    (self.grid_to_world(next) - unit.position).normalize_or_zero()
-                } else {
-                    if flow_field.integration_field[grid_pos.0][grid_pos.1] == u16::MAX {
-                        Vec3::ZERO
-                    } else {
-                        (flow_field.target_world - unit.position).normalize_or_zero()
+                    aim = self.grid_to_world(next);
+                    // Look around the upcoming bend only as far as we can walk
+                    // in a straight line. Keep the first cell as a fallback.
+                    for _ in 0..5 {
+                        let d = flow_field.get_direction(next.0 as usize, next.1 as usize);
+                        if d == Vec2::ZERO {
+                            break;
+                        }
+                        next.0 += d.x.round() as i32;
+                        next.1 += d.y.round() as i32;
+                        let candidate = self.grid_to_world(next);
+                        if !self.map.clear_line(unit.position, candidate) {
+                            break;
+                        }
+                        aim = candidate;
                     }
-                };
+                }
+                let dir = (aim - unit.position).normalize_or_zero();
 
                 if dir.length_squared() > 0.0 {
                     let delta = dir * unit.speed * WORLD_MOVE_SCALE * dt;
@@ -1056,6 +1125,7 @@ impl GameState {
 
         for (id, move_delta) in flow_moves {
             if let Ok(mut unit) = self.world.get::<&mut Unit>(id) {
+                unit.last_step = move_delta;
                 unit.position += move_delta;
                 unit.stride_distance += move_delta.length();
                 unit.moved_at = self.tick_count;
@@ -1110,6 +1180,7 @@ impl GameState {
                         to_remove.push(id);
                         continue;
                     }
+                    unit.last_step = next - unit.position;
                     unit.position = next;
                     unit.stride_distance += step.min(dist);
                     unit.moved_at = self.tick_count;
@@ -1226,7 +1297,7 @@ impl GameState {
         }
 
         // Reuse one flow field per destination cell so a wave of raiders shares a single BFS.
-        let mut flow_cache: Vec<((usize, usize), FlowField)> = Vec::new();
+        let mut flow_cache: Vec<((usize, usize), FlowTarget)> = Vec::new();
         for (id, target_pos) in aggro_orders {
             let grid_pos = self.world_to_grid(target_pos);
             let target_grid = (
@@ -1238,11 +1309,11 @@ impl GameState {
             {
                 cached.clone()
             } else {
-                let built = FlowField::new(target_grid, target_pos, &self.map);
+                let built = FlowTarget::new(target_grid, target_pos, &self.map);
                 flow_cache.push((target_grid, built.clone()));
                 built
             };
-            let _ = self.world.insert_one(id, FlowTarget(flow));
+            let _ = self.world.insert_one(id, flow);
             let _ = self.world.insert_one(id, UnitStance(Stance::Aggressive));
         }
 
@@ -1697,8 +1768,20 @@ impl GameState {
                 if unit.position != pos && !self.map.clear_line(unit.position, pos) {
                     continue;
                 }
+                let before = unit.position;
                 unit.position.x = pos.x.clamp(-1.0, 1.0);
                 unit.position.y = pos.y.clamp(-1.0, 1.0);
+                // Interpolate the net movement, including separation. Otherwise
+                // the start of the next frame jumps by the collision correction.
+                if unit.position != before {
+                    let correction = unit.position - before;
+                    if unit.moved_at == self.tick_count {
+                        unit.last_step += correction;
+                    } else {
+                        unit.last_step = correction;
+                        unit.moved_at = self.tick_count;
+                    }
+                }
             }
         }
     }
@@ -1755,6 +1838,7 @@ impl GameState {
                 facing: if def.immobile { 0.0 } else { default_facing },
                 stride_distance: 0.0,
                 moved_at: 0,
+                last_step: Vec3::ZERO,
             },
             DefinitionRef(def_id),
             Archetype {
@@ -2091,8 +2175,8 @@ impl GameState {
             let goal = target.0.target_world;
             let field = fields
                 .entry(grid)
-                .or_insert_with(|| FlowField::new(grid, goal, &self.map));
-            target.0 = field.clone();
+                .or_insert_with(|| FlowTarget::new(grid, goal, &self.map));
+            *target = field.clone();
             // A newly occupied goal is redirected to its walkable perimeter.
         }
     }
@@ -2502,15 +2586,13 @@ impl GameState {
             target_grid_pos.1.clamp(0, self.map.size() as i32 - 1) as usize,
         );
 
-        let shared_flow_field = FlowField::new(target_grid, target_world, &self.map);
+        let shared_flow_field = FlowTarget::new(target_grid, target_world, &self.map);
 
         for &id in &movers {
             let _ = self.world.remove_one::<Path>(id);
             let _ = self.world.remove_one::<Gatherer>(id);
             let _ = self.world.insert_one(id, UnitStance(Stance::Idle));
-            let _ = self
-                .world
-                .insert_one(id, FlowTarget(shared_flow_field.clone()));
+            let _ = self.world.insert_one(id, shared_flow_field.clone());
         }
         self.push_order_ping(target_world, [0.25, 0.96, 0.72]);
         self.push_order_audio("order_move", movers);
@@ -2833,13 +2915,13 @@ impl GameState {
             grid.0.clamp(0, self.map.size() as i32 - 1) as usize,
             grid.1.clamp(0, self.map.size() as i32 - 1) as usize,
         );
-        let shared = FlowField::new(target_grid, target_world, &self.map);
+        let shared = FlowTarget::new(target_grid, target_world, &self.map);
 
         let ids: Vec<hecs::Entity> = targets.iter().map(|(id, _)| *id).collect();
         for (id, _pos) in targets {
             let _ = self.world.remove_one::<Path>(id);
             let _ = self.world.remove_one::<Gatherer>(id);
-            let _ = self.world.insert_one(id, FlowTarget(shared.clone()));
+            let _ = self.world.insert_one(id, shared.clone());
             let _ = self.world.insert_one(id, UnitStance(Stance::Aggressive));
         }
         self.push_order_ping(target_world, [1.0, 0.34, 0.22]);
@@ -4029,6 +4111,7 @@ impl GameState {
                 facing: default_facing,
                 stride_distance: 0.0,
                 moved_at: 0,
+                last_step: Vec3::ZERO,
             },));
 
             if u.is_selected {
@@ -4192,6 +4275,80 @@ mod tests {
         assert_eq!(flow_field.integration_field[0][0], 0);
         assert!(flow_field.integration_field[1][0] < u16::MAX);
         assert_ne!(flow_field.vector_field[1][0], Vec2::ZERO);
+    }
+
+    #[test]
+    fn display_sample_is_shared_without_advancing_the_simulation() {
+        let mut game = GameState::new();
+        game.clear_units();
+        let id = game.spawn_definition("vanguard_commander", 0., 0., None);
+        let mut unit = game.world.get::<&mut Unit>(id).unwrap();
+        unit.position = Vec3::new(0.5, 0.25, 0.);
+        unit.last_step = Vec3::new(0.25, -0.25, 0.);
+        unit.moved_at = 8;
+        assert_eq!(unit.display_position(8, 0.5), Vec3::new(0.375, 0.375, 0.));
+        assert_eq!(unit.display_position(8, 1.), unit.position);
+        assert_eq!(unit.display_position(9, 0.), unit.position);
+        assert_eq!(unit.position, Vec3::new(0.5, 0.25, 0.));
+    }
+
+    #[test]
+    fn flow_field_holds_a_straight_bearing_across_open_ground() {
+        let mut g = GameState::new();
+        g.clear_units();
+        let start = Vec3::new(-0.624, -0.477, 0.);
+        let end = Vec3::new(-0.45, -0.52, 0.);
+        let id = g.spawn_definition("vanguard_commander", start.x, start.y, None);
+        g.select_at(start.x, start.y);
+        g.move_selected(end.x, end.y);
+        let order = g.world.get::<&FlowTarget>(id).unwrap().0.clone();
+        let heading = (end - start).normalize();
+        let mut last = start;
+        for _ in 0..180 {
+            g.tick();
+            let pos = g.world.get::<&Unit>(id).unwrap().position;
+            let delta = pos - last;
+            if delta.length() > 1e-6 {
+                assert!(delta.normalize().dot(heading) > 0.999);
+            }
+            last = pos;
+        }
+        assert!(last.distance(end) < 0.035 / g.field_scale);
+        assert!(order.field.get().is_none(), "clear movement needs no field");
+    }
+
+    #[test]
+    fn squad_shares_one_detour_and_forgets_it_when_a_gap_opens() {
+        let mut g = GameState::new();
+        g.clear_units();
+        g.resize_map(96);
+        for y in 20..76 {
+            g.map.grid[48][y] = false;
+        }
+        let a = g.spawn_definition("vanguard_infantry", -0.5, 0.1, None);
+        let b = g.spawn_definition("vanguard_infantry", -0.5, -0.1, None);
+        g.select_area(-0.6, -0.2, -0.4, 0.2);
+        g.move_selected(0.5, 0.);
+        let order = g.world.get::<&FlowTarget>(a).unwrap().0.clone();
+        assert!(std::sync::Arc::ptr_eq(
+            &order,
+            &g.world.get::<&FlowTarget>(b).unwrap().0
+        ));
+        assert!(order.field.get().is_none());
+        g.tick();
+        assert!(order.field.get().is_some());
+        g.map.grid[48].fill(true);
+        g.invalidate_flow_fields();
+        g.tick();
+        assert!(
+            g.world
+                .get::<&FlowTarget>(a)
+                .unwrap()
+                .0
+                .field
+                .get()
+                .is_none()
+        );
     }
 
     #[test]
@@ -4884,7 +5041,7 @@ mod order_tests {
         let _ = g.world.insert_one(id, Selected);
         let _ = g.world.insert_one(
             id,
-            FlowTarget(FlowField::new((10, 10), Vec3::new(0.5, 0.5, 0.0), &g.map)),
+            FlowTarget::from(FlowField::new((10, 10), Vec3::new(0.5, 0.5, 0.0), &g.map)),
         );
         let _ = g.world.insert_one(
             id,

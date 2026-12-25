@@ -855,3 +855,21 @@ fn studio_playtest_resize_cannot_split_a_native_frame() {
         );
     }
 }
+
+#[test]
+fn unexplored_scenery_leaves_no_shadows_on_the_shroud() {
+    with_renderer("unexplored_scenery", |renderer, _| {
+        let mut scene = GameState::new();
+        scene.load_campaign_mission(0);
+        scene.clear_units();
+        scene.set_camera(-0.45, -0.45, 4.0);
+        scene.set_fog_of_war(true);
+        let hidden = render_until_ready(renderer, &scene);
+        // At this zoom the viewport is entirely inside the map. A tree or
+        // boulder shadow would introduce dark pixels on the uniform shroud.
+        assert_eq!(histogram(&hidden).len(), 1);
+        scene.set_fog_of_war(false);
+        let revealed = render_until_ready(renderer, &scene);
+        assert!(histogram(&revealed).len() > 100);
+    });
+}

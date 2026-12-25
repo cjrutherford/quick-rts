@@ -51,7 +51,7 @@ pub(crate) fn build(kind: MeshKind, m: &mut MeshBuilder) -> bool {
         MeshKind::ObsidianMonolith => monolith(m),
         MeshKind::ResourceNode => gold_mine(m),
         MeshKind::AetherRift => aether_rift(m),
-        MeshKind::PineTree => pine(m),
+        MeshKind::PineTree => pine(m, 10),
         MeshKind::LeafTree => leaf_tree(m),
         MeshKind::Shrub => shrub(m),
         MeshKind::Boulder => boulder(m),
@@ -1505,9 +1505,38 @@ fn aether_rift(m: &mut MeshBuilder) {
 // Scenery
 // ---------------------------------------------------------------------------
 
-fn pine(m: &mut MeshBuilder) {
+// Keep the original footprint, height, materials and wind joints. A simplified
+// crown replaces the smaller clumps on slow browser adapters.
+pub(crate) fn compact_foliage(kind: MeshKind) -> Option<MeshBuilder> {
+    let mut m = MeshBuilder::new();
+    match kind {
+        MeshKind::PineTree => pine(&mut m, 5),
+        MeshKind::LeafTree => {
+            m.material = Wood;
+            m.limb([0.; 3], [0.02, 0., 0.4], 0.055, 0.036, 4);
+            m.material = Skin;
+            m.joint = 3.;
+            m.ball([0., -0.02, 0.54], [0.32, 0.26, 0.23], 6, 4);
+            m.ball([0.04, 0.03, 0.67], [0.18, 0.18, 0.16], 5, 3);
+        }
+        MeshKind::Shrub => {
+            m.material = Skin;
+            m.ball([0., -0.04, 0.10], [0.29, 0.20, 0.14], 6, 3);
+        }
+        _ => return None,
+    }
+    Some(m)
+}
+
+fn pine(m: &mut MeshBuilder, sides: usize) {
     m.material = Wood;
-    m.limb([0.0, 0.0, 0.0], [0.0, 0.0, 0.24], 0.055, 0.042, 7);
+    m.limb(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.24],
+        0.055,
+        0.042,
+        sides.min(7),
+    );
     // Smooth-shaded skirts, each leaning a little, so a wood is not a grid of
     // identical spinning tops.
     m.material = Skin;
@@ -1517,7 +1546,7 @@ fn pine(m: &mut MeshBuilder) {
         (0.205, 0.37, 0.70, 0.012, -0.010),
         (0.140, 0.58, 0.93, -0.004, 0.006),
     ] {
-        m.limb([x, y, z0], [x * 0.5, y * 0.5, z1], r, 0.006, 10);
+        m.limb([x, y, z0], [x * 0.5, y * 0.5, z1], r, 0.006, sides);
     }
 }
 

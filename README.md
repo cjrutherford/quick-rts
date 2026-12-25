@@ -54,8 +54,17 @@ end to end -- that still needs a person.
 
 ### How the browser target works
 
-The browser runs **the same Rust engine as the desktop build** — one simulation
-implementation, not two. It reaches it through a different binding:
+If unit movement stutters, append `?performance=1` to the game URL and reload.
+This uses simpler 3D foliage, a coarser terrain mesh and one sample per pixel.
+Units keep their full geometry, contact shadows and selection rings. The renderer
+lights meshes at their vertices, keeps team colors and skips procedural paint
+patterns, polished reflections, cast shadows and outlines. Software WebGL2 uses
+this profile automatically. WebGL2 caches terrain lighting and grain when the
+map changes. Fog of war and water ripples still update during play.
+Remove the parameter and reload to restore automatic settings. The option lasts
+only for that URL and leaves campaign progress unchanged.
+
+The browser and desktop builds share the Rust simulation and use different bindings.
 
 | | Desktop | Browser |
 |---|---|---|

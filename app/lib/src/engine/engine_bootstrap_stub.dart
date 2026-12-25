@@ -5,6 +5,9 @@
 /// target, which `main.dart` guards against with `kIsWeb`.
 library;
 
+import 'dart:typed_data';
+
+import '../rust/bridge.dart/api.dart' show UnitBridge;
 import 'webgpu_support.dart';
 
 Future<void> initWebEngine() {
@@ -20,3 +23,9 @@ Future<void> initWebEngine() {
 Future<WebgpuSupport> probeWebgpuSupport({
   Duration timeout = const Duration(seconds: 5),
 }) async => WebgpuSupport.notApplicable;
+
+/// Browser-only visual sampling, outside the generated native bridge.
+Future<Uint8List>? renderWebFrame(double phase, int margin) => null;
+
+bool get hasGameSurface => false;
+List<UnitBridge> presentGameFrame(double phase) => throw UnsupportedError('Browser only');
