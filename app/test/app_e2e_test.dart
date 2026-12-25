@@ -356,16 +356,9 @@ void main() {
       expect(w.dy, closeTo(-0.1, 0.001));
     });
 
-    // The vertical bound is 1/cos(tilt), not 1.0.
-    //
-    // The camera is tilted away from straight down, inside a square orthographic
-    // box, so the view spans `halfExtent / cos(tilt)` of world y for `halfExtent`
-    // of world x -- the ground receding rather than being seen from directly
-    // overhead. The horizontal bound is unchanged at 1.0.
-    //
-    // This assertion used to say 1.0 and passed; the tilt made it wrong, and
-    // updating the expectation is the correct response rather than weakening it.
-    // The x bound is left strict, because nothing about the tilt moves x.
+    // A wide view keeps the zoom's area and spreads it sideways: sqrt(aspect)
+    // wider, sqrt(aspect) shorter, and the tilt then lets 1/cos(tilt) more ground
+    // into the height. Pixels stay square, so nothing is squashed.
     test('canvas corners map to the tilted orthographic bounds', () {
       final topLeft = WorldCoords.pixelToWorld(
         const Offset(0, 0),
@@ -373,10 +366,11 @@ void main() {
         Offset.zero,
         1.0,
       );
-      expect(topLeft.dx, closeTo(-1.0, 0.001));
+      final root = math.sqrt(768 / 576);
+      expect(topLeft.dx, closeTo(-root, 0.001));
       expect(
         topLeft.dy,
-        closeTo(1.0 / math.cos(WorldCoords.tiltDegrees * math.pi / 180.0), 0.001),
+        closeTo(1.0 / root / math.cos(WorldCoords.tiltDegrees * math.pi / 180.0), 0.001),
       );
 
       final bottomRight = WorldCoords.pixelToWorld(
@@ -385,10 +379,10 @@ void main() {
         Offset.zero,
         1.0,
       );
-      expect(bottomRight.dx, closeTo(1.0, 0.001));
+      expect(bottomRight.dx, closeTo(root, 0.001));
       expect(
         bottomRight.dy,
-        closeTo(-1.0 / math.cos(WorldCoords.tiltDegrees * math.pi / 180.0), 0.001),
+        closeTo(-1.0 / root / math.cos(WorldCoords.tiltDegrees * math.pi / 180.0), 0.001),
       );
     });
 
@@ -510,6 +504,14 @@ void main() {
 
     // Verify Title
     expect(find.text('QUICK-RTS STUDIO'), findsOneWidget);
+    final logs = find.text('SYSTEM LOGS');
+    final collapsed = tester.getTopLeft(logs).dy;
+    await tester.tap(logs);
+    await tester.pump();
+    expect(tester.getTopLeft(logs).dy, lessThan(collapsed - 100));
+    await tester.tap(logs);
+    await tester.pump();
+    expect(tester.getTopLeft(logs).dy, collapsed);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 50));

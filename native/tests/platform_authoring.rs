@@ -133,10 +133,13 @@ fn authored_battlefield_exports_validates_and_playtests_end_to_end() {
     game.spawn_by_def_id("gold_mine", -0.6, -0.4).unwrap();
 
     let mission = game.export_current_mission(MissionExportMeta {
+        world: Default::default(),
+        field_scale: 1.5,
         id: "frontier_chapter_1".to_string(),
         name: "Chapter 1: Frontier Stand".to_string(),
         summary: "Hold the ridge against raiders.".to_string(),
         briefing: "Your paladin leads the vanguard.".to_string(),
+        debriefing: "The ridge is safe.".to_string(),
         objectives: vec![Objective::Eliminate {
             label: "Clear the raiders".to_string(),
             alliances: vec![1],
@@ -167,6 +170,7 @@ fn authored_battlefield_exports_validates_and_playtests_end_to_end() {
 
     validate(&mission).expect("exported mission must validate");
     assert_eq!(mission.player.gold, 650);
+    assert_eq!(mission.debriefing, "The ridge is safe.");
     assert_eq!(mission.resources.len(), 1);
     assert_eq!(mission.spawns.len(), 2);
 
@@ -175,6 +179,7 @@ fn authored_battlefield_exports_validates_and_playtests_end_to_end() {
         .load_mission_file(&mission)
         .expect("exported mission must load cleanly");
     assert_eq!(playtest.player_gold, 650);
+    assert_eq!(playtest.field_scale, 1.5);
     assert!(playtest.map_water_row_major().iter().any(|&w| w));
 
     // Tick past both the story message trigger and the wave trigger.
@@ -200,10 +205,13 @@ fn campaign_package_installs_validates_and_rolls_back_on_error() {
     game.spawn_by_def_id("swarm_spawnling", 0.5, 0.5).unwrap();
 
     let m1 = game.export_current_mission(MissionExportMeta {
+        world: Default::default(),
+        field_scale: 1.0,
         id: "ch1".to_string(),
         name: "Chapter 1".to_string(),
         summary: "First battle".to_string(),
         briefing: "Hold fast.".to_string(),
+        debriefing: "The ridge is safe.".to_string(),
         objectives: vec![Objective::Eliminate {
             label: "Defeat swarm".to_string(),
             alliances: vec![1],
@@ -213,10 +221,13 @@ fn campaign_package_installs_validates_and_rolls_back_on_error() {
         requires: vec![],
     });
     let m2 = game.export_current_mission(MissionExportMeta {
+        world: Default::default(),
+        field_scale: 1.0,
         id: "ch2".to_string(),
         name: "Chapter 2".to_string(),
         summary: "Second battle".to_string(),
         briefing: "Press forward.".to_string(),
+        debriefing: "The ridge is safe.".to_string(),
         objectives: vec![Objective::Survive {
             label: "Survive 30s".to_string(),
             seconds: 30.0,
@@ -261,10 +272,13 @@ fn campaign_package_installs_validates_and_rolls_back_on_error() {
     // An invalid package referencing a missing unit must be refused AND roll
     // back content cleanly rather than leaving broken state behind.
     let mut bad_mission = game.export_current_mission(MissionExportMeta {
+        world: Default::default(),
+        field_scale: 1.0,
         id: "broken".to_string(),
         name: "Broken".to_string(),
         summary: String::new(),
         briefing: String::new(),
+        debriefing: "The ridge is safe.".to_string(),
         objectives: vec![Objective::Survive {
             label: "Survive".to_string(),
             seconds: 10.0,
@@ -305,4 +319,30 @@ fn campaign_package_installs_validates_and_rolls_back_on_error() {
     catalogue().clear_custom_campaign();
     assert_eq!(catalogue().all().len(), 10);
     assert!(content().get("paladin_captain").is_none());
+}
+
+#[test]
+fn every_starter_map_survives_editor_export_and_reload() {
+    let _guard = PLATFORM_LOCK.lock().unwrap();
+    let mut game = GameState::new();
+    for chapter in catalogue().all() {
+        game.load_mission_file(&chapter).unwrap();
+        let meta: MissionExportMeta =
+            serde_json::from_value(serde_json::to_value(&chapter).unwrap()).unwrap();
+        let saved = game.export_current_mission(meta);
+        validate(&saved).unwrap();
+        assert!(!chapter.world.recon.trim().is_empty());
+        assert_eq!(saved.world.recon, chapter.world.recon);
+        assert_eq!(saved.world.stakes, chapter.world.stakes);
+        assert_eq!(saved.world.reactions, chapter.world.reactions);
+        let mut reloaded = GameState::new();
+        reloaded.load_mission_file(&saved).unwrap();
+        assert_eq!(game.map_grid_row_major(), reloaded.map_grid_row_major());
+        assert_eq!(
+            game.map_elevation_row_major(),
+            reloaded.map_elevation_row_major()
+        );
+        assert_eq!(game.map_water_row_major(), reloaded.map_water_row_major());
+        assert_eq!(game.world.len(), reloaded.world.len(), "{}", chapter.id);
+    }
 }

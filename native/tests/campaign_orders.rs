@@ -32,7 +32,7 @@ fn play(i: usize, gather: bool) -> GameStatus {
     let mut sec: usize = 0;
     let mut trained = 0;
     let mut depots = 0;
-    while sec < 300 && g.check_game_status() == GameStatus::Playing {
+    while sec < 1250 && g.check_game_status() == GameStatus::Playing {
         if sec.is_multiple_of(3) {
             let mut army = vec![];
             let mut workers = vec![];
@@ -64,6 +64,20 @@ fn play(i: usize, gather: bool) -> GameStatus {
             // In the finale defend the Crown through the convergence before
             // splitting off to clear the flanks. Mission 9 lists spending first.
             let p = &g.mission.as_ref().unwrap().progress;
+            // Deliver first, then send the escort up to the second receiver.
+            if i == 1 && p[1].complete {
+                goal = (0.23, 0.71);
+            }
+            // Light the ford beacons sequentially before regrouping at base.
+            if i == 2 {
+                goal = if !p[2].complete {
+                    (-0.62, 0.21)
+                } else if p[1].complete && !p[3].complete {
+                    (0.59, -0.33)
+                } else {
+                    GOALS[i]
+                };
+            }
             if sec > 0
                 && (i != 9 || sec >= 120)
                 && matches!(i, 3 | 4 | 5 | 7 | 8 | 9)
@@ -73,10 +87,43 @@ fn play(i: usize, gather: bool) -> GameStatus {
                     5 => &[(0.76, -0.14), (0.68, 0.62)],
                     7 => &[(-0.56, 0.74), (0.76, 0.22), (0., -0.34)],
                     8 => &[(0.46, 0.72), (0.72, 0.46), (0.72, 0.72)],
-                    9 => &[(-0.72, 0.72), (0.72, 0.72)],
+                    9 => &[(-0.44, 0.44), (-0.72, 0.72), (0.45, 0.36), (0.72, 0.72)],
                     _ => &[(0.72, 0.7)],
                 };
-                goal = route[(sec / 18) % route.len()];
+                goal = route[(sec / (14.0 * g.field_scale) as usize) % route.len()];
+            }
+            // Follow the currently signalled phase. Send one engineer with the
+            // escort while the remaining workers continue supplying the base.
+            let route: &[usize] = match i {
+                0 => &[3],
+                1 => &[2, 4, 5],
+                2 => &[5, 6],
+                3 => &[3, 4, 5],
+                4 => &[3, 4, 5],
+                5 => &[3, 4, 5, 6, 7],
+                6 => &[3, 4, 5, 6],
+                7 => &[3, 4, 5, 6],
+                8 => &[3, 4, 5, 6, 7],
+                _ => &[3, 4, 5, 6, 7, 8],
+            };
+            let phase = route
+                .iter()
+                .copied()
+                .find(|&j| !p[j].complete && p[j].detail != "waiting");
+            let mut engineer = false;
+            if let Some(j) = phase
+                && (i != 1 || p[1].complete)
+                && (i != 5 || p[0].complete)
+                && let missions::Objective::Reach { x, y, .. } = m.objectives[j]
+            {
+                goal = (x, y);
+                engineer = i == 6 && j <= 4;
+            }
+            if engineer && let Some(worker) = workers.first() {
+                army.push(*worker);
+            }
+            if i == 6 && phase.is_none() && !p[0].complete {
+                goal = GOALS[i];
             }
             if (g.supply_remaining() < 3 || sec == 0) && depots < 3 {
                 for (x, y) in [
@@ -112,7 +159,7 @@ fn play(i: usize, gather: bool) -> GameStatus {
             }
             if sec.is_multiple_of(9) {
                 g.select_entity_ids(&army);
-                if i == 0 {
+                if i == 0 && phase.is_none() {
                     g.order_attack_target(goal.0, goal.1);
                 } else {
                     g.order_attack_move(goal.0, goal.1);

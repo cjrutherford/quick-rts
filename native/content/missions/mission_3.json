@@ -1,9 +1,11 @@
 {
   "format": "RTSMISSION1",
+  "field_scale": 3.4,
   "id": "mission_3_hold_the_line",
   "name": "Mission 3: Hold the Line",
-  "summary": "Act I · Greycrest River Fords — Entrench atop the southern highland bastion and survive ninety seconds.",
-  "briefing": "CHAPTER 3 — GREYCREST RIVER FORDS\n\nWhile your convoy reached the eastern frontier, the Crimson Swarm flanked Iron Pass and surrounded our forward garrison at Greycrest Ridge.\n\nA fast-moving alpine river splits the valley from northwest to southeast, leaving two shallow stone fords below your elevated bastion. An orbital relief drop is ninety seconds out. Mobilize reinforcements fast and hold the river crossings—do not let the ridge fall.",
+  "summary": "Act I · Greycrest River Fords — Call in relief, then lead the counterattack across the frozen river.",
+  "briefing": "Greycrest sent the warning. The watch cut power to the relay, but the signal kept coming through the water. Now the sentries can see red shells under the ice.\n\nSpend 450 gold, light the west ford with two units and survive 150 seconds. Mine east of base and put a Refinery on the southwest Rift. Two troops can reclaim the abandoned field station for a Paladin team.\n\nHold the east ford with three when relief arrives. Take the reinforcements north to shut down the ice tunnels, then signal Greycrest from the ridge.",
+  "debriefing": "Rowan plays the river recording backwards. Beneath the six notes is an order in the language of the Obsidian court. It bears the seal of Archon Kael.",
   "player": {
     "gold": 450,
     "aether": 100
@@ -12,49 +14,238 @@
     "theme": "temperate",
     "obstacles": [],
     "elevation_paint": [
-      { "x": -0.58, "y": -0.58, "radius": 0.48, "amount": 0.90 },
-      { "x": -0.82, "y": 0.40, "radius": 0.30, "amount": 1.45 },
-      { "x": 0.74, "y": 0.72, "radius": 0.36, "amount": 1.35 },
-      { "x": 0.78, "y": -0.20, "radius": 0.28, "amount": 1.25 }
+      {
+        "x": -0.58,
+        "y": -0.58,
+        "radius": 0.48,
+        "amount": 0.9
+      },
+      {
+        "x": -0.82,
+        "y": 0.4,
+        "radius": 0.3,
+        "amount": 1.45
+      },
+      {
+        "x": 0.74,
+        "y": 0.72,
+        "radius": 0.36,
+        "amount": 1.35
+      },
+      {
+        "x": 0.78,
+        "y": -0.2,
+        "radius": 0.28,
+        "amount": 1.25
+      }
     ],
     "water_paint": [
-      { "x": -0.55, "y": 0.65, "radius": 0.17, "amount": 1.0 },
-      { "x": -0.34, "y": 0.44, "radius": 0.15, "amount": 1.0 },
-      { "x": 0.08, "y": 0.02, "radius": 0.14, "amount": 1.0 },
-      { "x": 0.32, "y": -0.22, "radius": 0.15, "amount": 1.0 },
-      { "x": 0.70, "y": -0.66, "radius": 0.18, "amount": 1.0 }
+      {
+        "x": -0.55,
+        "y": 0.65,
+        "radius": 0.17,
+        "amount": 1.0
+      },
+      {
+        "x": -0.34,
+        "y": 0.44,
+        "radius": 0.15,
+        "amount": 1.0
+      },
+      {
+        "x": 0.08,
+        "y": 0.02,
+        "radius": 0.14,
+        "amount": 1.0
+      },
+      {
+        "x": 0.32,
+        "y": -0.22,
+        "radius": 0.15,
+        "amount": 1.0
+      },
+      {
+        "x": 0.7,
+        "y": -0.66,
+        "radius": 0.18,
+        "amount": 1.0
+      }
     ]
   },
   "spawns": [
-    { "def_id": "vanguard_headquarters", "x": -0.72, "y": -0.52 },
-    { "def_id": "vanguard_refinery", "x": -0.36, "y": -0.80 },
-    { "def_id": "vanguard_tower", "x": -0.36, "y": -0.34 },
-    { "def_id": "vanguard_commander", "x": -0.56, "y": -0.44 },
-    { "def_id": "vanguard_infantry", "x": -0.44, "y": -0.36, "count": 4, "spread": 0.08 },
-    { "def_id": "vanguard_worker", "x": -0.54, "y": -0.70, "count": 3, "spread": 0.08 },
-    { "def_id": "swarm_spawnling", "x": 0.52, "y": 0.56, "count": 3, "spread": 0.11 }
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.72,
+      "y": -0.52
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.492,
+      "y": -0.697
+    },
+    {
+      "def_id": "vanguard_tower",
+      "x": -0.492,
+      "y": -0.406
+    },
+    {
+      "def_id": "vanguard_commander",
+      "x": -0.619,
+      "y": -0.469
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.543,
+      "y": -0.419,
+      "count": 4,
+      "spread": 0.051
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.606,
+      "y": -0.634,
+      "count": 3,
+      "spread": 0.051
+    },
+    {
+      "def_id": "swarm_spawnling",
+      "x": 0.52,
+      "y": 0.56,
+      "count": 3,
+      "spread": 0.11
+    }
   ],
   "resources": [
-    { "def_id": "gold_mine", "x": -0.15, "y": -0.55, "amount": 1100 },
-    { "def_id": "aether_rift", "x": -0.78, "y": -0.82, "amount": 300 }
+    {
+      "def_id": "gold_mine",
+      "x": -0.404,
+      "y": -0.627,
+      "amount": 24000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.758,
+      "y": -0.71,
+      "amount": 4800
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.37,
+      "y": 0.44,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.82,
+      "y": -0.14,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.78,
+      "y": -0.27,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": 0.53,
+      "y": 0.43,
+      "amount": 4800
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.17,
+      "y": -0.9,
+      "amount": 16000
+    }
   ],
   "objectives": [
     {
       "type": "spend",
-      "label": "Mobilize garrison reinforcements (150 gold)",
-      "gold": 150
+      "label": "Reinforce Greycrest (450 gold)",
+      "gold": 450
     },
     {
       "type": "survive",
-      "label": "Survive ninety seconds",
-      "seconds": 90
+      "label": "Survive until relief arrives",
+      "seconds": 150
+    },
+    {
+      "type": "reach",
+      "label": "Light the west ford",
+      "x": -0.62,
+      "y": 0.21,
+      "required": 2,
+      "capture_seconds": 12,
+      "landmark": "beacon"
+    },
+    {
+      "type": "reach",
+      "label": "Guide relief at the east ford",
+      "after": "Survive until relief arrives",
+      "x": 0.59,
+      "y": -0.33,
+      "required": 3,
+      "capture_seconds": 25,
+      "operation": {
+        "squad": "vanguard_tank",
+        "count": 3,
+        "radio": "[Commander Vance] Armor on the ground. Follow the tracks north and close those tunnels."
+      },
+      "landmark": "landing"
+    },
+    {
+      "type": "reach",
+      "label": "Optional · Recover field medics",
+      "x": -0.8,
+      "y": 0.51,
+      "required": 2,
+      "capture_seconds": 12,
+      "operation": {
+        "optional": true,
+        "gold": 250,
+        "award": "medics",
+        "squad": "vanguard_paladin",
+        "count": 2,
+        "radio": "[Chief Rowan] The medic says frostbite is a state of mind. He has also asked to borrow my feet."
+      },
+      "landmark": "clinic"
+    },
+    {
+      "type": "reach",
+      "label": "Seal the ice tunnels",
+      "x": 0.76,
+      "y": 0.52,
+      "required": 4,
+      "capture_seconds": 70,
+      "after": "Guide relief at the east ford",
+      "operation": {
+        "raid": "swarm_broodling",
+        "interval": 26,
+        "gold": 300
+      },
+      "landmark": "tunnel"
+    },
+    {
+      "type": "reach",
+      "label": "Signal Greycrest",
+      "x": -0.16,
+      "y": 0.8,
+      "required": 3,
+      "capture_seconds": 65,
+      "after": "Seal the ice tunnels",
+      "operation": {
+        "raid": "swarm_spawnling",
+        "interval": 23
+      },
+      "landmark": "relay"
     }
   ],
   "triggers": [
     {
       "action": "message",
       "at_second": 2,
-      "text": "[Commander Vance] Relief dropships are ninety seconds out! Guard the river fords and keep training troops!"
+      "text": "[Commander Vance] Two beacon crews went silent. Light both fords or the relief pilots will fly straight past us."
     },
     {
       "action": "spawn_wave",
@@ -62,9 +253,20 @@
       "label": "First push",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": 0.34, "y": 0.44, "count": 4, "spread": 0.16 }
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.34,
+            "y": 0.44,
+            "count": 4,
+            "spread": 0.16
+          }
         ]
       }
+    },
+    {
+      "action": "message",
+      "at_second": 30,
+      "text": "[Chief Rowan] Two units on the west beacon for twelve seconds. The east beacon needs a signal from the relief fleet."
     },
     {
       "action": "message",
@@ -77,30 +279,729 @@
       "label": "Second push",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": 0.42, "y": 0.52, "count": 5, "spread": 0.18 },
-          { "def_id": "swarm_broodling", "x": 0.56, "y": 0.62, "count": 2, "spread": 0.14 }
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.42,
+            "y": 0.52,
+            "count": 5,
+            "spread": 0.18
+          },
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.56,
+            "y": 0.62,
+            "count": 2,
+            "spread": 0.14
+          }
         ]
       }
     },
     {
       "action": "message",
-      "at_second": 67,
-      "text": "[Scout Lyric] Relief fleet on approach—hold for twenty more seconds! Final Swarm tide crossing the river!"
+      "at_second": 65,
+      "text": "[Scout Lyric] Fast movers on the ice! They found a way around the eastern ford."
     },
     {
       "action": "spawn_wave",
       "at_second": 70,
-      "label": "Final push",
+      "label": "Ice runners",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": 0.38, "y": 0.56, "count": 7, "spread": 0.22 },
-          { "def_id": "swarm_broodling", "x": 0.60, "y": 0.66, "count": 3, "spread": 0.16 },
-          { "def_id": "swarm_mite", "x": 0.28, "y": 0.46, "count": 4, "spread": 0.20 }
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.38,
+            "y": 0.56,
+            "count": 7,
+            "spread": 0.22
+          },
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.6,
+            "y": 0.66,
+            "count": 3,
+            "spread": 0.16
+          },
+          {
+            "def_id": "swarm_mite",
+            "x": 0.28,
+            "y": 0.46,
+            "count": 4,
+            "spread": 0.2
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 95,
+      "label": "West bank ambush",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_spawnling",
+            "x": -0.78,
+            "y": 0.79,
+            "count": 6,
+            "spread": 0.13
+          }
+        ]
+      }
+    },
+    {
+      "action": "message",
+      "at_second": 116,
+      "text": "[Scout Lyric] Thirty-four seconds to relief. There is something very large under the ice. I vote we stop looking at it."
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 127,
+      "label": "Breakthrough at Greycrest",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.58,
+            "y": 0.7,
+            "count": 5,
+            "spread": 0.13
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 133,
+      "label": "Western flank",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_mite",
+            "x": -0.69,
+            "y": 0.65,
+            "count": 5,
+            "spread": 0.13
+          }
+        ]
+      }
+    },
+    {
+      "action": "message",
+      "at_second": 150,
+      "text": "[Convoy Lead] Greycrest, we have your signal. Get three units to the east ford and hold the landing zone for twenty-five seconds!"
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 158,
+      "label": "Landing zone intercept",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.85,
+            "y": 0.15,
+            "count": 3,
+            "spread": 0.1
+          },
+          {
+            "def_id": "swarm_mite",
+            "x": 0.68,
+            "y": 0.29,
+            "count": 5,
+            "spread": 0.12
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 212,
+      "label": "Tunnel guard",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_ravager",
+            "x": 0.55,
+            "y": 0.73,
+            "count": 3,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 276,
+      "label": "Last runners on the ice",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.48,
+            "y": 0.78,
+            "count": 5,
+            "spread": 0.11
+          }
         ]
       }
     }
   ],
   "requires": [
     "mission_2_the_long_road"
-  ]
+  ],
+  "world": {
+    "recon": "Guard the refinery while the relief column moves. Leave a gate between blast walls so gatherers can get through. Build a refinery on the cyan rift for aether.",
+    "size": 384,
+    "features": [
+      {
+        "kind": "river",
+        "a": [
+          -0.9,
+          0.98
+        ],
+        "b": [
+          -0.55,
+          0.65
+        ],
+        "width": 0.04
+      },
+      {
+        "kind": "river",
+        "a": [
+          -0.55,
+          0.65
+        ],
+        "b": [
+          0.08,
+          0.02
+        ],
+        "width": 0.04
+      },
+      {
+        "kind": "river",
+        "a": [
+          0.08,
+          0.02
+        ],
+        "b": [
+          0.7,
+          -0.66
+        ],
+        "width": 0.04
+      },
+      {
+        "kind": "river",
+        "a": [
+          0.7,
+          -0.66
+        ],
+        "b": [
+          0.97,
+          -0.89
+        ],
+        "width": 0.04
+      },
+      {
+        "kind": "ford",
+        "a": [
+          -0.82,
+          0.45
+        ],
+        "b": [
+          -0.39,
+          0.87
+        ],
+        "width": 0.055
+      },
+      {
+        "kind": "bridge",
+        "a": [
+          -0.34,
+          0.17
+        ],
+        "b": [
+          0.08,
+          0.51
+        ],
+        "width": 0.055
+      },
+      {
+        "kind": "ford",
+        "a": [
+          0.12,
+          -0.5
+        ],
+        "b": [
+          0.51,
+          -0.06
+        ],
+        "width": 0.055
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.72,
+          -0.52
+        ],
+        "b": [
+          -0.62,
+          0.21
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.62,
+          0.21
+        ],
+        "b": [
+          -0.33,
+          0.17
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.33,
+          0.17
+        ],
+        "b": [
+          -0.16,
+          0.8
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.16,
+          0.8
+        ],
+        "b": [
+          0.76,
+          0.52
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.76,
+          0.52
+        ],
+        "b": [
+          0.59,
+          -0.33
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.72,
+          -0.52
+        ],
+        "b": [
+          0.12,
+          -0.5
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.12,
+          -0.5
+        ],
+        "b": [
+          0.59,
+          -0.33
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.36,
+          -0.11
+        ],
+        "b": [
+          -0.22,
+          -0.26
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ruins",
+        "a": [
+          0.5,
+          0.21
+        ],
+        "b": [
+          0.62,
+          0.34
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ford",
+        "a": [
+          -0.17,
+          -0.14
+        ],
+        "b": [
+          0.18,
+          0.23
+        ],
+        "width": 0.055
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.99,
+          -0.32
+        ],
+        "b": [
+          -0.87,
+          -0.29
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.87,
+          -0.29
+        ],
+        "b": [
+          -0.8,
+          -0.33
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.19,
+          -0.86
+        ],
+        "b": [
+          -0.12,
+          -0.65
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.12,
+          -0.65
+        ],
+        "b": [
+          0.06,
+          -0.69
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.06,
+          -0.69
+        ],
+        "b": [
+          0.24,
+          -0.79
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.07,
+          0.97
+        ],
+        "b": [
+          0.24,
+          0.9
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.24,
+          0.9
+        ],
+        "b": [
+          0.36,
+          0.94
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.52,
+          -0.01
+        ],
+        "b": [
+          -0.44,
+          0.09
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "forest",
+        "a": [
+          0.86,
+          0.38
+        ],
+        "b": [
+          0.92,
+          0.16
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "forest",
+        "a": [
+          0.92,
+          0.16
+        ],
+        "b": [
+          0.86,
+          0.08
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.47,
+          -0.82
+        ],
+        "b": [
+          -0.61,
+          -0.91
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.62,
+          0.21
+        ],
+        "b": [
+          -0.82,
+          -0.14
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.82,
+          -0.14
+        ],
+        "b": [
+          -0.72,
+          -0.52
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.62,
+          0.21
+        ],
+        "b": [
+          -0.8,
+          0.51
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.16,
+          0.8
+        ],
+        "b": [
+          0.02,
+          0.56
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.02,
+          0.56
+        ],
+        "b": [
+          0.37,
+          0.44
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.37,
+          0.44
+        ],
+        "b": [
+          0.65,
+          0.43
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.65,
+          0.43
+        ],
+        "b": [
+          0.76,
+          0.52
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.26,
+          -0.51
+        ],
+        "b": [
+          -0.17,
+          -0.14
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.17,
+          -0.14
+        ],
+        "b": [
+          0.18,
+          0.23
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.18,
+          0.23
+        ],
+        "b": [
+          0.37,
+          0.44
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.12,
+          -0.5
+        ],
+        "b": [
+          0.34,
+          -0.67
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.34,
+          -0.67
+        ],
+        "b": [
+          0.32,
+          -0.86
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.32,
+          -0.86
+        ],
+        "b": [
+          0.17,
+          -0.9
+        ],
+        "width": 0.012
+      }
+    ],
+    "bases": [
+      {
+        "alliance": 1,
+        "home": [
+          0.76,
+          0.71
+        ],
+        "mine": [
+          0.54,
+          0.81
+        ],
+        "patrol": [
+          [
+            0.76,
+            0.52
+          ],
+          [
+            -0.16,
+            0.8
+          ],
+          [
+            -0.62,
+            0.21
+          ],
+          [
+            -0.67,
+            -0.33
+          ],
+          [
+            0.61,
+            0.57
+          ]
+        ],
+        "interval": 36,
+        "expansion": [
+          0.69,
+          -0.05
+        ]
+      }
+    ],
+    "stakes": {
+      "Reinforce Greycrest (450 gold)": "The militia are holding the wall with farm tools. Get them real reinforcements.",
+      "Survive until relief arrives": "The column can see our smoke. Keep the town alive until it arrives.",
+      "Light the west ford": "The ice is too thin for armor. Mark the shallow crossing for the drivers.",
+      "Guide relief at the east ford": "The lead driver missed the turn in the snow. Give her a light to steer by.",
+      "Optional · Recover field medics": "Our medics stayed with the wounded when the west bank fell.",
+      "Seal the ice tunnels": "The brood is coming up under the houses. Collapse the tunnels at their mouths.",
+      "Signal Greycrest": "The town is safe. Tell the survivors in the hills they can come home."
+    },
+    "reactions": {
+      "Reinforce Greycrest (450 gold)": "[Chief Rowan] Real rifles on the wall. The farmers can have their pitchforks back.",
+      "Survive until relief arrives": "[Commander Vance] Relief is in sight. Greycrest is still standing, and so are you.",
+      "Light the west ford": "[Convoy Lead] I see your west light. Shallow water, firm bed. Coming across.",
+      "Guide relief at the east ford": "[Convoy Lead] East ford in sight. Whoever is holding that lamp, do not move.",
+      "Optional · Recover field medics": "[Scout Lyric] Medics recovered. They were out of bandages by Tuesday and never told anyone.",
+      "Seal the ice tunnels": "[Chief Rowan] Tunnels are down. If anything is still digging, it is digging the wrong way.",
+      "Signal Greycrest": "[Scout Lyric] Lights in the hills. One, four, a dozen. They are coming down."
+    }
+  }
 }

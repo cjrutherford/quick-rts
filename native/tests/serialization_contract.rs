@@ -7,31 +7,32 @@
 
 use native::game::{GameState, MAP_FORMAT_HEADER, MAP_FORMAT_HEADER_V1, MAP_SIZE};
 
-/// Row-major means index == y * MAP_SIZE + x.
+/// Row-major means index == y * size + x.
 #[test]
 fn map_grid_is_row_major() {
     let mut game = GameState::new();
     game.load_campaign_mission(0);
+    let size = game.map.size();
 
     // Make one cell unambiguous: (x=3, y=7) is the only blocked cell.
-    for x in 0..MAP_SIZE {
-        for y in 0..MAP_SIZE {
+    for x in 0..size {
+        for y in 0..size {
             game.map.grid[x][y] = true;
         }
     }
     game.map.grid[3][7] = false;
 
     let grid = game.map_grid_row_major();
-    assert_eq!(grid.len(), MAP_SIZE * MAP_SIZE);
+    assert_eq!(grid.len(), size * size);
     assert!(
-        !grid[7 * MAP_SIZE + 3],
+        !grid[7 * size + 3],
         "blocked cell (3,7) should sit at row-major index {}",
-        7 * MAP_SIZE + 3
+        7 * size + 3
     );
     assert!(
-        grid[3 * MAP_SIZE + 7],
+        grid[3 * size + 7],
         "cell (3,7) must NOT appear at the transposed index {}",
-        3 * MAP_SIZE + 7
+        3 * size + 7
     );
 }
 
@@ -39,9 +40,10 @@ fn map_grid_is_row_major() {
 fn map_elevation_is_row_major() {
     let mut game = GameState::new();
     game.load_campaign_mission(0);
+    let size = game.map.size();
 
-    for x in 0..MAP_SIZE {
-        for y in 0..MAP_SIZE {
+    for x in 0..size {
+        for y in 0..size {
             game.map.elevation[x][y] = 0.0;
         }
     }
@@ -49,12 +51,12 @@ fn map_elevation_is_row_major() {
 
     let elev = game.map_elevation_row_major();
     assert!(
-        (elev[7 * MAP_SIZE + 3] - 1.25).abs() < 1e-6,
+        (elev[7 * size + 3] - 1.25).abs() < 1e-6,
         "elevation for (3,7) must be at row-major index {}",
-        7 * MAP_SIZE + 3
+        7 * size + 3
     );
     assert!(
-        (elev[3 * MAP_SIZE + 7] - 0.0).abs() < 1e-6,
+        (elev[3 * size + 7] - 0.0).abs() < 1e-6,
         "elevation must not appear at the transposed index"
     );
 }

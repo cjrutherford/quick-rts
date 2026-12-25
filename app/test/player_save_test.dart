@@ -9,6 +9,38 @@ import 'package:app/src/engine/game_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('rescues survive relaunch, are scoped to the campaign and clear on reset', () {
+    final save = PlayerSave()..setCompleted('road', ['convoy']);
+    save.rememberCrews('road', ['tank_crew', 'tank_crew']);
+    final restored = PlayerSave.tryParse(save.encode());
+    expect(restored.veteranFlags('road'), {'tank_crew'});
+    expect(restored.veteranFlags('other'), isEmpty);
+    final mission = MissionBrief(
+      index: 4,
+      id: 'farm',
+      name: 'Farm',
+      summary: '',
+      briefing: '',
+      objectives: const [],
+      seconds: 0,
+      requires: const [],
+      operations: const {
+        'Farm': {'veteran': 'tank_crew'},
+      },
+    );
+    final doc = jsonDecode(
+      '{"objectives":[{"operation":{"veteran":"tank_crew"}},{"operation":{"veteran":"pilots"}}]}',
+    );
+    final flags = restored.veteranFlags('road');
+    expect(mission.hasReturningCrew(flags), isTrue);
+    mission.applyVeterans(doc, flags);
+    expect(doc['objectives'][0]['operation']['veteran_present'], isTrue);
+    expect(doc['objectives'][1]['operation']['veteran_present'], isNull);
+    restored.setCompleted('road', []);
+    restored.setCompleted('road', ['convoy']);
+    expect(restored.veteranFlags('road'), isEmpty);
+  });
+
   group('PlayerSave', () {
     test('JSON round trip', () {
       final s = PlayerSave(tutorialDone: true, settings: {'soundEnabled': false})

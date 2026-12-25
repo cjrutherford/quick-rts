@@ -135,7 +135,11 @@ class _MapOperationsTabState extends State<MapOperationsTab> {
                   label: 'Load Scene',
                   onPressed: () async {
                     final ok = await project.loadScene(_packageName.text);
-                    if (ok) c.invalidateScene(map: true);
+                    if (ok) {
+                      c.fieldScale = c.missionDraft.fieldScale =
+                          c.engine.loadedSceneScale;
+                      c.invalidateScene(map: true);
+                    }
                   },
                 ),
               ),

@@ -22,7 +22,7 @@ fn trained(g: &mut GameState, def_id: &str, x: f32, y: f32) -> hecs::Entity {
 fn base_with(gold: u32, aether: u32) -> (GameState, hecs::Entity) {
     let mut g = GameState::new();
     g.clear_units();
-    g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
+    g.map.occupied = vec![vec![false; MAP_SIZE]; MAP_SIZE];
     g.player_gold = gold;
     g.player_aether = aether;
 
@@ -41,10 +41,10 @@ fn base_with(gold: u32, aether: u32) -> (GameState, hecs::Entity) {
 /// kind of coupling that makes a resolution change look like a gameplay bug.
 fn flat_terrain(g: &mut GameState) {
     g.clear_units();
-    g.map.grid = [[true; MAP_SIZE]; MAP_SIZE];
-    g.map.water = [[false; MAP_SIZE]; MAP_SIZE];
-    g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
-    g.map.elevation = [[0.0; MAP_SIZE]; MAP_SIZE];
+    g.map.grid = vec![vec![true; MAP_SIZE]; MAP_SIZE];
+    g.map.water = vec![vec![false; MAP_SIZE]; MAP_SIZE];
+    g.map.occupied = vec![vec![false; MAP_SIZE]; MAP_SIZE];
+    g.map.elevation = vec![vec![0.0; MAP_SIZE]; MAP_SIZE];
 }
 
 /// Block a square of cells at the centre of the map.
@@ -115,7 +115,7 @@ fn scenario_given_units_do_not_consume_supply() {
     // "supply cap reached" from the first tick, so the mission was unplayable.
     let mut g = GameState::new();
     g.clear_units();
-    g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
+    g.map.occupied = vec![vec![false; MAP_SIZE]; MAP_SIZE];
     g.player_gold = 1000;
 
     g.spawn_unit_archetype(Faction::Vanguard, UnitKind::HeadQuarters, -0.6, -0.6);
@@ -138,7 +138,7 @@ fn a_unit_the_player_trains_does_consume_supply() {
     // cap would never bind.
     let mut g = GameState::new();
     g.clear_units();
-    g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
+    g.map.occupied = vec![vec![false; MAP_SIZE]; MAP_SIZE];
     g.player_gold = 1000;
 
     g.spawn_unit_archetype(Faction::Vanguard, UnitKind::HeadQuarters, -0.6, -0.6);
@@ -287,7 +287,7 @@ fn structures_cannot_be_placed_on_terrain_or_off_the_map() {
 fn demolition_returns_the_cells_to_the_terrain() {
     let mut g = GameState::new();
     g.clear_units();
-    g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
+    g.map.occupied = vec![vec![false; MAP_SIZE]; MAP_SIZE];
     g.player_gold = 2000;
 
     let r = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.5, -0.5);

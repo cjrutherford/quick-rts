@@ -31,6 +31,38 @@ class CommandCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final selected = controller.selectedUnits.length;
 
+    if (controller.isGameMode) {
+      return Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _SelectionSummary(controller: controller),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: _ZoomReadout(controller: controller),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              for (final (key, label, icon) in _commands)
+                _CommandButton(
+                  controller: controller,
+                  keyHint: key,
+                  label: label,
+                  icon: icon,
+                  enabled: selected > 0 || label == 'Whole map' || label == 'Centre',
+                ),
+            ],
+          ),
+        ],
+      );
+    }
     return Semantics(
       container: true,
       label: 'Command card. $selected unit(s) selected.',
@@ -121,7 +153,7 @@ class _CommandButton extends StatelessWidget {
           onTap: enabled ? () => _run(controller) : null,
           borderRadius: BorderRadius.circular(4),
           child: Container(
-            width: 58,
+            width: controller.isGameMode ? 45 : 58,
             padding: const EdgeInsets.symmetric(vertical: 4),
             decoration: BoxDecoration(
               color: StudioColors.surface,
@@ -140,7 +172,13 @@ class _CommandButton extends StatelessWidget {
                 ),
                 const SizedBox(height: 1),
                 Text(
-                  _keyLabel(keyHint),
+                  controller.isGameMode
+                      ? switch (label) {
+                          'Attack-move' => 'Attack',
+                          'Whole map' => 'Map',
+                          _ => label,
+                        }
+                      : _keyLabel(keyHint),
                   style: TextStyle(
                     fontSize: 9,
                     fontWeight: FontWeight.bold,

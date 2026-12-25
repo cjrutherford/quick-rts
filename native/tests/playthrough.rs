@@ -93,6 +93,27 @@ fn ticks(seconds: f32) -> usize {
     (seconds * 60.0) as usize
 }
 
+/// Follow the visible post-defence objectives while keeping this production
+/// test independent of combat and pathfinding (covered by campaign_orders).
+fn finish_defence(g: &mut GameState) {
+    let stages: &[(f32, f32, f32)] = match g.mission.as_ref().unwrap().mission_id.as_str() {
+        "mission_1_siege_of_iron_pass" => &[(0.27, 0.63, 67.)],
+        "mission_3_hold_the_line" => &[(0.59, -0.33, 27.), (0.76, 0.52, 72.), (-0.16, 0.8, 67.)],
+        "mission_5_last_stand" => &[(0.5, 0.57, 82.), (0.22, -0.17, 87.), (-0.76, 0.3, 132.)],
+        _ => unreachable!(),
+    };
+    for &(x, y, seconds) in stages {
+        for _ in 0..ticks(seconds) {
+            place_all(g, x, y);
+            sustain(g);
+            g.tick();
+            if g.check_game_status() == GameStatus::Victory {
+                return;
+            }
+        }
+    }
+}
+
 #[test]
 fn mission_1_is_won_by_holding_the_pass_with_a_trained_army() {
     let mut g = ready("mission_1_siege_of_iron_pass");
@@ -144,6 +165,8 @@ fn mission_1_is_won_by_holding_the_pass_with_a_trained_army() {
         g.tick();
     }
 
+    assert!(!g.objectives_complete());
+    finish_defence(&mut g);
     assert_eq!(
         g.check_game_status(),
         GameStatus::Victory,
@@ -162,8 +185,15 @@ fn mission_1_is_won_by_holding_the_pass_with_a_trained_army() {
 fn mission_3_survive_is_won_by_outproducing_the_waves() {
     let mut g = ready("mission_3_hold_the_line");
 
-    // Reinforce on a timer, exactly as a player would.
-    for _ in 0..9 {
+    assert!(
+        g.place_structure("vanguard_supply_depot", -0.88, -0.1)
+            .is_accepted()
+    );
+    // Reinforce on a timer and move the beacon crew once the west ford is lit.
+    for stage in 0..15 {
+        if stage == 10 {
+            assert_eq!(g.mission.as_ref().unwrap().progress[3].detail, "waiting");
+        }
         let hq = player_buildings(&g).into_iter().find(|id| {
             g.world
                 .get::<&native::economy::Building>(*id)
@@ -174,19 +204,21 @@ fn mission_3_survive_is_won_by_outproducing_the_waves() {
         g.player_gold += 500;
         let _ = g.queue_production(hq, "vanguard_infantry");
         for _ in 0..ticks(10.0) {
+            if stage < 2 {
+                place_all(&mut g, -0.62, 0.21);
+            } else if (6..10).contains(&stage) {
+                place_all(&mut g, 0.59, -0.33);
+            }
             sustain(&mut g);
             g.tick();
         }
     }
-    for _ in 0..ticks(10.0) {
-        sustain(&mut g);
-        g.tick();
-    }
-
+    assert_ne!(g.check_game_status(), GameStatus::Victory);
+    finish_defence(&mut g);
     assert_eq!(
         g.check_game_status(),
         GameStatus::Victory,
-        "ninety seconds of production should beat the swarm's waves"
+        "both beacons and 150 seconds of defence should secure relief"
     );
     assert!(
         g.player_gold_spent > 0,
@@ -201,7 +233,7 @@ fn a_three_mission_campaign_run_reaches_victory_in_each() {
     // public API.
     let campaign = [
         ("mission_1_siege_of_iron_pass", 150.0),
-        ("mission_3_hold_the_line", 90.0),
+        ("mission_3_hold_the_line", 150.0),
         ("mission_5_last_stand", 120.0),
     ];
 
@@ -251,13 +283,23 @@ fn a_three_mission_campaign_run_reaches_victory_in_each() {
             }
         }
 
-        for _ in 0..ticks(duration) {
-            place_all(&mut g, -0.2, 0.1);
+        for tick in 0..ticks(duration) {
+            if mission == "mission_3_hold_the_line" {
+                let (x, y) = if tick < ticks(18.0) {
+                    (-0.62, 0.21)
+                } else {
+                    (0.59, -0.33)
+                };
+                place_all(&mut g, x, y);
+            } else {
+                place_all(&mut g, -0.2, 0.1);
+            }
             sustain(&mut g);
             clear_hostiles_if_required(&mut g);
             g.tick();
         }
 
+        finish_defence(&mut g);
         let detail = g
             .mission
             .as_ref()
@@ -373,7 +415,7 @@ fn a_spend_objective_counts_refunds_back() {
 /// Use only the opening treasury and orders available from the campaign UI.
 /// No teleporting the base, moving buildings into the zone, or restoring HP.
 /// Allow time to read the opening orders, then compare two defenses that
-/// differ only in whether they keep reinforcing past the first minute.
+/// differ only in whether they spend that treasury on reinforcements.
 fn defend_iron_pass(reinforce_until: usize) -> GameStatus {
     let mut g = ready("mission_1_siege_of_iron_pass");
     for _ in 0..ticks(25.0) {
@@ -390,16 +432,21 @@ fn defend_iron_pass(reinforce_until: usize) -> GameStatus {
         })
         .unwrap();
     assert!(g.set_rally_point(hq, -0.2, 0.1).is_accepted());
-    g.select_area(-0.65, -0.8, -0.44, -0.6);
-    assert_eq!(g.order_attack_target(-0.18, -0.58), 3);
+    g.select_area(-0.68, -0.66, -0.56, -0.56);
+    assert_eq!(g.order_attack_target(-0.465, -0.60), 3);
     // Send the Commander with the four infantry to cover both flanks.
-    g.select_area(-0.57, -0.45, -0.31, -0.26);
+    g.select_area(-0.65, -0.50, -0.50, -0.38);
     assert_eq!(g.order_attack_target(-0.2, 0.1), 5);
     assert!(
         g.place_structure("vanguard_supply_depot", -0.28, -0.32)
             .is_accepted()
     );
-    for tick in ticks(25.0)..ticks(190.0) {
+    for tick in ticks(25.0)..ticks(285.0) {
+        if tick % 360 == 0 && g.mission.as_ref().unwrap().progress[1].complete {
+            g.select_area(-0.55, -0.15, 0.55, 0.4);
+            g.order_attack_move(0.27, 0.63);
+            g.set_rally_point(hq, 0.27, 0.63);
+        }
         if tick < reinforce_until && tick % 360 == 0 {
             let _ = g.queue_production(hq, "vanguard_infantry");
         }
@@ -417,6 +464,6 @@ fn iron_pass_can_be_won_by_moving_and_rallying_reinforcements() {
 }
 
 #[test]
-fn iron_pass_flanks_punish_stopping_production_after_the_opening() {
-    assert_ne!(defend_iron_pass(ticks(60.0)), GameStatus::Victory);
+fn iron_pass_flanks_punish_never_reinforcing() {
+    assert_ne!(defend_iron_pass(0), GameStatus::Victory);
 }

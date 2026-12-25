@@ -3,7 +3,9 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../coords.dart';
+import '../../data/authoring_models.dart' show MissionMarker;
 import '../../rust/bridge.dart/api.dart' show UnitBridge;
+import '../../state/liveries.dart';
 import '../../state/studio_controller.dart';
 import '../../state/tutorial.dart';
 import '../shared.dart';
@@ -19,11 +21,11 @@ import '../shared.dart';
 /// through [WorldCoords.worldToMap], the same transform the terrain grid uses,
 /// so a dot cannot land on a different cell than the unit it represents.
 class Minimap extends StatelessWidget {
-  const Minimap({required this.controller, super.key});
+  const Minimap({required this.controller, this.side = 200, super.key});
 
   final StudioController controller;
 
-  static const double _size = 200;
+  final double side;
 
   @override
   Widget build(BuildContext context) {
@@ -39,8 +41,8 @@ class Minimap extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
       ),
       child: SizedBox(
-        width: _size,
-        height: _size,
+        width: side,
+        height: side,
         child: LayoutBuilder(
           builder: (context, constraints) {
             final box = Size(constraints.maxWidth, constraints.maxHeight);
@@ -59,10 +61,13 @@ class Minimap extends StatelessWidget {
                       ? controller.visibilityGrid
                       : Uint8List(0),
                   units: controller.units,
+                  liveries: controller.liveries,
+                  markers: controller.pendingMarkers,
                   alert: controller.lastAlert,
                   camX: controller.camX,
                   camY: controller.camY,
                   camHalfExtent: controller.camHalfExtent,
+                  canvasSize: controller.canvasSize,
                 ),
               ),
             );
@@ -90,13 +95,18 @@ class _MinimapPainter extends CustomPainter {
     required this.appearance,
     required this.visibility,
     required this.units,
+    required this.liveries,
+    required this.markers,
     required this.alert,
     required this.camX,
     required this.camY,
     required this.camHalfExtent,
-  });
+    this.canvasSize = const Size(1, 1),
+  }) : _worn = liveries.worn;
 
   final List<bool> grid;
+  final LiveryRack liveries;
+  final List<Livery> _worn;
 
   /// Per-cell RGB from the engine. See [StudioController.mapAppearance].
   final List<({int r, int g, int b})> appearance;
@@ -104,10 +114,12 @@ class _MinimapPainter extends CustomPainter {
   /// Per-cell Fog of War visibility (`0` shroud, `1` explored, `2` active).
   final Uint8List visibility;
   final List<UnitBridge> units;
+  final List<MissionMarker> markers;
   final ({double x, double y})? alert;
   final double camX;
   final double camY;
   final double camHalfExtent;
+  final Size canvasSize;
 
   /// Dot radius in minimap pixels. Chosen so 200px / 20 cells = 10px per cell
   /// still leaves room for a readable dot with a one-pixel outline.
@@ -117,12 +129,15 @@ class _MinimapPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final cellWidth = size.width / MapGrid.size;
     final cellHeight = size.height / MapGrid.size;
-    final paint = Paint()..style = PaintingStyle.fill;
+    final paint = Paint()
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = false;
 
     final hasFog = visibility.length == MapGrid.size * MapGrid.size;
 
-    for (var x = 0; x < MapGrid.size; x++) {
-      for (var row = 0; row < MapGrid.size; row++) {
+    final stride = (MapGrid.size / size.width.clamp(96, 192)).ceil();
+    for (var x = 0; x < MapGrid.size; x += stride) {
+      for (var row = 0; row < MapGrid.size; row += stride) {
         // Grid row zero is south. Canvas row zero is north.
         final y = MapGrid.size - 1 - row;
         final index = MapGrid.indexOf(x, y);
@@ -149,8 +164,8 @@ class _MinimapPainter extends CustomPainter {
           Rect.fromLTWH(
             x * cellWidth,
             row * cellHeight,
-            cellWidth + 0.5,
-            cellHeight + 0.5,
+            cellWidth * stride + 0.5,
+            cellHeight * stride + 0.5,
           ),
           paint,
         );
@@ -160,6 +175,7 @@ class _MinimapPainter extends CustomPainter {
     // Unit dots, coloured by alliance so territory reads at a glance.
     // Under Fog of War, hide unseen enemy mobile units outside active sight.
     for (final unit in units) {
+      if (unit.defId.startsWith('terrain_')) continue;
       if (hasFog && (unit.alliance == 1 || unit.alliance == 2)) {
         final gx = (((unit.x + 1.0) * 0.5) * MapGrid.size).floor().clamp(
           0,
@@ -175,7 +191,77 @@ class _MinimapPainter extends CustomPainter {
       }
       final p = WorldCoords.worldToMap(Offset(unit.x, unit.y), size);
       paint.color = _factionColor(unit.alliance, unit.isSelected);
-      canvas.drawCircle(p, _dotRadius, paint);
+      if (unit.alliance == 4 && unit.resourceRemaining > 0) {
+        canvas.drawPath(
+          Path()
+            ..moveTo(p.dx, p.dy - 5)
+            ..relativeLineTo(5, 5)
+            ..relativeLineTo(-5, 5)
+            ..relativeLineTo(-5, -5)
+            ..close(),
+          Paint()
+            ..color = const Color(0xff66e7ff)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        );
+      }
+      if (const {
+        'swarm_hive',
+        'obsidian_obelisk',
+        'vanguard_headquarters',
+      }.contains(unit.defId)) {
+        canvas.drawRect(Rect.fromCenter(center: p, width: 8, height: 8), paint);
+        canvas.drawRect(
+          Rect.fromCenter(center: p, width: 8, height: 8),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..color = Colors.white70,
+        );
+      } else if (unit.defId == 'vanguard_supply_truck') {
+        canvas.drawCircle(
+          p,
+          5,
+          Paint()
+            ..color = Colors.amber
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2,
+        );
+      } else {
+        canvas.drawCircle(p, _dotRadius, paint);
+      }
+    }
+
+    // Mission destinations are known even before scouts uncover the terrain.
+    final objectiveInk = Paint()..style = PaintingStyle.stroke;
+    for (final marker in markers) {
+      final outline = Path();
+      if (marker.kind == 'hold_zone') {
+        outline.addRect(
+          Rect.fromPoints(
+            WorldCoords.worldToMap(Offset(marker.x0, marker.y0), size),
+            WorldCoords.worldToMap(Offset(marker.x1, marker.y1), size),
+          ),
+        );
+      } else {
+        final p = WorldCoords.worldToMap(Offset(marker.x, marker.y), size);
+        outline.moveTo(p.dx, p.dy - 6);
+        outline.relativeLineTo(6, 6);
+        outline.relativeLineTo(-6, 6);
+        outline.relativeLineTo(-6, -6);
+        outline.close();
+      }
+      canvas.drawPath(
+        outline,
+        objectiveInk
+          ..color = StudioColors.sunken
+          ..strokeWidth = 3.5,
+      );
+      canvas.drawPath(
+        outline,
+        objectiveInk
+          ..color = marker.optional ? StudioColors.teal : StudioColors.amber
+          ..strokeWidth = 1.7,
+      );
     }
 
     // Latest battlefield alert indicator ring.
@@ -194,11 +280,11 @@ class _MinimapPainter extends CustomPainter {
     // Camera rectangle: the visible world extent, in minimap space.
     // Project the same tilted ground plane used for battlefield clicks.
     Offset corner(Offset pixel) => WorldCoords.worldToMap(
-      WorldCoords.pixelToWorld(pixel, size, Offset(camX, camY), camHalfExtent),
+      WorldCoords.pixelToWorld(pixel, canvasSize, Offset(camX, camY), camHalfExtent),
       size,
     );
     final topLeft = corner(Offset.zero);
-    final bottomRight = corner(size.bottomRight(Offset.zero));
+    final bottomRight = corner(canvasSize.bottomRight(Offset.zero));
     final view = Rect.fromPoints(topLeft, bottomRight).intersect(Offset.zero & size);
     if (view.width > 1 && view.height > 1) {
       canvas.drawRect(
@@ -211,7 +297,7 @@ class _MinimapPainter extends CustomPainter {
     }
   }
 
-  static Color _factionColor(int alliance, bool selected) {
+  Color _factionColor(int alliance, bool selected) {
     final Color base;
     switch (alliance) {
       case 0:
@@ -225,15 +311,18 @@ class _MinimapPainter extends CustomPainter {
     }
     // Selection is a ring rather than a colour change, so a selected unit is
     // still identifiable as its faction at this size.
-    return selected ? Colors.white : base;
+    return selected ? Colors.white : liveries.colour(alliance, base);
   }
 
   @override
   bool shouldRepaint(_MinimapPainter old) =>
+      old._worn != _worn ||
       old.camX != camX ||
       old.camY != camY ||
       old.camHalfExtent != camHalfExtent ||
+      old.canvasSize != canvasSize ||
       old.units != units ||
+      old.markers != markers ||
       old.appearance != appearance ||
       old.visibility != visibility ||
       old.alert != alert ||

@@ -48,10 +48,26 @@ class PlayerSave {
   List<String> completed(String campaignId) =>
       List.unmodifiable(campaigns[campaignId] ?? const <String>[]);
 
+  Set<String> veteranFlags(String campaignId) {
+    if (completed(campaignId).isEmpty) return {};
+    final flags = extra['veterans'];
+    final list = flags is Map ? flags[campaignId] : null;
+    return list is List ? list.whereType<String>().toSet() : {};
+  }
+
+  void rememberCrews(String campaignId, Iterable<String> earned) {
+    final merged = {...veteranFlags(campaignId), ...earned}..remove('');
+    if (merged.isEmpty) return;
+    final previous = extra['veterans'];
+    extra['veterans'] = {if (previous is Map) ...previous, campaignId: merged.toList()};
+  }
+
   void setCompleted(String campaignId, Iterable<String> ids) {
     final list = ids.toSet().toList();
     if (list.isEmpty) {
       campaigns.remove(campaignId);
+      final flags = extra['veterans'];
+      if (flags is Map) flags.remove(campaignId);
     } else {
       campaigns[campaignId] = list;
     }

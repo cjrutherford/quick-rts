@@ -779,6 +779,13 @@ class WebEngineApi implements RustLibApi {
       _invoke('setSkirmishAi', [enabled]);
 
   @override
+  String crateApiGetLiveriesJson() => _call<String>('getLiveriesJson');
+
+  @override
+  String crateApiSetLivery({required int side, required String liveryJson}) =>
+      _call<String>('setLivery', [side, liveryJson]);
+
+  @override
   String crateApiGetLastAlertJson() => _call<String>('getLastAlertJson');
 
   @override

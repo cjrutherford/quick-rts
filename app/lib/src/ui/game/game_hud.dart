@@ -4,272 +4,244 @@ import '../../state/studio_controller.dart';
 import '../insignia.dart';
 import '../shared.dart';
 import 'controls_reference.dart';
+import 'livery_picker.dart';
+import 'mission_overlay.dart';
 
-/// Standalone player HUD.
-///
-/// This is the whole game-mode interface: mission name, objective, two resource
-/// counters, headcounts, pause and a way back to the editor. There is no build
-/// control, no minimap and no unit panel, because the simulation has nothing to
-/// offer there yet — see production plan Slice 4 (economy) and Slice 5
-/// (camera/orders/minimap).
+/// Keep the command strip stable while radio calls and objective details change.
 class GameHud extends StatelessWidget {
   const GameHud({required this.controller, super.key});
-
   final StudioController controller;
-
-  /// The objective, read from the loaded mission.
-  ///
-  /// This used to be a hardcoded map keyed by mission name. Two of its three
-  /// entries named missions that do not exist, which is precisely the
-  /// fabricated content the readiness plan called out -- the HUD was promising
-  /// the player objectives that were never checked.
-  String get _objectiveText {
-    final objectives = controller.objectives;
-    if (objectives.isEmpty) return 'No objective';
-    return objectives.map((o) => o.complete ? '${o.label} (done)' : o.label).join(' · ');
-  }
 
   @override
   Widget build(BuildContext context) {
-    // The loaded mission, not the editor's scenario dropdown: those can differ,
-    // and a HUD titled with the wrong mission is a lie in the one place the
-    // player looks during a fight.
-    final title = controller.missionTitle.isEmpty
-        ? controller.selectedScenario
-        : controller.missionTitle;
+    final c = controller;
+    final title = c.missionTitle.isEmpty ? c.selectedScenario : c.missionTitle;
+    final elapsed = c.missionElapsed.floor();
+    final clock =
+        '${(elapsed ~/ 60).toString().padLeft(2, '0')}:${(elapsed % 60).toString().padLeft(2, '0')}';
+    final supply = c.supply;
     return Container(
-      height: 48,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      height: 52,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: const BoxDecoration(
-        color: StudioColors.panel,
-        border: Border(bottom: BorderSide(color: StudioColors.border)),
+        gradient: LinearGradient(colors: [StudioColors.panelAlt, StudioColors.panel]),
+        border: Border(bottom: BorderSide(color: StudioColors.borderStrong)),
       ),
-      child: Row(
-        children: [
-          Insignia.citadel.image(24),
-          const SizedBox(width: 8),
-          Text(
-            title.toUpperCase(),
-            style: const TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 15,
-              fontFamily: 'PlexCondensed',
-              color: Colors.white,
-              letterSpacing: 0.8,
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          final wide = bounds.maxWidth >= 900;
+          final compact = bounds.maxWidth < 810;
+          final actions = [
+            (
+              c.missionVoice.enabled ? Icons.record_voice_over : Icons.voice_over_off,
+              c.missionVoice.enabled
+                  ? 'Mute radio and unit voices'
+                  : 'Enable voice and repeat orders',
+              c.toggleMissionVoice,
             ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: StudioColors.surfaceAlt,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: StudioColors.borderStrong),
-              ),
-              child: Text(
-                'OBJECTIVE: $_objectiveText',
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFFD1D5DB),
-                ),
-                overflow: TextOverflow.ellipsis,
-              ),
+            (
+              c.soundEnabled ? Icons.volume_up : Icons.volume_off,
+              c.soundEnabled ? 'Mute SFX' : 'Unmute SFX',
+              c.toggleSound,
             ),
-          ),
-          const SizedBox(width: 16),
-          _ResourceChip(
-            icon: Insignia.gold,
-            label: 'Gold',
-            iconColor: StudioColors.amber,
-            value: controller.playerGold,
-            background: const Color(0xFF1C1917),
-            border: const Color(0xFF78350F),
-          ),
-          const SizedBox(width: 8),
-          _ResourceChip(
-            icon: Insignia.aether,
-            label: 'Aether',
-            iconColor: StudioColors.cyan,
-            value: controller.playerAether,
-            background: const Color(0xFF0C1929),
-            border: const Color(0xFF0284C7),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: StudioColors.surface,
-              borderRadius: BorderRadius.circular(4),
-              border: Border.all(
-                color: controller.supply.remaining <= 0
-                    ? StudioColors.amber
-                    : StudioColors.border,
-              ),
-            ),
-            child: Text(
-              'SUP ${controller.supply.used}/${controller.supply.cap}',
-              style: TextStyle(
-                color: controller.supply.remaining <= 0
-                    ? StudioColors.amber
-                    : StudioColors.textPrimary,
-                fontWeight: FontWeight.bold,
-                fontSize: 10.5,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Text(
-            'Vanguard: ${controller.vanguardCount}',
-            style: const TextStyle(
-              color: StudioColors.emerald,
-              fontWeight: FontWeight.bold,
-              fontSize: 11,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            'Hostiles: ${controller.hostileCount}',
-            style: const TextStyle(
-              color: StudioColors.crimson,
-              fontWeight: FontWeight.bold,
-              fontSize: 11,
-            ),
-          ),
-          const SizedBox(width: 8),
-          IconButton(
-            tooltip: controller.missionVoice.enabled
-                ? 'Mute radio and unit voices'
-                : 'Enable voice and repeat orders',
-            onPressed: controller.toggleMissionVoice,
-            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-            padding: EdgeInsets.zero,
-            iconSize: 17,
-            color: controller.missionVoice.enabled
-                ? StudioColors.emerald
-                : StudioColors.textMuted,
-            icon: Icon(
-              controller.missionVoice.enabled
-                  ? Icons.record_voice_over
-                  : Icons.voice_over_off,
-            ),
-          ),
-          Tooltip(
-            message: controller.soundEnabled ? 'Mute SFX' : 'Unmute SFX',
-            child: InkWell(
-              onTap: controller.toggleSound,
-              borderRadius: BorderRadius.circular(4),
-              child: Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: StudioColors.surfaceAlt,
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: StudioColors.border),
-                ),
-                child: Icon(
-                  controller.soundEnabled ? Icons.volume_up : Icons.volume_off,
-                  size: 14,
-                  color: controller.soundEnabled
-                      ? StudioColors.textPrimary
-                      : StudioColors.textMuted,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Semantics(
-            button: true,
-            label: controller.isPlaying ? 'Pause simulation' : 'Resume simulation',
-            child: ElevatedButton.icon(
-              onPressed: () => controller.isPlaying
-                  ? controller.togglePlay()
-                  : controller.togglePlay(),
-              icon: Icon(
-                controller.isPlaying ? Icons.pause : Icons.play_arrow,
-                size: 14,
-                color: Colors.white,
-              ),
-              label: Text(
-                controller.isPlaying ? 'PAUSE' : 'PLAY',
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
-                ),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: controller.isPlaying
-                    ? Colors.red.shade700
-                    : const Color(0xFF047857),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Semantics(
-            button: true,
-            label: 'Open campaign briefing',
-            child: OutlinedButton.icon(
-              onPressed: () => controller.showBriefing(true),
-              icon: const Icon(
-                Icons.menu_book,
-                size: 13,
-                color: StudioColors.textPrimary,
-              ),
-              label: const Text(
-                'CAMPAIGNS',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                  color: StudioColors.textPrimary,
-                ),
-              ),
-              style: OutlinedButton.styleFrom(
-                side: const BorderSide(color: StudioColors.borderStrong),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          IconButton(
-            tooltip: 'Controls (F10)',
-            onPressed: () => showControlsReference(context, controller),
-            icon: const Icon(
+            (Icons.forum_outlined, 'Radio log', () => showRadioLog(context, c)),
+            (Icons.format_paint, 'Army skins', () => showLiveryPicker(context, c)),
+            (
               Icons.help_outline,
-              size: 18,
-              color: StudioColors.textPrimary,
+              'Controls (F10)',
+              () => showControlsReference(context, c),
             ),
-            visualDensity: VisualDensity.compact,
-          ),
-          if (!controller.isStandaloneGameBuild) ...[
-            const SizedBox(width: 8),
-            Semantics(
-              button: true,
-              label: 'Return to the Studio editor',
-              child: ElevatedButton.icon(
-                onPressed: controller.exitGameMode,
-                icon: const Icon(Icons.edit, size: 14, color: Colors.white),
-                label: const Text(
-                  'EDITOR',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
+            if (!c.isStandaloneGameBuild)
+              (Icons.edit_outlined, 'Return to the Studio editor', c.exitGameMode),
+          ];
+          return Row(
+            children: [
+              if (!compact) ...[Insignia.citadel.image(28), const SizedBox(width: 10)],
+              Expanded(
+                child: Tooltip(
+                  message: title,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title.replaceFirst(RegExp(r'^Mission \d+:\s*'), '').toUpperCase(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: 'PlexCondensed',
+                          fontSize: 16,
+                          letterSpacing: 0.8,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Text(
+                        '${c.gameStatus != 'PLAYING'
+                            ? c.gameStatus
+                            : c.isPlaying
+                            ? "LIVE"
+                            : "PAUSED"}   $clock',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 1,
+                          color: c.isPlaying ? StudioColors.teal : StudioColors.amber,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: StudioColors.violet,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+              ),
+              if (wide) ...[
+                Tooltip(
+                  message: 'Vanguard / hostiles',
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.shield_outlined,
+                        size: 15,
+                        color: StudioColors.teal,
+                      ),
+                      Text(
+                        ' ${c.vanguardCount}   ',
+                        style: const TextStyle(color: StudioColors.teal),
+                      ),
+                      const Icon(Icons.gps_fixed, size: 15, color: Color(0xffff8585)),
+                      Text(
+                        ' ${c.hostileCount}',
+                        style: const TextStyle(color: Color(0xffff8585)),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 14),
+              ],
+              if (bounds.maxWidth >= 475) ...[
+                _ResourceChip(
+                  icon: Insignia.gold,
+                  label:
+                      'Gold · Right-click a mine with Harvesters to deliver gold to a Refinery.',
+                  iconColor: StudioColors.amber,
+                  value: c.playerGold,
+                  background: const Color(0xff271f14),
+                  border: const Color(0xff54442c),
+                ),
+                const SizedBox(width: 6),
+                InkWell(
+                  onTap: c.locateAether,
+                  child: _ResourceChip(
+                    icon: Insignia.aether,
+                    label: c.units.any((u) => u.alliance == 4 && u.resourceRemaining > 0)
+                        ? 'Click to locate an Aether Rift. Build a Refinery on it for automatic extraction.'
+                        : 'Aether · No supplied rifts remain on this map.',
+                    iconColor: StudioColors.cyan,
+                    value: c.playerAether,
+                    background: const Color(0xff0c1c29),
+                    border: const Color(0xff23506b),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: 'Supply used / capacity',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.groups_outlined,
+                        size: 17,
+                        color: supply.remaining <= 0
+                            ? StudioColors.amber
+                            : StudioColors.textMuted,
+                      ),
+                      Text(
+                        ' ${supply.used}/${supply.cap}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: StudioColors.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const VerticalDivider(indent: 13, endIndent: 13, width: 22),
+              if (compact)
+                PopupMenuButton<int>(
+                  tooltip: 'Audio, controls and Studio',
+                  onSelected: (i) => actions[i].$3(),
+                  itemBuilder: (_) => [
+                    for (final (i, a) in actions.indexed)
+                      PopupMenuItem(value: i, child: Text(a.$2)),
+                  ],
+                )
+              else
+                for (final a in actions)
+                  IconButton(
+                    tooltip: a.$2,
+                    onPressed: a.$3,
+                    icon: Icon(a.$1, size: 18, color: StudioColors.textPrimary),
+                    visualDensity: VisualDensity.compact,
+                  ),
+              PopupMenuButton<double>(
+                tooltip: 'Simulation speed',
+                initialValue: c.gameSpeed,
+                onSelected: (speed) {
+                  c.gameSpeed = speed;
+                  c.notifyStateChanged();
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: .5, child: Text('0.5×   Slow')),
+                  PopupMenuItem(value: .75, child: Text('0.75×   Standard')),
+                  PopupMenuItem(value: 1.0, child: Text('1×   Fast')),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${c.gameSpeed}×',
+                        style: const TextStyle(color: StudioColors.teal, fontSize: 12),
+                      ),
+                      const Icon(
+                        Icons.arrow_drop_down,
+                        size: 16,
+                        color: StudioColors.teal,
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
-        ],
+              IconButton.filled(
+                tooltip: c.isPlaying ? 'Pause simulation' : 'Resume simulation',
+                onPressed: c.gameStatus == 'PLAYING' ? c.togglePlay : null,
+                icon: Icon(c.isPlaying ? Icons.pause : Icons.play_arrow, size: 18),
+                style: IconButton.styleFrom(
+                  backgroundColor: c.isPlaying
+                      ? StudioColors.surfaceAlt
+                      : StudioColors.teal,
+                  foregroundColor: c.isPlaying ? Colors.white : StudioColors.sunken,
+                ),
+              ),
+              if (!c.isPlaytestingCustomMission && bounds.maxWidth >= 600)
+                TextButton.icon(
+                  onPressed: () => c.showBriefing(true),
+                  icon: const Icon(Icons.menu_book, size: 16),
+                  label: const Text(
+                    'CAMPAIGNS',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                )
+              else if (!c.isPlaytestingCustomMission)
+                IconButton(
+                  tooltip: 'Open campaign briefing',
+                  onPressed: () => c.showBriefing(true),
+                  icon: const Icon(Icons.menu_book, size: 18),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -305,7 +277,9 @@ class _ResourceChip extends StatelessWidget {
         ),
         child: Row(
           children: [
-            icon.image(17),
+            icon.image(19),
+            if (icon == Insignia.aether)
+              const Icon(Icons.my_location, size: 12, color: StudioColors.cyan),
             const SizedBox(width: 4),
             Text(
               '$value',

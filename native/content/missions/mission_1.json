@@ -2,8 +2,9 @@
   "format": "RTSMISSION1",
   "id": "mission_1_siege_of_iron_pass",
   "name": "Mission 1: Siege of Iron Pass",
-  "summary": "Act I · Alpine Frontier — Hold the twin-cliff mountain pass against the first Crimson Swarm probes.",
-  "briefing": "CHAPTER 1 — IRON PASS FRONTIER\n\nCommander Vance, welcome to your first independent frontier command. Firebase Iron guards the only paved canyon pass linking the northern timberlands to the Vanguard heartland.\n\nMinutes ago, Scout Lyric spotted red-carapaced Crimson Swarm packs pouring down from the northeast alpine ridge. Two towering granite cliffs funnel them straight through the Iron Pass gorge.\n\nSecure the Iron Pass outpost, bring your Commander forward with the infantry, and keep sending reinforcements. Watch the northwest trail and the eastern flank while you hold the pass for 150 seconds.",
+  "summary": "Act I · Alpine Frontier — Rescue a cut-off patrol and cover the last truck out of Iron Pass.",
+  "briefing": "Scout Lyric counted six trucks on the pass this morning. Five made it home. The last driver is still on the radio, reading out the names of families waiting for a ride.\n\nSend three troops to the outpost and hold the pass for 150 seconds. While the garrison holds, send two to the western distress flare. The patrol can help defend the ridge.\n\nWhen the pass is secure, cross to the north signal post. Keep three there until the last truck clears. Mine early and rally replacements to the pass.",
+  "debriefing": "“Six trucks through,” Lyric reports. The last one carries a crate that hums whenever the Swarm calls. Rowan wants it taken east.",
   "player": {
     "gold": 400,
     "aether": 100
@@ -12,37 +13,173 @@
     "theme": "temperate",
     "obstacles": [],
     "elevation_paint": [
-      { "x": -0.62, "y": 0.42, "radius": 0.36, "amount": 1.65 },
-      { "x": -0.32, "y": 0.64, "radius": 0.30, "amount": 1.45 },
-      { "x": 0.42, "y": -0.22, "radius": 0.36, "amount": 1.60 },
-      { "x": 0.72, "y": -0.45, "radius": 0.32, "amount": 1.40 },
-      { "x": 0.72, "y": 0.72, "radius": 0.34, "amount": 1.15 },
-      { "x": -0.78, "y": -0.72, "radius": 0.24, "amount": 0.45 }
+      {
+        "x": -0.62,
+        "y": 0.42,
+        "radius": 0.36,
+        "amount": 1.65
+      },
+      {
+        "x": -0.32,
+        "y": 0.64,
+        "radius": 0.3,
+        "amount": 1.45
+      },
+      {
+        "x": 0.42,
+        "y": -0.22,
+        "radius": 0.36,
+        "amount": 1.6
+      },
+      {
+        "x": 0.72,
+        "y": -0.45,
+        "radius": 0.32,
+        "amount": 1.4
+      },
+      {
+        "x": 0.72,
+        "y": 0.72,
+        "radius": 0.34,
+        "amount": 1.15
+      },
+      {
+        "x": -0.78,
+        "y": -0.72,
+        "radius": 0.24,
+        "amount": 0.45
+      }
     ],
     "water_paint": [
-      { "x": -0.82, "y": 0.78, "radius": 0.20, "amount": 1.0 },
-      { "x": -0.84, "y": 0.56, "radius": 0.13, "amount": 1.0 },
-      { "x": 0.80, "y": -0.80, "radius": 0.16, "amount": 1.0 }
+      {
+        "x": -0.82,
+        "y": 0.78,
+        "radius": 0.2,
+        "amount": 1.0
+      },
+      {
+        "x": -0.84,
+        "y": 0.56,
+        "radius": 0.13,
+        "amount": 1.0
+      },
+      {
+        "x": 0.8,
+        "y": -0.8,
+        "radius": 0.16,
+        "amount": 1.0
+      }
     ]
   },
   "spawns": [
-    { "def_id": "vanguard_headquarters", "x": -0.72, "y": -0.52 },
-    { "def_id": "vanguard_refinery", "x": -0.38, "y": -0.78 },
-    { "def_id": "vanguard_commander", "x": -0.54, "y": -0.44 },
-    { "def_id": "vanguard_worker", "x": -0.56, "y": -0.68 },
-    { "def_id": "vanguard_worker", "x": -0.48, "y": -0.64 },
-    { "def_id": "vanguard_worker", "x": -0.60, "y": -0.74 },
-    { "def_id": "vanguard_infantry", "x": -0.44, "y": -0.38 },
-    { "def_id": "vanguard_infantry", "x": -0.36, "y": -0.42 },
-    { "def_id": "vanguard_infantry", "x": -0.46, "y": -0.30 },
-    { "def_id": "vanguard_infantry", "x": -0.38, "y": -0.34 },
-    { "def_id": "swarm_spawnling", "x": 0.58, "y": 0.56, "count": 5, "spread": 0.14 },
-    { "def_id": "swarm_broodling", "x": 0.72, "y": 0.68, "count": 2, "spread": 0.10 }
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.72,
+      "y": -0.52
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.539,
+      "y": -0.658
+    },
+    {
+      "def_id": "vanguard_commander",
+      "x": -0.624,
+      "y": -0.477
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.635,
+      "y": -0.605
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.592,
+      "y": -0.584
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.656,
+      "y": -0.637
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.571,
+      "y": -0.445
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.528,
+      "y": -0.467
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.582,
+      "y": -0.403
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.539,
+      "y": -0.424
+    },
+    {
+      "def_id": "swarm_spawnling",
+      "x": 0.58,
+      "y": 0.56,
+      "count": 5,
+      "spread": 0.14
+    },
+    {
+      "def_id": "swarm_broodling",
+      "x": 0.72,
+      "y": 0.68,
+      "count": 2,
+      "spread": 0.1
+    }
   ],
   "resources": [
-    { "def_id": "gold_mine", "x": -0.18, "y": -0.58, "amount": 1200 },
-    { "def_id": "gold_mine", "x": 0.22, "y": -0.62, "amount": 1200 },
-    { "def_id": "aether_rift", "x": -0.76, "y": -0.80, "amount": 400 }
+    {
+      "def_id": "gold_mine",
+      "x": -0.465,
+      "y": -0.6,
+      "amount": 24000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.22,
+      "y": -0.62,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.741,
+      "y": -0.669,
+      "amount": 4800
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.39,
+      "y": 0.68,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.6,
+      "y": -0.26,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": 0.38,
+      "y": -0.67,
+      "amount": 4800
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.85,
+      "y": 0.08,
+      "amount": 16000
+    }
   ],
   "objectives": [
     {
@@ -51,7 +188,8 @@
       "x": -0.2,
       "y": 0.1,
       "required": 3,
-      "capture_seconds": 15.0
+      "capture_seconds": 15.0,
+      "landmark": "outpost"
     },
     {
       "type": "hold_zone",
@@ -63,7 +201,42 @@
         "x1": 0.5,
         "y1": 0.35
       },
-      "seconds": 150
+      "seconds": 150,
+      "landmark": "barricade"
+    },
+    {
+      "type": "reach",
+      "label": "Optional · Rescue Pine Patrol",
+      "x": -0.73,
+      "y": 0.25,
+      "required": 2,
+      "capture_seconds": 12,
+      "operation": {
+        "optional": true,
+        "gold": 180,
+        "award": "pine_patrol",
+        "squad": "vanguard_infantry",
+        "count": 2,
+        "radio": "[Scout Lyric] Found the patrol. They have been eating pinecones in alphabetical order."
+      },
+      "landmark": "patrol"
+    },
+    {
+      "type": "reach",
+      "label": "Cover the last truck",
+      "x": 0.27,
+      "y": 0.63,
+      "required": 3,
+      "capture_seconds": 65,
+      "after": "Hold the Iron Pass",
+      "operation": {
+        "squad": "vanguard_infantry",
+        "count": 2,
+        "raid": "swarm_spawnling",
+        "interval": 22,
+        "radio": "[Convoy Lead] All trucks clear. Nobody tell dispatch about the tree."
+      },
+      "landmark": "truck"
     }
   ],
   "triggers": [
@@ -78,7 +251,13 @@
       "label": "Swarm scouts approaching from the northeast",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": 0.52, "y": 0.54, "count": 4, "spread": 0.16 }
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.52,
+            "y": 0.54,
+            "count": 4,
+            "spread": 0.16
+          }
         ]
       }
     },
@@ -88,7 +267,13 @@
       "label": "Flank attack from the northwest",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": -0.55, "y": 0.63, "count": 7, "spread": 0.14 }
+          {
+            "def_id": "swarm_spawnling",
+            "x": -0.55,
+            "y": 0.63,
+            "count": 7,
+            "spread": 0.14
+          }
         ]
       }
     },
@@ -103,8 +288,20 @@
       "label": "Broodlings advancing down the ridge",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": 0.55, "y": 0.55, "count": 5, "spread": 0.18 },
-          { "def_id": "swarm_broodling", "x": 0.65, "y": 0.65, "count": 2, "spread": 0.14 }
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.55,
+            "y": 0.55,
+            "count": 5,
+            "spread": 0.18
+          },
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.65,
+            "y": 0.65,
+            "count": 2,
+            "spread": 0.14
+          }
         ]
       }
     },
@@ -114,7 +311,13 @@
       "label": "Fast movers on the eastern flank",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_mite", "x": 0.72, "y": 0.06, "count": 8, "spread": 0.14 }
+          {
+            "def_id": "swarm_mite",
+            "x": 0.72,
+            "y": 0.06,
+            "count": 8,
+            "spread": 0.14
+          }
         ]
       }
     },
@@ -129,11 +332,34 @@
       "label": "Main assault entering Iron Pass",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": 0.50, "y": 0.60, "count": 6, "spread": 0.20 },
-          { "def_id": "swarm_broodling", "x": 0.62, "y": 0.52, "count": 3, "spread": 0.15 },
-          { "def_id": "swarm_mite", "x": 0.45, "y": 0.70, "count": 4, "spread": 0.22 }
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.5,
+            "y": 0.6,
+            "count": 6,
+            "spread": 0.2
+          },
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.62,
+            "y": 0.52,
+            "count": 3,
+            "spread": 0.15
+          },
+          {
+            "def_id": "swarm_mite",
+            "x": 0.45,
+            "y": 0.7,
+            "count": 4,
+            "spread": 0.22
+          }
         ]
       }
+    },
+    {
+      "action": "message",
+      "at_second": 140,
+      "text": "[Commander Vance] Keep the garrison in place. Once the road opens, cover the truck at the north signal post."
     },
     {
       "action": "spawn_wave",
@@ -141,7 +367,13 @@
       "label": "Swarm reserves approaching from the north",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_broodling", "x": -0.22, "y": 0.74, "count": 2, "spread": 0.14 }
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.22,
+            "y": 0.74,
+            "count": 2,
+            "spread": 0.14
+          }
         ]
       }
     },
@@ -151,10 +383,740 @@
       "label": "Eastern patrol closing on the pass",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": 0.76, "y": 0.12, "count": 5, "spread": 0.14 }
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.76,
+            "y": 0.12,
+            "count": 5,
+            "spread": 0.14
+          }
         ]
       }
     }
   ],
-  "requires": []
+  "requires": [],
+  "field_scale": 3.1,
+  "world": {
+    "recon": "The west ramp leads straight to Pine Patrol. Follow the lakeshore beyond them for gold, or cross the eastern bridge for a second gold seam and aether. Keep three troops at the pass.",
+    "size": 384,
+    "features": [
+      {
+        "kind": "road",
+        "a": [
+          -0.72,
+          -0.52
+        ],
+        "b": [
+          -0.2,
+          0.1
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.2,
+          0.1
+        ],
+        "b": [
+          -0.08,
+          0.47
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.08,
+          0.47
+        ],
+        "b": [
+          0.27,
+          0.63
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.27,
+          0.63
+        ],
+        "b": [
+          0.79,
+          0.51
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.73,
+          0.25
+        ],
+        "b": [
+          -0.2,
+          0.1
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.2,
+          0.1
+        ],
+        "b": [
+          0.35,
+          0.09
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.35,
+          0.09
+        ],
+        "b": [
+          0.41,
+          -0.61
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.57,
+          0.37
+        ],
+        "b": [
+          -0.35,
+          0.58
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ruins",
+        "a": [
+          0.15,
+          -0.21
+        ],
+        "b": [
+          0.39,
+          -0.32
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.99,
+          -0.05
+        ],
+        "b": [
+          -0.83,
+          -0.09
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.83,
+          -0.09
+        ],
+        "b": [
+          -0.65,
+          0.025
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.65,
+          0.025
+        ],
+        "b": [
+          -0.48,
+          -0.02
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.48,
+          -0.02
+        ],
+        "b": [
+          -0.4,
+          0.03
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.015,
+          0.15
+        ],
+        "b": [
+          0.17,
+          0.21
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.17,
+          0.21
+        ],
+        "b": [
+          0.36,
+          0.16
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.36,
+          0.16
+        ],
+        "b": [
+          0.54,
+          0.23
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.54,
+          0.23
+        ],
+        "b": [
+          0.72,
+          0.17
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ramp",
+        "a": [
+          0.34,
+          -0.02
+        ],
+        "b": [
+          0.34,
+          0.34
+        ],
+        "width": 0.088
+      },
+      {
+        "kind": "ramp",
+        "a": [
+          -0.62,
+          -0.14
+        ],
+        "b": [
+          -0.62,
+          0.16
+        ],
+        "width": 0.073
+      },
+      {
+        "kind": "river",
+        "a": [
+          0.79,
+          -0.88
+        ],
+        "b": [
+          0.55,
+          -0.81
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "river",
+        "a": [
+          0.55,
+          -0.81
+        ],
+        "b": [
+          0.14,
+          -0.82
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "river",
+        "a": [
+          0.14,
+          -0.82
+        ],
+        "b": [
+          0.015,
+          -0.63
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "river",
+        "a": [
+          0.015,
+          -0.63
+        ],
+        "b": [
+          0.07,
+          -0.46
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "river",
+        "a": [
+          0.07,
+          -0.46
+        ],
+        "b": [
+          -0.015,
+          -0.33
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "river",
+        "a": [
+          -0.015,
+          -0.33
+        ],
+        "b": [
+          0.03,
+          -0.19
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "bridge",
+        "a": [
+          -0.07,
+          -0.49
+        ],
+        "b": [
+          0.16,
+          -0.49
+        ],
+        "width": 0.043
+      },
+      {
+        "kind": "ford",
+        "a": [
+          -0.09,
+          -0.27
+        ],
+        "b": [
+          0.075,
+          -0.27
+        ],
+        "width": 0.052
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.72,
+          -0.52
+        ],
+        "b": [
+          -0.6,
+          -0.26
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.6,
+          -0.26
+        ],
+        "b": [
+          -0.62,
+          0.13
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.62,
+          0.13
+        ],
+        "b": [
+          -0.73,
+          0.25
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.73,
+          0.25
+        ],
+        "b": [
+          -0.61,
+          0.33
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.61,
+          0.33
+        ],
+        "b": [
+          -0.57,
+          0.59
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.57,
+          0.59
+        ],
+        "b": [
+          -0.39,
+          0.68
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.39,
+          0.68
+        ],
+        "b": [
+          -0.08,
+          0.47
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.45,
+          -0.49
+        ],
+        "b": [
+          0.16,
+          -0.49
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.16,
+          -0.49
+        ],
+        "b": [
+          0.22,
+          -0.62
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.22,
+          -0.62
+        ],
+        "b": [
+          0.41,
+          -0.61
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.41,
+          -0.61
+        ],
+        "b": [
+          0.6,
+          -0.26
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.6,
+          -0.26
+        ],
+        "b": [
+          0.8,
+          -0.11
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.8,
+          -0.11
+        ],
+        "b": [
+          0.83,
+          0.25
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.83,
+          0.25
+        ],
+        "b": [
+          0.79,
+          0.51
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.43,
+          -0.17
+        ],
+        "b": [
+          -0.23,
+          -0.27
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.23,
+          -0.27
+        ],
+        "b": [
+          0.1,
+          -0.27
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.1,
+          -0.27
+        ],
+        "b": [
+          0.22,
+          -0.43
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.22,
+          -0.43
+        ],
+        "b": [
+          0.16,
+          -0.49
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.32,
+          -0.95
+        ],
+        "b": [
+          -0.24,
+          -0.8
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.24,
+          -0.8
+        ],
+        "b": [
+          -0.29,
+          -0.64
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.29,
+          -0.64
+        ],
+        "b": [
+          -0.19,
+          -0.59
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.55,
+          -0.57
+        ],
+        "b": [
+          0.76,
+          -0.42
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.76,
+          -0.42
+        ],
+        "b": [
+          0.95,
+          -0.47
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.91,
+          -0.32
+        ],
+        "b": [
+          -0.84,
+          -0.2
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.84,
+          -0.2
+        ],
+        "b": [
+          -0.73,
+          -0.19
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.13,
+          0.86
+        ],
+        "b": [
+          0.05,
+          0.76
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "forest",
+        "a": [
+          0.05,
+          0.76
+        ],
+        "b": [
+          0.19,
+          0.82
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "forest",
+        "a": [
+          0.5,
+          0.48
+        ],
+        "b": [
+          0.42,
+          0.39
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.62,
+          0.13
+        ],
+        "b": [
+          -0.85,
+          0.08
+        ],
+        "width": 0.012
+      }
+    ],
+    "bases": [
+      {
+        "alliance": 1,
+        "home": [
+          0.79,
+          0.51
+        ],
+        "mine": [
+          0.84,
+          0.73
+        ],
+        "patrol": [
+          [
+            0.41,
+            0.23
+          ],
+          [
+            -0.2,
+            0.1
+          ],
+          [
+            -0.44,
+            -0.21
+          ],
+          [
+            0.63,
+            0.41
+          ]
+        ],
+        "interval": 40,
+        "expansion": null
+      }
+    ],
+    "stakes": {
+      "Secure the Iron Pass outpost": "The outpost radio is the only way to warn the trucks below us.",
+      "Hold the Iron Pass": "Every minute we hold buys another family a seat on the last convoy.",
+      "Optional · Rescue Pine Patrol": "Pine Patrol stayed behind to mark the safe road. We owe them a ride home.",
+      "Cover the last truck": "That truck carries the field hospital. Lose it and Greycrest loses its surgeons."
+    },
+    "reactions": {
+      "Secure the Iron Pass outpost": "[Scout Lyric] Radio's up. The trucks can hear us. They sound very glad and very far away.",
+      "Hold the Iron Pass": "[Commander Vance] The pass held. Tell every driver on that road who bought them the time.",
+      "Optional · Rescue Pine Patrol": "[Scout Lyric] Pine Patrol is aboard, all of them. They want it known they were never lost.",
+      "Cover the last truck": "[Convoy Lead] Field hospital is clear of the pass. Our surgeons send their love and a list of demands."
+    }
+  }
 }

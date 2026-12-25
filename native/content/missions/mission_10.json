@@ -1,54 +1,228 @@
 {
   "format": "RTSMISSION1",
+  "field_scale": 3.6,
   "id": "mission_10_crown_of_ashvale",
   "name": "Mission 10: Crown of Ashvale",
-  "summary": "Grand Finale · Ashvale Volcanic Caldera — Seize the molten-ringed Aether Crown and end the three-faction war.",
-  "briefing": "CHAPTER 10 — THE CROWN OF ASHVALE (GRAND FINALE)\n\nThis is the final hour of the Vanguard Chronicles. The surviving Crimson Swarm Hive-Lords in the northwest and the Obsidian Grand Conclave in the northeast have converged upon the smoldering volcanic caldera of Ashvale.\n\nMolten lava lakes ring the elevated Aether Crown at the heart of the caldera. Commit your full war treasury, seize and hold the Crown for ninety seconds, and vanquish both rival empires to forge a lasting peace.",
+  "summary": "Grand Finale · Ashvale Volcanic Caldera — Unite the surviving crews and end the six-note transmission.",
+  "briefing": "Every relay feeds the Aether Crown. From this ridge, Vance can see the reactor truck waiting at the rim. The driver has left the engine running. One last trip.\n\nHold the Crown for 90 seconds and invest 1,200 gold. Retake the two rim stations, then route the reactor through the northern couplers. Each returning crew you saved brings help at its station.\n\nBreak both armies. Bring four units back to the Crown to ground the final discharge. Keep a reserve for the last transmission.",
+  "debriefing": "Rowan turns the key. The six notes slow and fade. At Iron Pass a child counts the trucks coming over the ridge. This time there are seven.",
   "player": {
-    "gold": 1100,
+    "gold": 530,
     "aether": 450
   },
   "terrain": {
     "theme": "ashlands",
     "obstacles": [],
     "elevation_paint": [
-      { "x": 0.0, "y": 0.0, "radius": 0.40, "amount": 1.30 },
-      { "x": -0.72, "y": 0.72, "radius": 0.36, "amount": 1.60 },
-      { "x": 0.72, "y": 0.72, "radius": 0.36, "amount": 1.60 },
-      { "x": -0.74, "y": -0.72, "radius": 0.30, "amount": 0.90 },
-      { "x": 0.74, "y": -0.72, "radius": 0.30, "amount": 1.00 }
+      {
+        "x": 0.0,
+        "y": 0.0,
+        "radius": 0.4,
+        "amount": 1.3
+      },
+      {
+        "x": -0.72,
+        "y": 0.72,
+        "radius": 0.36,
+        "amount": 1.6
+      },
+      {
+        "x": 0.72,
+        "y": 0.72,
+        "radius": 0.36,
+        "amount": 1.6
+      },
+      {
+        "x": -0.74,
+        "y": -0.72,
+        "radius": 0.3,
+        "amount": 0.9
+      },
+      {
+        "x": 0.74,
+        "y": -0.72,
+        "radius": 0.3,
+        "amount": 1.0
+      }
     ],
     "water_paint": [
-      { "x": 0.0, "y": 0.72, "radius": 0.22, "amount": 1.0 },
-      { "x": -0.74, "y": 0.04, "radius": 0.19, "amount": 1.0 },
-      { "x": 0.74, "y": 0.04, "radius": 0.19, "amount": 1.0 }
+      {
+        "x": 0.0,
+        "y": 0.72,
+        "radius": 0.22,
+        "amount": 1.0
+      },
+      {
+        "x": -0.74,
+        "y": 0.04,
+        "radius": 0.19,
+        "amount": 1.0
+      },
+      {
+        "x": 0.74,
+        "y": 0.04,
+        "radius": 0.19,
+        "amount": 1.0
+      }
     ]
   },
   "spawns": [
-    { "def_id": "vanguard_headquarters", "x": -0.04, "y": -0.78 },
-    { "def_id": "vanguard_barracks", "x": -0.36, "y": -0.78 },
-    { "def_id": "vanguard_refinery", "x": 0.28, "y": -0.78 },
-    { "def_id": "vanguard_supply_depot", "x": -0.64, "y": -0.80 },
-    { "def_id": "vanguard_tower", "x": -0.28, "y": -0.50 },
-    { "def_id": "vanguard_tower", "x": 0.24, "y": -0.50 },
-    { "def_id": "vanguard_commander", "x": -0.08, "y": -0.56 },
-    { "def_id": "vanguard_paladin", "x": 0.08, "y": -0.56 },
-    { "def_id": "vanguard_tank", "x": -0.18, "y": -0.62, "count": 2, "spread": 0.09 },
-    { "def_id": "vanguard_tech_weapon", "x": 0.16, "y": -0.62, "count": 2, "spread": 0.09 },
-    { "def_id": "vanguard_infantry", "x": 0.0, "y": -0.44, "count": 5, "spread": 0.10 },
-    { "def_id": "vanguard_worker", "x": 0.14, "y": -0.72, "count": 4, "spread": 0.08 },
-    { "def_id": "swarm_hive", "x": -0.72, "y": 0.72 },
-    { "def_id": "swarm_ravager", "x": -0.54, "y": 0.56, "count": 3, "spread": 0.11 },
-    { "def_id": "swarm_broodling", "x": -0.44, "y": 0.44, "count": 4, "spread": 0.12 },
-    { "def_id": "obsidian_obelisk", "x": 0.72, "y": 0.72 },
-    { "def_id": "obsidian_colossus", "x": 0.54, "y": 0.56, "count": 2, "spread": 0.11 },
-    { "def_id": "obsidian_warden", "x": 0.44, "y": 0.44, "count": 3, "spread": 0.11 }
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.04,
+      "y": -0.78
+    },
+    {
+      "def_id": "vanguard_barracks",
+      "x": -0.36,
+      "y": -0.78
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": 0.28,
+      "y": -0.78
+    },
+    {
+      "def_id": "vanguard_supply_depot",
+      "x": -0.64,
+      "y": -0.8
+    },
+    {
+      "def_id": "vanguard_tower",
+      "x": -0.28,
+      "y": -0.5
+    },
+    {
+      "def_id": "vanguard_tower",
+      "x": 0.32,
+      "y": -0.5
+    },
+    {
+      "def_id": "vanguard_commander",
+      "x": -0.08,
+      "y": -0.56
+    },
+    {
+      "def_id": "vanguard_paladin",
+      "x": 0.08,
+      "y": -0.56
+    },
+    {
+      "def_id": "vanguard_tank",
+      "x": -0.18,
+      "y": -0.62,
+      "count": 2,
+      "spread": 0.09
+    },
+    {
+      "def_id": "vanguard_tech_weapon",
+      "x": 0.16,
+      "y": -0.62,
+      "count": 2,
+      "spread": 0.09
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": 0.0,
+      "y": -0.44,
+      "count": 5,
+      "spread": 0.1
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": 0.14,
+      "y": -0.72,
+      "count": 4,
+      "spread": 0.08
+    },
+    {
+      "def_id": "swarm_hive",
+      "x": -0.72,
+      "y": 0.72
+    },
+    {
+      "def_id": "swarm_ravager",
+      "x": -0.54,
+      "y": 0.56,
+      "count": 3,
+      "spread": 0.11
+    },
+    {
+      "def_id": "swarm_broodling",
+      "x": -0.44,
+      "y": 0.44,
+      "count": 4,
+      "spread": 0.12
+    },
+    {
+      "def_id": "obsidian_obelisk",
+      "x": 0.72,
+      "y": 0.72
+    },
+    {
+      "def_id": "obsidian_colossus",
+      "x": 0.54,
+      "y": 0.56,
+      "count": 2,
+      "spread": 0.11
+    },
+    {
+      "def_id": "obsidian_warden",
+      "x": 0.44,
+      "y": 0.44,
+      "count": 3,
+      "spread": 0.11
+    }
   ],
   "resources": [
-    { "def_id": "gold_mine", "x": 0.50, "y": -0.64, "amount": 2500 },
-    { "def_id": "gold_mine", "x": -0.50, "y": -0.54, "amount": 2200 },
-    { "def_id": "aether_rift", "x": 0.0, "y": 0.0, "amount": 800 },
-    { "def_id": "aether_rift", "x": 0.66, "y": -0.78, "amount": 500 }
+    {
+      "def_id": "gold_mine",
+      "x": 0.42,
+      "y": -0.67,
+      "amount": 24000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.5,
+      "y": -0.54,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": 0.0,
+      "y": 0.0,
+      "amount": 4800
+    },
+    {
+      "def_id": "aether_rift",
+      "x": 0.66,
+      "y": -0.78,
+      "amount": 4800
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.68,
+      "y": 0.47,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.69,
+      "y": 0.35,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.38,
+      "y": 0.24,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.43,
+      "y": 0.65,
+      "amount": 16000
+    }
   ],
   "objectives": [
     {
@@ -61,7 +235,8 @@
         "x1": 0.35,
         "y1": 0.35
       },
-      "seconds": 90.0
+      "seconds": 90.0,
+      "landmark": "crown"
     },
     {
       "type": "spend",
@@ -71,7 +246,118 @@
     {
       "type": "eliminate",
       "label": "Vanquish the Crimson Swarm & Obsidian Conclave",
-      "alliances": [1, 2]
+      "alliances": [
+        1,
+        2
+      ]
+    },
+    {
+      "type": "reach",
+      "label": "Restore the west rim",
+      "x": -0.62,
+      "y": -0.29,
+      "required": 4,
+      "capture_seconds": 100,
+      "after": "Seize and hold the Aether Crown (90s)",
+      "operation": {
+        "gold": 70,
+        "raid": "swarm_broodling",
+        "interval": 36,
+        "veteran": "pine_patrol",
+        "veteran_unit": "vanguard_infantry",
+        "veteran_radio": "[Scout Lyric] Pine Patrol on the western rim. We brought real food this time."
+      },
+      "landmark": "station"
+    },
+    {
+      "type": "reach",
+      "label": "Restart the east lift",
+      "x": 0.64,
+      "y": -0.33,
+      "required": 4,
+      "capture_seconds": 100,
+      "after": "Restore the west rim",
+      "operation": {
+        "gold": 70,
+        "raid": "obsidian_sentinel",
+        "interval": 36,
+        "veteran": "pilots",
+        "veteran_unit": "vanguard_paladin",
+        "veteran_radio": "[Convoy Lead] The ferry pilots just landed on a volcano. That counts as a promotion."
+      },
+      "landmark": "lift"
+    },
+    {
+      "type": "reach",
+      "label": "Ground the Swarm coupler",
+      "x": -0.71,
+      "y": 0.72,
+      "required": 4,
+      "capture_seconds": 100,
+      "after": "Restart the east lift",
+      "operation": {
+        "gold": 70,
+        "raid": "swarm_broodling",
+        "interval": 36,
+        "veteran": "medics",
+        "veteran_unit": "vanguard_paladin",
+        "veteran_radio": "[Chief Rowan] Greycrest medics reporting. They want you to stop getting stabbed."
+      },
+      "landmark": "coupler"
+    },
+    {
+      "type": "reach",
+      "label": "Disarm the glass coupler",
+      "x": 0.73,
+      "y": 0.72,
+      "required": 4,
+      "capture_seconds": 100,
+      "after": "Ground the Swarm coupler",
+      "operation": {
+        "gold": 70,
+        "raid": "obsidian_sentinel",
+        "interval": 36,
+        "veteran": "signals",
+        "veteran_unit": "vanguard_tank",
+        "veteran_radio": "[Scout Lyric] Spire signals team online. The Order just surrendered to a recording of its own hold music."
+      },
+      "landmark": "coupler"
+    },
+    {
+      "type": "reach",
+      "label": "Align the reactor",
+      "x": 0.34,
+      "y": 0.56,
+      "required": 4,
+      "capture_seconds": 100,
+      "after": "Disarm the glass coupler",
+      "operation": {
+        "gold": 70,
+        "raid": "swarm_broodling",
+        "interval": 36,
+        "veteran": "relay",
+        "veteran_unit": "vanguard_tank",
+        "veteran_radio": "[Commander Vance] Signal corps on the ridge. All six notes are ours."
+      },
+      "landmark": "reactor"
+    },
+    {
+      "type": "reach",
+      "label": "Silence the Crown",
+      "x": 0,
+      "y": 0,
+      "required": 4,
+      "capture_seconds": 120,
+      "after": "Align the reactor",
+      "operation": {
+        "gold": 70,
+        "raid": "obsidian_sentinel",
+        "interval": 36,
+        "veteran": "tank_crew",
+        "veteran_unit": "vanguard_tank",
+        "veteran_radio": "[Convoy Lead] Redrock armor signing off. This time, the road leads home."
+      },
+      "landmark": "crown"
     }
   ],
   "triggers": [
@@ -91,8 +377,20 @@
       "label": "Swarm Apex Surge",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": -0.55, "y": 0.58, "count": 9, "spread": 0.20 },
-          { "def_id": "swarm_ravager", "x": -0.58, "y": 0.60, "count": 4, "spread": 0.13 }
+          {
+            "def_id": "swarm_spawnling",
+            "x": -0.55,
+            "y": 0.58,
+            "count": 9,
+            "spread": 0.2
+          },
+          {
+            "def_id": "swarm_ravager",
+            "x": -0.58,
+            "y": 0.6,
+            "count": 4,
+            "spread": 0.13
+          }
         ]
       }
     },
@@ -107,8 +405,20 @@
       "label": "Obsidian Conclave Lance",
       "wave": {
         "spawns": [
-          { "def_id": "obsidian_sentinel", "x": 0.56, "y": 0.58, "count": 6, "spread": 0.16 },
-          { "def_id": "obsidian_colossus", "x": 0.60, "y": 0.62, "count": 2, "spread": 0.14 }
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.56,
+            "y": 0.58,
+            "count": 6,
+            "spread": 0.16
+          },
+          {
+            "def_id": "obsidian_colossus",
+            "x": 0.6,
+            "y": 0.62,
+            "count": 2,
+            "spread": 0.14
+          }
         ]
       }
     },
@@ -123,15 +433,583 @@
       "label": "Final Convergence",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_ravager", "x": -0.50, "y": 0.55, "count": 3, "spread": 0.16 },
-          { "def_id": "swarm_mite", "x": -0.45, "y": 0.45, "count": 9, "spread": 0.20 },
-          { "def_id": "obsidian_warden", "x": 0.50, "y": 0.55, "count": 3, "spread": 0.14 },
-          { "def_id": "obsidian_colossus", "x": 0.55, "y": 0.55, "count": 2, "spread": 0.14 }
+          {
+            "def_id": "swarm_ravager",
+            "x": -0.5,
+            "y": 0.55,
+            "count": 3,
+            "spread": 0.16
+          },
+          {
+            "def_id": "swarm_mite",
+            "x": -0.45,
+            "y": 0.45,
+            "count": 9,
+            "spread": 0.2
+          },
+          {
+            "def_id": "obsidian_warden",
+            "x": 0.5,
+            "y": 0.55,
+            "count": 3,
+            "spread": 0.14
+          },
+          {
+            "def_id": "obsidian_colossus",
+            "x": 0.55,
+            "y": 0.55,
+            "count": 2,
+            "spread": 0.14
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 145,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.4,
+            "y": 0.3,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 145,
+      "label": "Convergence shock wave",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.4,
+            "y": 0.31,
+            "count": 4,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 242,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.4,
+            "y": 0.3,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 242,
+      "label": "Convergence shock wave",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.4,
+            "y": 0.31,
+            "count": 4,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 339,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.4,
+            "y": 0.3,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 339,
+      "label": "Convergence shock wave",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.4,
+            "y": 0.31,
+            "count": 4,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 436,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.4,
+            "y": 0.3,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 436,
+      "label": "Convergence shock wave",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.4,
+            "y": 0.31,
+            "count": 4,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 528,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.4,
+            "y": 0.3,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 528,
+      "label": "Convergence shock wave",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.4,
+            "y": 0.31,
+            "count": 4,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 632,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.4,
+            "y": 0.3,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 632,
+      "label": "Convergence shock wave",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.4,
+            "y": 0.31,
+            "count": 4,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 687,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.4,
+            "y": 0.3,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 687,
+      "label": "Convergence shock wave",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.4,
+            "y": 0.31,
+            "count": 4,
+            "spread": 0.11
+          }
         ]
       }
     }
   ],
   "requires": [
     "mission_9_citadel_of_glass"
-  ]
+  ],
+  "world": {
+    "recon": "Both flanks have working mines. Scout the outer roads, secure a second gold seam, then cut the prospectors off before the final assault.",
+    "size": 512,
+    "features": [
+      {
+        "kind": "ridge",
+        "a": [
+          -0.21,
+          -0.51
+        ],
+        "b": [
+          -0.29,
+          -0.14
+        ],
+        "width": 0.041
+      },
+      {
+        "kind": "ramp",
+        "a": [
+          -0.09,
+          -0.33
+        ],
+        "b": [
+          -0.48,
+          -0.33
+        ],
+        "width": 0.088
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.04,
+          -0.78
+        ],
+        "b": [
+          -0.55,
+          -0.58
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.55,
+          -0.58
+        ],
+        "b": [
+          -0.45,
+          0.24
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.45,
+          0.24
+        ],
+        "b": [
+          -0.72,
+          0.72
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.72,
+          0.72
+        ],
+        "b": [
+          0,
+          0
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0,
+          0
+        ],
+        "b": [
+          -0.04,
+          -0.78
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.78,
+          -0.39
+        ],
+        "b": [
+          -0.91,
+          -0.21
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ruins",
+        "a": [
+          -0.2,
+          0.32
+        ],
+        "b": [
+          -0.33,
+          0.48
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.21,
+          -0.51
+        ],
+        "b": [
+          0.29,
+          -0.14
+        ],
+        "width": 0.041
+      },
+      {
+        "kind": "ramp",
+        "a": [
+          0.09,
+          -0.33
+        ],
+        "b": [
+          0.48,
+          -0.33
+        ],
+        "width": 0.088
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.04,
+          -0.78
+        ],
+        "b": [
+          0.55,
+          -0.58
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.55,
+          -0.58
+        ],
+        "b": [
+          0.45,
+          0.24
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.45,
+          0.24
+        ],
+        "b": [
+          0.72,
+          0.72
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.72,
+          0.72
+        ],
+        "b": [
+          0,
+          0
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0,
+          0
+        ],
+        "b": [
+          -0.04,
+          -0.78
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "forest",
+        "a": [
+          0.78,
+          -0.39
+        ],
+        "b": [
+          0.91,
+          -0.21
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ruins",
+        "a": [
+          0.2,
+          0.32
+        ],
+        "b": [
+          0.33,
+          0.48
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.58,
+          -0.17
+        ],
+        "b": [
+          0.61,
+          -0.17
+        ],
+        "width": 0.029
+      }
+    ],
+    "bases": [
+      {
+        "alliance": 1,
+        "home": [
+          -0.72,
+          0.72
+        ],
+        "mine": [
+          -0.88,
+          0.56
+        ],
+        "patrol": [
+          [
+            -0.44,
+            0.44
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            -0.5,
+            -0.54
+          ],
+          [
+            -0.58,
+            0.58
+          ]
+        ],
+        "interval": 22,
+        "expansion": null
+      },
+      {
+        "alliance": 2,
+        "home": [
+          0.72,
+          0.72
+        ],
+        "mine": [
+          0.88,
+          0.56
+        ],
+        "patrol": [
+          [
+            0.44,
+            0.44
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0.5,
+            -0.64
+          ],
+          [
+            0.58,
+            0.58
+          ]
+        ],
+        "interval": 22,
+        "expansion": null
+      }
+    ],
+    "stakes": {
+      "Seize and hold the Aether Crown (90s)": "The Crown is drawing power from every settlement in the valley. Hold the controls.",
+      "Commit 1200 gold to the final offensive": "Both armies are closing on us. Keep a reserve for the reactor crew.",
+      "Vanquish the Crimson Swarm & Obsidian Conclave": "Neither army will let us shut down the weapon while it can still fight.",
+      "Restore the west rim": "The broken rim is leaking charge into the western villages.",
+      "Restart the east lift": "Our engineers are stranded below the chamber. Bring them up.",
+      "Ground the Swarm coupler": "The brood feeds on the current. Ground its connection before we touch the core.",
+      "Disarm the glass coupler": "Kael wired the glass conduit to fire if we cut the main feed.",
+      "Align the reactor": "The convoy brought this reactor all the way from the coast. Match its phase to the Crown.",
+      "Silence the Crown": "The towns are going dark one by one. Shut it down while there are still lights to save."
+    },
+    "reactions": {
+      "Seize and hold the Aether Crown (90s)": "[Commander Vance] We hold the Crown. Every settlement in the valley just drew a breath.",
+      "Commit 1200 gold to the final offensive": "[Chief Rowan] Reserve is paid and standing ready. That is the last coin in the chest.",
+      "Vanquish the Crimson Swarm & Obsidian Conclave": "[Commander Vance] Both armies are broken. There is nobody left between us and the switch.",
+      "Restore the west rim": "[Chief Rowan] West rim is sealed. The villages are lit again. Leave them that way.",
+      "Restart the east lift": "[Convoy Lead] Lift is moving. Our engineers are coming up, covered in soot and complaining.",
+      "Ground the Swarm coupler": "[Brood-Seer] The song stops. For the first time, we are... quiet. Is this what you wanted for us?",
+      "Disarm the glass coupler": "[Archon Kael] You cut my wire. Then you have understood it. I wonder if you will wish you had not.",
+      "Align the reactor": "[Chief Rowan] Phase matched. All the way from the coast, over that awful bridge, for this.",
+      "Silence the Crown": "[Scout Lyric] Six notes. Five. Four... Listen. That is just the wind."
+    }
+  }
 }

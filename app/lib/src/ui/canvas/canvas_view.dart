@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -71,6 +72,7 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
   /// ratio, accounting for display density and aligned GPU readback rows.
   void _scheduleRendererResize(Size paneSize) {
     if (paneSize.width < 64 || paneSize.height < 64) return;
+    c.canvasSize = paneSize;
     final density = MediaQuery.devicePixelRatioOf(context);
     var w = paneSize.width * density;
     var h = paneSize.height * density;
@@ -82,7 +84,10 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
       h *= scale;
     }
     final targetW = ((w / 64.0).ceil() * 64).clamp(320, 1920);
-    final targetH = ((h / 8.0).ceil() * 8).clamp(240, 1200);
+    // From the aligned width, not the pane's height: the renderer frames the
+    // world from the target's shape, so the two shapes have to match.
+    final targetH = ((targetW * paneSize.height / paneSize.width / 8.0).round() * 8)
+        .clamp(240, 1240);
     if (targetW == _lastRequestedW && targetH == _lastRequestedH) return;
     _lastRequestedW = targetW;
     _lastRequestedH = targetH;
@@ -323,7 +328,13 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
     if (e is! PointerScrollEvent) return;
     if (e.scrollDelta.dx.abs() > e.scrollDelta.dy.abs()) {
       unawaited(
-        c.panCamera(2 * c.camHalfExtent * e.scrollDelta.dx / _canvasSize.width, 0),
+        c.panCamera(
+          2 *
+              WorldCoords.viewHalfExtents(c.camHalfExtent, _canvasSize).width *
+              e.scrollDelta.dx /
+              _canvasSize.width,
+          0,
+        ),
       );
       return;
     }
@@ -512,7 +523,10 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
                             child: CustomPaint(
                               size: liveSize,
                               painter: _TacticalOverlayPainter(
+                                fieldScale: c.fieldScale,
                                 units: c.units,
+                                placingRefinery:
+                                    c.pendingStructure?.defId == 'vanguard_refinery',
                                 heights: c.mapElevation,
                                 rallies: {
                                   for (final b in c.selectedProducers)
@@ -523,7 +537,8 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
                                   for (final b in c.buildings)
                                     b.entityBits: b.name.replaceFirst('Vanguard ', ''),
                                 },
-                                markers: c.isGameMode ? c.missionMarkers : const [],
+                                markers: c.pendingMarkers,
+                                world: c.isGameMode ? const {} : c.missionDraft.world,
                                 draftObjectives: c.isGameMode
                                     ? const []
                                     : c.missionDraft.objectives,
@@ -603,8 +618,15 @@ class _PlacementGhost extends StatelessWidget {
     final reason = controller.placementReason;
     // Scale footprint dynamically to match real world radius (0.08 world units)
     // at any camera zoom level.
-    final footprintPx = ((0.08 / controller.camHalfExtent) * (canvasSize.width * 0.5))
-        .clamp(12.0, 96.0);
+    final footprintPx =
+        ((0.08 /
+                    controller.fieldScale /
+                    WorldCoords.viewHalfExtents(
+                      controller.camHalfExtent,
+                      canvasSize,
+                    ).width) *
+                (canvasSize.width * 0.5))
+            .clamp(12.0, 96.0);
 
     return Positioned.fill(
       child: IgnorePointer(
@@ -625,16 +647,25 @@ class _PlacementGhost extends StatelessWidget {
             ),
             if (reason.isNotEmpty)
               Positioned(
-                left: center.dx - 90,
-                top: center.dy + footprintPx + 4,
-                width: 180,
-                child: Text(
-                  reason,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: StudioColors.crimson,
-                    fontWeight: FontWeight.bold,
+                left: (center.dx - 98).clamp(0.0, math.max(0.0, canvasSize.width - 196)),
+                top: (center.dy + footprintPx + 4).clamp(
+                  0.0,
+                  math.max(0.0, canvasSize.height - 48),
+                ),
+                width: 196,
+                child: ColoredBox(
+                  color: const Color(0xe5091018),
+                  child: Padding(
+                    padding: const EdgeInsets.all(5),
+                    child: Text(
+                      reason,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: color,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -653,10 +684,13 @@ class _PlacementGhost extends StatelessWidget {
 class _TacticalOverlayPainter extends CustomPainter {
   const _TacticalOverlayPainter({
     required this.units,
+    required this.fieldScale,
+    required this.placingRefinery,
     required this.buildingNames,
     required this.heights,
     required this.rallies,
     required this.markers,
+    required this.world,
     required this.draftObjectives,
     required this.draftTriggers,
     required this.orderPing,
@@ -666,10 +700,13 @@ class _TacticalOverlayPainter extends CustomPainter {
   });
 
   final List<UnitBridge> units;
+  final double fieldScale;
+  final bool placingRefinery;
   final Map<BigInt, String> buildingNames;
   final List<double> heights;
   final Map<BigInt, Offset> rallies;
   final List<MissionMarker> markers;
+  final Map<String, dynamic> world;
   final List<MissionObjectiveDraft> draftObjectives;
   final List<MissionTriggerDraft> draftTriggers;
   final OrderPing? orderPing;
@@ -687,12 +724,49 @@ class _TacticalOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    Offset at(List p) => _toPx((p[0] as num).toDouble(), (p[1] as num).toDouble(), size);
+    for (final f in world['features'] ?? []) {
+      final ink = Paint()
+        ..strokeWidth = 3
+        ..color = switch (f['kind']) {
+          'river' => Colors.lightBlue,
+          'forest' => Colors.green,
+          'ridge' || 'ruins' => Colors.blueGrey,
+          _ => Colors.amber,
+        };
+      canvas.drawLine(at(f['a']), at(f['b']), ink);
+    }
+    for (final b in world['bases'] ?? []) {
+      final home = at(b['home']);
+      final ink = Paint()
+        ..strokeWidth = 2
+        ..color = Colors.redAccent;
+      var prev = home;
+      for (final p in b['patrol']) {
+        canvas.drawLine(prev, at(p), ink);
+        prev = at(p);
+        canvas.drawCircle(prev, 4, ink);
+      }
+      canvas.drawLine(prev, home, ink);
+      _drawLabel(canvas, home, 'CAMP', Colors.redAccent);
+      _drawLabel(canvas, at(b['mine']), 'GOLD', StudioColors.amber);
+      if (b['expansion'] != null) {
+        _drawLabel(canvas, at(b['expansion']), 'OUTPOST', Colors.redAccent);
+      }
+    }
     // 1. Live mission objective zones & beacons
     for (final m in markers) {
       if (m.kind == 'hold_zone') {
         _drawZone(canvas, size, m.x0, m.y0, m.x1, m.y1, m.label, StudioColors.teal);
       } else if (m.kind == 'reach' || m.kind == 'escort') {
-        _drawBeacon(canvas, size, m.x, m.y, m.label, StudioColors.emerald);
+        _drawBeacon(
+          canvas,
+          size,
+          m.x,
+          m.y,
+          m.label,
+          m.optional ? StudioColors.teal : StudioColors.amber,
+        );
       }
     }
 
@@ -715,31 +789,92 @@ class _TacticalOverlayPainter extends CustomPainter {
     }
     for (final trig in draftTriggers) {
       if (trig.action == 'spawn_wave') {
-        _drawBeacon(
-          canvas,
-          size,
-          trig.x,
-          trig.y,
-          '${trig.label.isEmpty ? "Wave" : trig.label} (${trig.atSecond.round()}s)',
-          StudioColors.crimson,
-        );
+        for (final group in trig.groups) {
+          _drawBeacon(
+            canvas,
+            size,
+            group.x,
+            group.y,
+            '${trig.label.isEmpty ? "Wave" : trig.label} (${trig.atSecond.round()}s)',
+            StudioColors.crimson,
+          );
+        }
       }
     }
 
-    // 3. Unit HP bars (shown for selected or damaged combatants)
+    // Show the full role for a single selection. At strategic zoom use
+    // compact insignia, suppressing duplicates where squads overlap.
+    final single = units.where((u) => u.isSelected).take(2).length == 1;
+    final view = WorldCoords.viewHalfExtents(camHalfExtent, size);
+    final scale = size.height / (2 * view.height * fieldScale);
+    final badges = <Offset>[];
+    const roles = {
+      'vanguard_worker': ('Harvester · Repair', Icons.build),
+      'vanguard_commander': ('Commander', Icons.star),
+      'vanguard_scout': ('Recon Scout', Icons.double_arrow),
+      'vanguard_infantry': ('Infantry', Icons.keyboard_arrow_up),
+      'vanguard_tech_weapon': ('Tech Weapon', Icons.bolt),
+      'vanguard_tank': ('Ironclad Siege Tank', Icons.shield),
+      'vanguard_howitzer': ('Longbow Artillery', Icons.gps_fixed),
+      'vanguard_paladin': ('Solar Paladin', Icons.add),
+    };
     for (final u in units) {
-      if (u.alliance == 3 || u.alliance == 4) {
+      if ((u.alliance == 3 || u.alliance == 4) &&
+          !u.defId.startsWith('terrain_') &&
+          !u.defId.startsWith('obsidian_')) {
         final p = _toPx(u.x, u.y, size);
+        if (!(Offset.zero & size).inflate(40).contains(p)) continue;
+        if (u.resourceRemaining <= 0) continue;
         final aether = u.alliance == 4;
+        if (aether && placingRefinery && u.resourceRemaining > 0) {
+          _drawBeacon(
+            canvas,
+            size,
+            u.x,
+            u.y,
+            'Build Refinery here · ${u.resourceRemaining} Aether',
+            StudioColors.cyan,
+          );
+          continue;
+        }
+        if (scale < 330 && !u.isSelected) continue;
         _drawLabel(
           canvas,
           p + const Offset(8, -18),
-          aether ? 'Aether · ${u.resourceRemaining}' : 'Gold · ${u.resourceRemaining}',
+          aether
+              ? 'Aether Rift · ${u.resourceRemaining}'
+              : 'Gold · ${u.resourceRemaining}',
           aether ? StudioColors.cyan : StudioColors.amber,
         );
         continue;
       }
       if (u.maxHp <= 1) continue;
+      if (u.isSelected && u.defId == 'vanguard_worker') {
+        // Project the repair perimeter onto the same terrain as the units.
+        final ring = Path();
+        for (var i = 0; i < 48; i++) {
+          final angle = i * math.pi / 24;
+          final point = _toPx(
+            u.x + .22 / fieldScale * math.cos(angle),
+            u.y + .22 / fieldScale * math.sin(angle),
+            size,
+          );
+          if (i == 0) {
+            ring.moveTo(point.dx, point.dy);
+          } else {
+            ring.lineTo(point.dx, point.dy);
+          }
+        }
+        ring.close();
+        canvas.drawPath(ring, Paint()..color = StudioColors.teal.withValues(alpha: .04));
+        canvas.drawPath(
+          ring,
+          Paint()
+            ..color = StudioColors.teal.withValues(alpha: .46)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.2,
+        );
+      }
       final rally = rallies[u.id];
       if (rally != null) {
         final flag = _toPx(rally.dx, rally.dy, size);
@@ -766,12 +901,39 @@ class _TacticalOverlayPainter extends CustomPainter {
         );
         _drawLabel(canvas, flag + const Offset(7, -12), 'RALLY', StudioColors.amber);
       }
-      final name = buildingNames[u.id];
-      final showHealth = u.isSelected || u.hp < u.maxHp;
-      if (name == null && !showHealth) continue;
+      final role = u.alliance == 0 ? roles[u.defId] : null;
+      final selectedName = single && u.isSelected ? role?.$1 : null;
+      final name = u.defId == 'vanguard_supply_truck'
+          ? 'RELIEF CONVOY'
+          : buildingNames[u.id] ?? selectedName;
+      final showHealth =
+          u.defId == "vanguard_supply_truck" || u.isSelected || u.hp < u.maxHp;
+      final badge = role != null && scale < 535 && selectedName == null;
+      if (name == null && !showHealth && !badge) continue;
       final p = _toPx(u.x, u.y, size);
       if (p.dx < -20 || p.dx > size.width + 20 || p.dy < -20 || p.dy > size.height + 20) {
         continue;
+      }
+      if (badge && !badges.any((q) => (p - q).distanceSquared < 18 * 18)) {
+        badges.add(p);
+        final icon = role.$2;
+        final center = p + Offset(0, (scale * .023).clamp(7, 13));
+        canvas.drawCircle(center, 8, Paint()..color = const Color(0xE5091423));
+        final glyph = TextPainter(
+          text: TextSpan(
+            text: String.fromCharCode(icon.codePoint),
+            style: TextStyle(
+              fontFamily: icon.fontFamily,
+              fontSize: 13,
+              color: u.defId == 'vanguard_worker'
+                  ? StudioColors.amber
+                  : StudioColors.cyan,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        glyph.paint(canvas, center - Offset(glyph.width / 2, glyph.height / 2));
+        glyph.dispose();
       }
       if (name != null) {
         final label = TextPainter(
@@ -797,11 +959,20 @@ class _TacticalOverlayPainter extends CustomPainter {
         label.dispose();
       }
       if (!showHealth) continue;
-      const barW = 24.0;
-      const barH = 3.5;
+      final height = name != null && selectedName == null
+          ? .115
+          : u.defId.contains('commander')
+          ? .058
+          : .039;
+      final lift = (scale * height).clamp(14.0, 110.0);
+      final barW = name != null ? 52.0 : (scale * .042).clamp(22.0, 40.0);
+      final barH = u.isSelected ? 4.0 : 3.0;
       final ratio = (u.hp / u.maxHp).clamp(0.0, 1.0);
-      final bg = Rect.fromLTWH(p.dx - barW / 2, p.dy - 16, barW, barH);
-      canvas.drawRect(bg, Paint()..color = const Color(0xCC09090B));
+      final bg = Rect.fromLTWH(p.dx - barW / 2, p.dy - lift, barW, barH);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(bg.inflate(1.5), const Radius.circular(2)),
+        Paint()..color = const Color(0xED080F16),
+      );
       final fillColor = ratio > 0.5
           ? StudioColors.emerald
           : (ratio > 0.25 ? StudioColors.amber : StudioColors.crimson);
@@ -851,7 +1022,28 @@ class _TacticalOverlayPainter extends CustomPainter {
         ..strokeWidth = 1.6
         ..color = color.withValues(alpha: 0.8),
     );
-    _drawLabel(canvas, rect.topLeft + const Offset(4, 3), label, color);
+    final edge = (rect.shortestSide / 3).clamp(0.0, 14.0);
+    final corners = Paint()
+      ..color = color
+      ..strokeWidth = 3;
+    for (final corner in [
+      rect.topLeft,
+      rect.topRight,
+      rect.bottomLeft,
+      rect.bottomRight,
+    ]) {
+      canvas.drawLine(
+        corner,
+        corner + Offset(corner.dx == rect.left ? edge : -edge, 0),
+        corners,
+      );
+      canvas.drawLine(
+        corner,
+        corner + Offset(0, corner.dy == rect.top ? edge : -edge),
+        corners,
+      );
+    }
+    _drawLabel(canvas, rect.topLeft + const Offset(10, 8), label, color);
   }
 
   void _drawBeacon(
@@ -883,13 +1075,20 @@ class _TacticalOverlayPainter extends CustomPainter {
         text: text,
         style: TextStyle(
           color: color,
-          fontSize: 10,
+          fontSize: 11,
           fontWeight: FontWeight.bold,
           shadows: const [Shadow(color: Colors.black, blurRadius: 3)],
         ),
       ),
+      maxLines: 2,
+      ellipsis: '…',
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: 200);
+    final plate = Rect.fromLTWH(pos.dx - 5, pos.dy - 3, tp.width + 10, tp.height + 6);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(plate, const Radius.circular(4)),
+      Paint()..color = const Color(0xE0101821),
+    );
     tp.paint(canvas, pos);
     tp.dispose();
   }

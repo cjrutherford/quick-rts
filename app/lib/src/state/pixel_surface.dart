@@ -10,6 +10,7 @@ import 'dart:ui' as ui;
 /// dropped the reference, which leaks.
 class PixelSurface {
   ui.Image? _image;
+  bool _disposed = false;
 
   ui.Image? get image => _image;
   bool get hasImage => _image != null;
@@ -26,12 +27,17 @@ class PixelSurface {
       completer.complete,
     );
     final next = await completer.future;
+    if (_disposed) {
+      next.dispose();
+      return;
+    }
     final previous = _image;
     _image = next;
     previous?.dispose();
   }
 
   void dispose() {
+    _disposed = true;
     _image?.dispose();
     _image = null;
   }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:app/src/engine/game_engine.dart';
 import 'package:app/src/state/studio_controller.dart';
 import 'package:app/src/rust/bridge.dart/api.dart'
@@ -46,8 +47,14 @@ class CountingEngine extends GameEngine {
     return batch;
   }
 
+  Completer<Uint8List>? delayedFrame;
   @override
-  bool get rendererReady => false;
+  bool get rendererReady => delayedFrame != null;
+  @override
+  Future<Uint8List> renderFrameToBytes() {
+    renderCalls++;
+    return delayedFrame!.future;
+  }
 
   @override
   Future<void> tick() async {
@@ -261,6 +268,35 @@ class ThrowingDiagnosticsEngine extends CountingEngine {
 }
 
 void main() {
+  test('Aether locator cycles live rifts and skips exhausted nodes', () async {
+    final c = StudioController(engine: CountingEngine(), isWeb: true);
+    addTearDown(c.dispose);
+    c.units = [
+      for (final id in [3, 2, 1])
+        UnitBridge(
+          id: BigInt.from(id),
+          x: id / 10,
+          y: 0,
+          colorR: 0,
+          colorG: 1,
+          colorB: 1,
+          speed: 0,
+          isSelected: false,
+          hp: 1,
+          maxHp: 1,
+          alliance: 4,
+          goldRemaining: 0,
+          resourceType: 2,
+          resourceRemaining: id == 2 ? 0 : 100,
+          defId: 'aether_rift',
+        ),
+    ];
+    for (final expected in [.1, .3, .1]) {
+      await c.locateAether();
+      expect(c.orderPing?.x, expected);
+    }
+  });
+
   group('economy', economyTests);
 
   group('FrameSignal', () {
@@ -321,6 +357,21 @@ void main() {
         greaterThan(0),
         reason: 'the loop should be taking the idle branch',
       );
+    });
+
+    test('a slow web frame cannot freeze combat or queue duplicate readbacks', () async {
+      await controller.init();
+      engine.delayedFrame = Completer<Uint8List>();
+      controller.togglePlay();
+      await runFor(300);
+      expect(engine.renderCalls, 1);
+      expect(engine.ticks, greaterThan(5));
+      controller.togglePlay();
+      controller.invalidateScene();
+      await runFor(80);
+      engine.delayedFrame!.complete(Uint8List(0));
+      await runFor(100);
+      expect(engine.renderCalls, 2, reason: 'present the last change after pausing');
     });
 
     test('ticks and repaints the canvas while playing', () async {

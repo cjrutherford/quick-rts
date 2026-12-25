@@ -170,8 +170,8 @@ class TutorialCoach extends ChangeNotifier {
       id: 'welcome',
       title: 'Welcome, Commander',
       body:
-          'Read the objectives panel in the top-left: it says what the mission '
-          'needs. This short training covers camera, selection, orders and '
+          'The objectives in the top-left say what the mission needs. Press O '
+          'to see why each one matters, or to hide them. This short training covers camera, selection, orders and '
           'economy. Press Next to begin.',
     ),
     TutorialStep(
@@ -276,7 +276,7 @@ class TutorialCoach extends ChangeNotifier {
       body:
           'Select a Harvester and right-click a gold deposit. It keeps hauling '
           'gold to a Refinery until the deposit runs out or you give another '
-          'order. For Aether, build a Refinery on a free rift. It extracts automatically.',
+          'order. Harvesters repair nearby allies automatically. Click the Aether counter to find a rift and build a Refinery on it.',
       chips: [TutorialChip('Right-click gold', 'gather')],
       completesOn: {TutorialEvent.gather},
     ),
@@ -284,7 +284,7 @@ class TutorialCoach extends ChangeNotifier {
       id: 'build',
       title: 'Build a structure',
       body:
-          'In the right-hand rail, press a BUILD button. A ghost follows the '
+          'Choose a structure in the bottom panel. A ghost follows the '
           'cursor: left-click to place it, or press Esc to cancel.',
       chips: [
         TutorialChip('BUILD button', 'start placement'),
@@ -298,7 +298,7 @@ class TutorialCoach extends ChangeNotifier {
       title: 'Train a unit',
       body:
           'Select Headquarters to train Harvesters or a Barracks for troops. '
-          'Under Recruit Units on the right, press Train to queue a unit. '
+          'In the bottom panel, press Train to queue a unit. '
           'Check your gold, Aether and available supply.',
       chips: [
         TutorialChip('Left-click building', 'select'),
@@ -311,7 +311,7 @@ class TutorialCoach extends ChangeNotifier {
       title: 'Alerts and the minimap',
       body:
           'When something happens, press Space to jump the camera to the last '
-          'alert. Left-click the minimap in the right-hand rail to move the '
+          'alert. Left-click the minimap at the lower left to move the '
           'camera anywhere. Do either to continue (Skip step if no alert yet).',
       chips: [
         TutorialChip('Space', 'jump to last alert'),

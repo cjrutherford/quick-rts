@@ -12,86 +12,119 @@ class OutcomeOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final status = controller.gameStatus;
-    if (status != 'VICTORY' && status != 'DEFEAT') {
+    final c = controller;
+    final victory = c.gameStatus == 'VICTORY';
+    if (c.missionComplete ||
+        c.briefingVisible ||
+        (!victory && c.gameStatus != 'DEFEAT')) {
       return const SizedBox.shrink();
     }
-    final victory = status == 'VICTORY';
-    final campaign = controller.campaignMissions;
-    final currentIndex = campaign.indexWhere((m) => m.id == controller.missionId);
-    final lastMission = currentIndex >= 0 && currentIndex >= campaign.length - 1;
+    final campaign = c.campaignMissions;
+    final index = campaign.indexWhere((m) => m.id == c.missionId);
+    final lost = c.objectives.where((o) => o.convoyLost).firstOrNull;
+    final truck = lost?.detail.startsWith('Convoy destroyed') ?? false;
+    final notes = c.isPlaytestingCustomMission
+        ? c.missionDraft.world['recon'] as String? ?? ''
+        : index >= 0
+        ? campaign[index].recon
+        : '';
+    final accent = victory ? StudioColors.emerald : StudioColors.crimson;
+    final title = victory
+        ? 'Victory'
+        : lost != null
+        ? 'Convoy lost'
+        : 'Your forces fell';
+    final advice = truck
+        ? 'Move your squad ahead of the truck to intercept ambushes. Keep a gatherer nearby to repair it.'
+        : lost != null
+        ? 'Scout the route first. Keep escorts with the convoy while another squad clears the road.'
+        : notes;
 
-    return Positioned(
-      top: 20,
-      left: 40,
-      right: 40,
-      child: Center(
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          decoration: BoxDecoration(
-            color: victory ? const Color(0xEE064E3B) : const Color(0xEE7F1D1D),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: victory ? StudioColors.emerald : StudioColors.crimson,
-              width: 2,
-            ),
-            boxShadow: const [
-              BoxShadow(color: Colors.black87, blurRadius: 16, offset: Offset(0, 6)),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                victory
-                    ? (lastMission ? 'CAMPAIGN COMPLETE' : 'VICTORY - OBJECTIVES MET')
-                    : controller.objectives.any((o) => o.detail == 'convoy lost')
-                    ? 'DEFEAT - CONVOY LOST'
-                    : 'DEFEAT - ALL VANGUARD FORCES LOST!',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
-                  letterSpacing: 1.2,
-                ),
+    return Positioned.fill(
+      child: ColoredBox(
+        color: Colors.black54,
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(12),
+            child: Container(
+              width: 470,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: StudioColors.panel,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: StudioColors.borderStrong),
               ),
-              const SizedBox(height: 12),
-              Row(
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (victory) ...[
-                    _ProgressionButton(
-                      controller: controller,
-                      currentIndex: currentIndex,
-                      lastMission: lastMission,
-                    ),
-                    const SizedBox(width: 10),
-                  ],
-                  ElevatedButton.icon(
-                    onPressed: controller.retryCurrentMission,
-                    icon: const Icon(Icons.refresh, size: 16, color: Colors.white),
-                    label: Text(
-                      victory ? 'REPLAY MISSION' : 'RETRY MISSION',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: victory
-                          ? StudioColors.borderStrong
-                          : const Color(0xFFDC2626),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  Text(
+                    victory ? 'FIELD REPORT' : 'MISSION FAILED',
+                    style: TextStyle(
+                      color: accent,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.6,
+                      fontSize: 12,
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  ControlsButton(controller: controller),
+                  const SizedBox(height: 6),
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontFamily: 'PlexCondensed',
+                      fontWeight: FontWeight.bold,
+                      fontSize: 27,
+                    ),
+                  ),
+                  if (lost != null || c.missionTitle.isNotEmpty)
+                    Text(
+                      lost?.label ?? c.missionTitle,
+                      style: const TextStyle(color: StudioColors.textMuted),
+                    ),
+                  if (!victory && advice.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      advice,
+                      style: const TextStyle(
+                        color: StudioColors.textPrimary,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (victory)
+                        _ProgressionButton(
+                          controller: c,
+                          currentIndex: index,
+                          lastMission: index >= 0 && index == campaign.length - 1,
+                        ),
+                      FilledButton.icon(
+                        onPressed: c.retryCurrentMission,
+                        icon: const Icon(Icons.refresh, size: 17),
+                        label: Text(victory ? 'Replay mission' : 'Retry mission'),
+                      ),
+                      if (c.isPlaytestingCustomMission)
+                        TextButton(
+                          onPressed: c.exitGameMode,
+                          child: const Text('Return to Studio'),
+                        )
+                      else if (!victory && index >= 0)
+                        TextButton(
+                          onPressed: c.dismissCompletion,
+                          child: const Text('Campaign list'),
+                        ),
+                      ControlsButton(controller: c),
+                    ],
+                  ),
                 ],
               ),
-            ],
+            ),
           ),
         ),
       ),

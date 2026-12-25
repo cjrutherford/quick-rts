@@ -35,8 +35,11 @@ pub async fn create_renderer(width: u32, height: u32) -> anyhow::Result<()> {
 
 #[frb(sync)]
 pub fn resize_renderer(width: u32, height: u32) -> bool {
-    let lock = RENDERER.read().unwrap();
-    match lock.as_ref() {
+    // The FFI frame worker holds a read guard from submission through
+    // pixel collection. A viewport change must wait for that whole operation,
+    // or a resolve view from the game can be paired with Studio's depth target.
+    let mut lock = RENDERER.write().unwrap();
+    match lock.as_mut() {
         Some(renderer) => renderer.resize(width, height),
         None => false,
     }
@@ -316,10 +319,16 @@ pub fn load_scenario(scenario_name: String) -> bool {
         }
         "Skirmish" => {
             game.load_campaign_mission(0);
+            game.mission = None;
+            game.skirmish_ai_enabled = true;
             true
         }
         "Mining Camp" => {
             game.clear_units();
+            game.map = crate::game::Map::new();
+            game.resize_map(crate::game::MAP_SIZE);
+            game.visibility = vec![vec![2; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
+            game.skirmish_ai_enabled = false;
             game.player_gold = 200;
             game.player_aether = 0;
             game.spawn_unit(-0.5, -0.5, 0);
@@ -493,6 +502,7 @@ pub fn get_production_options(building_bits: u64) -> Vec<ProductionOption> {
     crate::content::content()
         .produces(def_id)
         .into_iter()
+        .filter(|def| !game.theater.tech.contains(&def.id.as_str()))
         .map(|d| ProductionOption {
             def_id: d.id.clone(),
             name: d.name.clone(),
@@ -567,10 +577,17 @@ pub fn get_buildings() -> Vec<BuildingState> {
         out.push(BuildingState {
             entity_bits: entity.to_bits().get(),
             def_id: building.def_id.to_string(),
-            name: table
-                .get(building.def_id)
-                .map(|d| d.name.clone())
-                .unwrap_or_else(|| building.def_id.to_string()),
+            name: {
+                let name = table
+                    .get(building.def_id)
+                    .map(|d| d.name.clone())
+                    .unwrap_or_default();
+                if let Ok(c) = game.world.get::<&crate::world::Construction>(entity) {
+                    format!("{} · {:.0}s", name, c.remaining.ceil())
+                } else {
+                    name
+                }
+            },
             queued: building
                 .queue
                 .iter()
@@ -632,7 +649,7 @@ pub fn check_structure_placement(def_id: String, x: f32, y: f32) -> Placeability
                 .to_string(),
         )
     } else {
-        (true, String::new())
+        (true, game.placement_hint(&def_id, x, y).to_string())
     };
     Placeability {
         allowed,
@@ -840,30 +857,21 @@ pub fn get_mission_list_json() -> String {
                 "name": m.name,
                 "summary": m.summary,
                 "briefing": m.briefing,
+                "debriefing": m.debriefing,
+                "recon": m.world.recon,
                 "objectives": m.objectives.iter()
                     .map(crate::missions::objective_label)
                     .collect::<Vec<String>>(),
-                "seconds": objective_seconds(m),
+                "seconds": crate::missions::objective_seconds(m),
                 "requires": m.requires.clone(),
                 "theme": m.terrain.theme.as_str(),
                 "region": m.terrain.theme.display_name(),
+                "fieldScale": m.field_scale,
+                "operations": m.objectives.iter().filter_map(|o| o.operation().map(|op| (crate::missions::objective_label(o),op))).collect::<std::collections::BTreeMap<_,_>>(),
             })
         })
         .collect();
     serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string())
-}
-
-/// Longest declared duration across a mission's objectives, so the briefing can
-/// say how long it runs without hardcoding a number in the UI.
-fn objective_seconds(m: &crate::missions::MissionFile) -> f32 {
-    use crate::missions::Objective as O;
-    m.objectives
-        .iter()
-        .map(|o| match o {
-            O::Survive { seconds, .. } | O::HoldZone { seconds, .. } => *seconds,
-            _ => 0.0,
-        })
-        .fold(0.0f32, f32::max)
 }
 
 /// Load a mission by index and report what it wants the player to do.
@@ -892,6 +900,8 @@ fn objectives_json(game: &GameState) -> Vec<serde_json::Value> {
                         "complete": p.complete,
                         "fraction": p.fraction.unwrap_or(0.0),
                         "detail": p.detail,
+                        "stakes": rt.active_file.as_ref().and_then(|m|m.world.stakes.get(&p.label)),
+                        "reaction": rt.active_file.as_ref().and_then(|m|m.world.reactions.get(&p.label)),
                     })
                 })
                 .collect()
@@ -1084,7 +1094,24 @@ pub fn set_fog_of_war(enabled: bool) {
     GAME_STATE.write().unwrap().set_fog_of_war(enabled);
 }
 
-/// Row-major 64x64 player vision grid (`0` unexplored, `1` explored, `2` active).
+/// Every livery the game ships with and what each side is wearing now:
+/// `{"book": [...], "worn": [player, swarm, obsidian]}`.
+#[frb(sync)]
+pub fn get_liveries_json() -> String {
+    GAME_STATE.read().unwrap().liveries_json()
+}
+
+/// Dress a side in a livery, built in or made up. Returns an empty string, or
+/// what was wrong with it, in which case the side keeps what it had on.
+#[frb(sync)]
+pub fn set_livery(side: u8, livery_json: String) -> String {
+    match GAME_STATE.write().unwrap().set_livery(side, &livery_json) {
+        Ok(()) => String::new(),
+        Err(e) => e,
+    }
+}
+
+/// Row-major 96x96 player vision grid (`0` unexplored, `1` explored, `2` active).
 #[frb(sync)]
 pub fn get_visibility_grid() -> Vec<u8> {
     GAME_STATE.read().unwrap().visibility_grid_bytes()

@@ -241,6 +241,11 @@ async function main() {
       ...(args.webgl2
         ? []
         : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan']),
+      // Headless Linux otherwise silently benchmarks SwiftShader even on
+      // machines with a Vulkan device. Leave the default WebGL2 probe alone.
+      ...(!args.headful && !args.webgl2 && !process.env.SPIKE_SOFTWARE_GL &&
+          process.platform === 'linux' && existsSync('/dev/dri/renderD128')
+        ? ['--use-angle=gl', '--enable-gpu'] : []),
       // Last-resort software fallback for machines with no GPU at all. Keeping it
       // behind a flag means it is opt-in, so a run on real hardware never
       // silently reports the software path's numbers.
@@ -338,6 +343,11 @@ async function main() {
       return;
     }
     pass('engine module loaded and exported its bindings');
+    const localCanvasKit = await evaluate(`performance.getEntriesByType('resource')
+      .some(r => new URL(r.name).origin === location.origin &&
+        new URL(r.name).pathname.endsWith('/canvaskit.js'))`);
+    expect(localCanvasKit, 'CanvasKit loads from the app bundle',
+      () => 'no same-origin CanvasKit script observed');
     if (args.inputOnly) return;
 
     const result = await evaluate(`(() => {
@@ -382,10 +392,14 @@ async function main() {
       pass(`mission 1 places ${result.units} units from its data`);
     }
 
-    // Derived from the engine's own constant rather than written out, so a grid
+    // Missions choose their own map size; the engine constant is the fallback.
+    // Read from the source rather than written out, so a grid
     // change cannot leave this asserting a cell count the engine no longer emits.
     // It was a literal 400 and went stale on the 20 -> 64 change.
-    const EXPECTED_CELLS = MAP_SIZE * MAP_SIZE;
+    const missionSize = JSON.parse(readFileSync(
+      join(REPO, 'native/content/missions/mission_1.json'), 'utf8',
+    )).world?.size ?? MAP_SIZE;
+    const EXPECTED_CELLS = missionSize * missionSize;
     if (result.gridCells !== EXPECTED_CELLS) {
       fail(`grid should be ${EXPECTED_CELLS} cells, got ${result.gridCells}`);
     } else {
@@ -482,20 +496,16 @@ async function main() {
       E.setPlayerGold(5000);
       E.setPlayerAether(500);
 
-      // The preview and the committed result must agree, coordinate for
-      // coordinate. Missions leave the terrain walkable, so "blocked" is proven
-      // by occupancy rather than by a painted obstacle.
-      // Preview and placement must be asked about the *same* coordinate:
-      // a tower claims a five-cell footprint, so previewing a neighbouring
-      // point and placing another would compare two different questions.
+      // Use the clearing south of the starting refinery. Preview, placement,
+      // overlap and rebuilding must exercise exactly the same footprint.
+      const site = [-0.49, -0.76];
       out.previewOpen = JSON.parse(
-        E.checkStructurePlacementJson('vanguard_tower', 0.6, -0.6));
-      out.placeOpen = E.placeStructure('vanguard_tower', 0.6, -0.6);
-
+        E.checkStructurePlacementJson('vanguard_tower', ...site));
+      out.placeOpen = E.placeStructure('vanguard_tower', ...site);
 
       // A second tower on the same footprint must be refused.
-      out.placeOverlap = E.placeStructure('vanguard_tower', 0.6, -0.6);
-      out.previewOverlap = JSON.parse(E.checkStructurePlacementJson('vanguard_tower', 0.6, -0.6));
+      out.placeOverlap = E.placeStructure('vanguard_tower', ...site);
+      out.previewOverlap = JSON.parse(E.checkStructurePlacementJson('vanguard_tower', ...site));
 
       const after = JSON.parse(E.getBuildingsJson());
       const tower = after.find(b => b.defId === 'vanguard_tower');
@@ -503,7 +513,7 @@ async function main() {
       out.demolished = tower ? E.demolishBuilding(tower.entityBits) : false;
 
       // Demolition must hand the cells back, so the spot becomes legal again.
-      out.placeAfterDemolish = E.placeStructure('vanguard_tower', 0.6, -0.6);
+      out.placeAfterDemolish = E.placeStructure('vanguard_tower', ...site);
       return out;
     })()`);
 
@@ -827,7 +837,7 @@ async function main() {
     const campaign = await evaluate(`(() => {
       const E = window.__quickRtsEngine;
       const list = JSON.parse(E.getMissionListJson());
-      const out = { count: list.length, names: list.map(m => m.name) };
+      const out = { count: list.length, names: list.map(m => m.name), recon: list[0]?.recon };
 
       // Load mission 1 and confirm its multi-objective setup includes holding the pass.
       out.loaded = JSON.parse(E.loadMission(0));
@@ -838,15 +848,20 @@ async function main() {
       // A wave announcement should surface from a trigger, consumed once.
       out.message = E.takeMissionMessage();
 
-      // Advance from the first second to just after the first wave.
+      // The enemy base trains its wave from earned gold once it is called up,
+      // so allow it up to 40s after the trigger to field and announce it.
       const before = JSON.parse(E.getUnitListJson())
         .filter(u => u.alliance === 1).length;
-      for (let i = 0; i < 60 * ${firstWave.at_second}; i++) E.updateGame();
+      out.waveMessage = '';
+      for (let s = 0; s < ${firstWave.at_second} + 40; s++) {
+        for (let i = 0; i < 60; i++) E.updateGame();
+        out.waveMessage = E.takeMissionMessage();
+        if (out.waveMessage === ${JSON.stringify(firstWave.label)}) break;
+      }
       const after = JSON.parse(E.getUnitListJson())
         .filter(u => u.alliance === 1).length;
       out.hostilesBeforeWave = before;
       out.hostilesAfterWave = after;
-      out.waveMessage = E.takeMissionMessage();
 
       // Mission 3 has a live survive timer; confirm objective fraction advances.
       E.loadMission(2);
@@ -861,6 +876,11 @@ async function main() {
       return out;
     })()`);
 
+    expect(
+      !!ironPass.world.recon && campaign.recon === ironPass.world.recon,
+      'mission briefing exposes the authored recon notes',
+      () => 'mission 1 recon notes missing or stale',
+    );
     expect(
       campaign.count >= 5,
       `the campaign exposes ${campaign.count} missions from data`,
@@ -983,6 +1003,31 @@ async function main() {
       () => `second drain returned ${diagnostics.afterDrain}`,
     );
 
+    // Naga accepts WGSL that browsers reject (derivatives inside a per-fragment
+    // branch, for one), and wgpu then draws a blank frame without saying why.
+    if (!args.webgl2) {
+      const wgsl = readFileSync(join(REPO, 'native/src/shader.wgsl'), 'utf8');
+      const errors = await evaluate(`(async () => {
+        const device = await (await navigator.gpu?.requestAdapter())?.requestDevice();
+        if (!device) return null;
+        const info = await device
+          .createShaderModule({ code: ${JSON.stringify(wgsl)} })
+          .getCompilationInfo();
+        return info.messages
+          .filter((m) => m.type === 'error')
+          .map((m) => 'shader.wgsl:' + m.lineNum + ': ' + m.message);
+      })()`);
+      if (errors === null) {
+        console.log('  warn  no WebGPU adapter; the browser shader compile was NOT checked');
+      } else {
+        expect(
+          errors.length === 0,
+          'the browser compiles shader.wgsl',
+          () => errors.join('\n        '),
+        );
+      }
+    }
+
     // --- one-renderer spike (measurement) --------------------------------
     //
     // Throwaway by design: does the Rust renderer produce a correct frame in a
@@ -1004,7 +1049,10 @@ async function main() {
           out.nativeAdapter = await Promise.race([
             navigator.gpu
               .requestAdapter()
-              .then((a) => (a ? 'adapter' : 'null adapter'))
+              .then((a) => a ? {
+                vendor: a.info?.vendor, architecture: a.info?.architecture,
+                fallback: a.info?.isFallbackAdapter ?? a.isFallbackAdapter,
+              } : 'null adapter')
               .catch((e) => 'error: ' + e),
             new Promise((r) => setTimeout(() => r('TIMED OUT after 5s'), 5000)),
           ]);
@@ -1474,8 +1522,8 @@ async function main() {
         }
         if (rb.p50Ms > THIRTY) {
           console.log(
-            '    warn  readback cannot hold 30 fps here; zero-copy has to win ' +
-              'back at least ' + (rb.p50Ms - THIRTY).toFixed(2) + ' ms',
+            '    warn  end-to-end rendering misses 30 fps by ' +
+              (rb.p50Ms - THIRTY).toFixed(2) + ' ms',
           );
         }
         console.log('');
@@ -1519,7 +1567,7 @@ async function main() {
         `the browser frame is not a flat fill (${spike.distinctColours} colours sampled)`,
         () => `only ${spike.distinctColours} distinct colours in the browser frame`,
       );
-      console.log(`  ok    the Rust renderer draws in a browser: ${spike.ms.toFixed(1)} ms/frame`);
+      console.log(`  ok    cold renderer probe completed in ${spike.ms.toFixed(1)} ms`);
     }
 
     // The zero-copy probe has to put a live canvas on top of the page, because an

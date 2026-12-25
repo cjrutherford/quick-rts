@@ -1,4 +1,4 @@
-import 'coords.dart';
+import 'dart:math' as math;
 
 /// Dart-side model of the `.rtsmap` payload produced by the Rust engine.
 ///
@@ -81,8 +81,12 @@ class MapPayload {
     }
 
     final gridLine = lines[1].trim();
-    if (gridLine.length != MapGrid.cellCount) {
-      fail('Grid must be exactly ${MapGrid.cellCount} cells; found ${gridLine.length}.');
+    final cells = gridLine.length;
+    final side = math.sqrt(cells).round();
+    if (cells != 4096 && (side * side != cells || side < 96 || side > 512)) {
+      fail(
+        'Grid must be exactly one square of 96 to 512 cells per side; found ${gridLine.length}.',
+      );
       return null;
     }
     final grid = <bool>[];
@@ -95,8 +99,8 @@ class MapPayload {
     }
 
     final elevTokens = lines[2].trim().split(',');
-    if (elevTokens.length != MapGrid.cellCount) {
-      fail('Expected ${MapGrid.cellCount} elevation values; found ${elevTokens.length}.');
+    if (elevTokens.length != cells) {
+      fail('Expected $cells elevation values; found ${elevTokens.length}.');
       return null;
     }
     final elevation = <double>[];
@@ -109,13 +113,11 @@ class MapPayload {
       elevation.add(v);
     }
 
-    var water = List<bool>.filled(MapGrid.cellCount, false);
+    var water = List<bool>.filled(cells, false);
     if (isCurrent) {
       final waterLine = lines[3].trim();
-      if (waterLine.length != MapGrid.cellCount) {
-        fail(
-          'Water must be exactly ${MapGrid.cellCount} cells; found ${waterLine.length}.',
-        );
+      if (waterLine.length != cells) {
+        fail('Water must be exactly $cells cells; found ${waterLine.length}.');
         return null;
       }
       water = <bool>[];
@@ -128,6 +130,16 @@ class MapPayload {
       }
     }
 
-    return MapPayload(grid: grid, elevation: elevation, water: water);
+    List<T> current<T>(List<T> layer) {
+      if (cells != 4096) return layer;
+      int source(int n) => (2 * n + 1) * 64 ~/ 192;
+      return List.generate(96 * 96, (i) => layer[source(i ~/ 96) * 64 + source(i % 96)]);
+    }
+
+    return MapPayload(
+      grid: current(grid),
+      elevation: current(elevation),
+      water: current(water),
+    );
   }
 }

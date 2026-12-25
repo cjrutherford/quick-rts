@@ -1,9 +1,11 @@
 {
   "format": "RTSMISSION1",
+  "field_scale": 2.5,
   "id": "mission_5_last_stand",
   "name": "Mission 5: Last Stand",
-  "summary": "Act I Finale · Cinderwall Ashlands — Hold the volcanic borderland against a combined Swarm & Obsidian pincer.",
-  "briefing": "CHAPTER 5 — CINDERWALL ASHLANDS (ACT I FINALE)\n\nShattering the Obsidian Spire sent a shockwave across the frontier. Now BOTH empires are descending upon Cinderwall—the volcanic borderland separating the Ashlands from Vanguard territory.\n\nMolten lava fissures split the north and east flanks, funneling Crimson Swarm packs and an Obsidian Warden spearhead straight onto the Cinderwall pass. Keep your factories roaring, hold the pass for two minutes, and break everything they throw at you.",
+  "summary": "Act I Finale · Cinderwall Ashlands — Trade ground for time as three civilian columns pull back.",
+  "briefing": "Cinderwall is the last working railhead. The platform is packed, the rails are hot enough to buckle, and two armies are closing on opposite sides of the pass.\n\nHold the pass for two minutes and spend 1,500 gold. Cover each civilian convoy in turn. Start at the high farm, fall back to the rail yard, then defend the evacuation quay. The next signal appears when the previous group gets clear.\n\nSurvive the final 40 seconds while the boats pull away. Crews rescued in Redrock can help at the farm.",
+  "debriefing": "The last train clears the cutting. From its rear window, Lyric sees the Swarm turn away from the refugees and follow the buried relay cable south.",
   "player": {
     "gold": 800,
     "aether": 400
@@ -12,33 +14,159 @@
     "theme": "ashlands",
     "obstacles": [],
     "elevation_paint": [
-      { "x": -0.62, "y": 0.56, "radius": 0.34, "amount": 1.45 },
-      { "x": 0.56, "y": -0.45, "radius": 0.34, "amount": 1.35 },
-      { "x": 0.72, "y": 0.66, "radius": 0.36, "amount": 1.55 },
-      { "x": -0.05, "y": 0.15, "radius": 0.24, "amount": 0.55 }
+      {
+        "x": -0.62,
+        "y": 0.56,
+        "radius": 0.34,
+        "amount": 1.45
+      },
+      {
+        "x": 0.56,
+        "y": -0.45,
+        "radius": 0.34,
+        "amount": 1.35
+      },
+      {
+        "x": 0.72,
+        "y": 0.66,
+        "radius": 0.36,
+        "amount": 1.55
+      },
+      {
+        "x": -0.05,
+        "y": 0.15,
+        "radius": 0.24,
+        "amount": 0.55
+      }
     ],
     "water_paint": [
-      { "x": -0.35, "y": 0.76, "radius": 0.17, "amount": 1.0 },
-      { "x": -0.10, "y": 0.72, "radius": 0.15, "amount": 1.0 },
-      { "x": 0.76, "y": 0.18, "radius": 0.17, "amount": 1.0 },
-      { "x": 0.74, "y": -0.08, "radius": 0.15, "amount": 1.0 }
+      {
+        "x": -0.35,
+        "y": 0.76,
+        "radius": 0.17,
+        "amount": 1.0
+      },
+      {
+        "x": -0.1,
+        "y": 0.72,
+        "radius": 0.15,
+        "amount": 1.0
+      },
+      {
+        "x": 0.76,
+        "y": 0.18,
+        "radius": 0.17,
+        "amount": 1.0
+      },
+      {
+        "x": 0.74,
+        "y": -0.08,
+        "radius": 0.15,
+        "amount": 1.0
+      }
     ]
   },
   "spawns": [
-    { "def_id": "vanguard_headquarters", "x": -0.72, "y": -0.44 },
-    { "def_id": "vanguard_barracks", "x": -0.74, "y": -0.78 },
-    { "def_id": "vanguard_refinery", "x": -0.32, "y": -0.82 },
-    { "def_id": "vanguard_tower", "x": -0.32, "y": -0.24 },
-    { "def_id": "vanguard_tank", "x": -0.48, "y": -0.28 },
-    { "def_id": "vanguard_commander", "x": -0.54, "y": -0.44 },
-    { "def_id": "vanguard_infantry", "x": -0.44, "y": -0.36, "count": 4, "spread": 0.08 },
-    { "def_id": "vanguard_worker", "x": -0.54, "y": -0.68, "count": 4, "spread": 0.08 },
-    { "def_id": "swarm_spawnling", "x": 0.56, "y": 0.58, "count": 4, "spread": 0.13 }
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.72,
+      "y": -0.44
+    },
+    {
+      "def_id": "vanguard_barracks",
+      "x": -0.74,
+      "y": -0.78
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.32,
+      "y": -0.82
+    },
+    {
+      "def_id": "vanguard_tower",
+      "x": -0.32,
+      "y": -0.24
+    },
+    {
+      "def_id": "vanguard_tank",
+      "x": -0.48,
+      "y": -0.28
+    },
+    {
+      "def_id": "vanguard_commander",
+      "x": -0.54,
+      "y": -0.44
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.44,
+      "y": -0.36,
+      "count": 4,
+      "spread": 0.08
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.54,
+      "y": -0.68,
+      "count": 4,
+      "spread": 0.08
+    },
+    {
+      "def_id": "swarm_spawnling",
+      "x": 0.56,
+      "y": 0.58,
+      "count": 4,
+      "spread": 0.13
+    },
+    {
+      "def_id": "vanguard_tower",
+      "x": -0.5,
+      "y": -0.22
+    }
   ],
   "resources": [
-    { "def_id": "gold_mine", "x": -0.15, "y": -0.25, "amount": 2000 },
-    { "def_id": "gold_mine", "x": -0.12, "y": -0.70, "amount": 1500 },
-    { "def_id": "aether_rift", "x": -0.54, "y": -0.86, "amount": 500 }
+    {
+      "def_id": "gold_mine",
+      "x": -0.18,
+      "y": -0.71,
+      "amount": 24000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.15,
+      "y": -0.25,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.54,
+      "y": -0.86,
+      "amount": 4800
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.31,
+      "y": -0.74,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.65,
+      "y": 0.51,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.49,
+      "y": 0.35,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": 0.43,
+      "y": -0.63,
+      "amount": 4800
+    }
   ],
   "objectives": [
     {
@@ -51,17 +179,98 @@
         "x1": 0.55,
         "y1": 0.4
       },
-      "seconds": 120
+      "seconds": 120,
+      "landmark": "barricade"
     },
     {
-      "type": "eliminate",
-      "label": "Destroy what follows",
-      "alliances": [1, 2]
+      "type": "survive",
+      "label": "Get the boats clear",
+      "after": "Defend the evacuation quay",
+      "seconds": 40
     },
     {
       "type": "spend",
       "label": "Commit 1500 gold to the war effort",
       "gold": 1500
+    },
+    {
+      "type": "reach",
+      "label": "Evacuate the high farm",
+      "x": 0.5,
+      "y": 0.57,
+      "required": 3,
+      "capture_seconds": 80,
+      "after": "Hold the final pass",
+      "operation": {
+        "raid": "swarm_broodling",
+        "interval": 32,
+        "gold": 350,
+        "radio": "[Convoy Lead] First families away. Fall back to the rail yard.",
+        "veteran": "tank_crew",
+        "veteran_unit": "vanguard_tank",
+        "veteran_radio": "[Convoy Lead] Remember those tanks you pulled out of Redrock? We brought ammunition this time. Mostly.",
+        "evacuation": [
+          0.22,
+          -0.17
+        ]
+      },
+      "landmark": "farm"
+    },
+    {
+      "type": "reach",
+      "label": "Cover the rail yard",
+      "x": 0.22,
+      "y": -0.17,
+      "required": 3,
+      "capture_seconds": 85,
+      "after": "Evacuate the high farm",
+      "operation": {
+        "raid": "obsidian_sentinel",
+        "interval": 35,
+        "gold": 400,
+        "squad": "vanguard_paladin",
+        "count": 2,
+        "evacuation": [
+          -0.76,
+          0.3
+        ]
+      },
+      "landmark": "rail"
+    },
+    {
+      "type": "reach",
+      "label": "Defend the evacuation quay",
+      "x": -0.76,
+      "y": 0.3,
+      "required": 3,
+      "capture_seconds": 90,
+      "after": "Cover the rail yard",
+      "operation": {
+        "raid": "swarm_broodling",
+        "interval": 31,
+        "evacuation": [
+          -0.92,
+          0.47
+        ]
+      },
+      "landmark": "dock"
+    },
+    {
+      "type": "reach",
+      "label": "Optional · Save the ferry pilots",
+      "x": -0.72,
+      "y": 0.67,
+      "required": 2,
+      "capture_seconds": 12,
+      "operation": {
+        "optional": true,
+        "gold": 300,
+        "award": "pilots",
+        "squad": "vanguard_infantry",
+        "count": 2,
+        "radio": "[Scout Lyric] Pilots aboard. One insists he is a boat. We will work with it."
+      },
+      "landmark": "pilots"
     }
   ],
   "triggers": [
@@ -76,7 +285,13 @@
       "label": "Vanguard screen",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": 0.34, "y": 0.38, "count": 6, "spread": 0.18 }
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.34,
+            "y": 0.38,
+            "count": 6,
+            "spread": 0.18
+          }
         ]
       }
     },
@@ -91,8 +306,20 @@
       "label": "Obsidian spearhead",
       "wave": {
         "spawns": [
-          { "def_id": "obsidian_sentinel", "x": 0.48, "y": 0.42, "count": 3, "spread": 0.16 },
-          { "def_id": "obsidian_warden", "x": 0.66, "y": 0.58, "count": 2, "spread": 0.12 }
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.48,
+            "y": 0.42,
+            "count": 3,
+            "spread": 0.16
+          },
+          {
+            "def_id": "obsidian_warden",
+            "x": 0.66,
+            "y": 0.58,
+            "count": 2,
+            "spread": 0.12
+          }
         ]
       }
     },
@@ -107,14 +334,312 @@
       "label": "The last wave",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": 0.36, "y": 0.52, "count": 6, "spread": 0.22 },
-          { "def_id": "swarm_broodling", "x": 0.56, "y": 0.62, "count": 3, "spread": 0.16 },
-          { "def_id": "obsidian_warden", "x": 0.62, "y": 0.48, "count": 2, "spread": 0.16 }
+          {
+            "def_id": "swarm_spawnling",
+            "x": 0.36,
+            "y": 0.52,
+            "count": 6,
+            "spread": 0.22
+          },
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.56,
+            "y": 0.62,
+            "count": 3,
+            "spread": 0.16
+          },
+          {
+            "def_id": "obsidian_warden",
+            "x": 0.62,
+            "y": 0.48,
+            "count": 2,
+            "spread": 0.16
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 158,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.62,
+            "y": 0.58,
+            "count": 6,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 230,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_warden",
+            "x": 0.39,
+            "y": 0.07,
+            "count": 4,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 306,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_ravager",
+            "x": -0.52,
+            "y": 0.51,
+            "count": 3,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 365,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_spawnling",
+            "x": -0.35,
+            "y": 0.1,
+            "count": 6,
+            "spread": 0.11
+          }
         ]
       }
     }
   ],
   "requires": [
     "mission_4_obsidian_spire"
-  ]
+  ],
+  "world": {
+    "recon": "The dock and the grain road share a narrow ramp. Post a tower there. Gatherers near a construction site speed up the work.",
+    "size": 320,
+    "features": [
+      {
+        "kind": "ridge",
+        "a": [
+          -0.54,
+          0.13
+        ],
+        "b": [
+          0.03,
+          0.22
+        ],
+        "width": 0.041
+      },
+      {
+        "kind": "ramp",
+        "a": [
+          -0.29,
+          -0.1
+        ],
+        "b": [
+          -0.29,
+          0.36
+        ],
+        "width": 0.088
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.72,
+          -0.44
+        ],
+        "b": [
+          -0.76,
+          0.3
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.76,
+          0.3
+        ],
+        "b": [
+          -0.72,
+          0.67
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.72,
+          -0.44
+        ],
+        "b": [
+          0.22,
+          -0.17
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.22,
+          -0.17
+        ],
+        "b": [
+          0.5,
+          0.57
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.5,
+          0.57
+        ],
+        "b": [
+          0.68,
+          0.73
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.22,
+          -0.17
+        ],
+        "b": [
+          0.78,
+          -0.71
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "forest",
+        "a": [
+          0.32,
+          0.04
+        ],
+        "b": [
+          0.48,
+          0.09
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ruins",
+        "a": [
+          -0.16,
+          0.5
+        ],
+        "b": [
+          0.07,
+          0.44
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ramp",
+        "a": [
+          -0.54,
+          -0.03
+        ],
+        "b": [
+          -0.53,
+          0.31
+        ],
+        "width": 0.073
+      }
+    ],
+    "bases": [
+      {
+        "alliance": 1,
+        "home": [
+          0.68,
+          0.73
+        ],
+        "mine": [
+          0.86,
+          0.65
+        ],
+        "patrol": [
+          [
+            0.5,
+            0.57
+          ],
+          [
+            0.22,
+            -0.17
+          ],
+          [
+            -0.54,
+            -0.43
+          ],
+          [
+            0.54,
+            0.58
+          ]
+        ],
+        "interval": 32,
+        "expansion": null
+      },
+      {
+        "alliance": 2,
+        "home": [
+          0.78,
+          -0.71
+        ],
+        "mine": [
+          0.87,
+          -0.48
+        ],
+        "patrol": [
+          [
+            0.22,
+            -0.17
+          ],
+          [
+            -0.76,
+            0.3
+          ],
+          [
+            0.62,
+            -0.57
+          ]
+        ],
+        "interval": 32,
+        "expansion": null
+      }
+    ],
+    "stakes": {
+      "Hold the final pass": "The archive named this pass. Every refugee on the coast is walking into a trap.",
+      "Get the boats clear": "The ferry engines are cold. Keep the quay clear until they turn over.",
+      "Commit 1500 gold to the war effort": "We need enough troops to defend the road and the waterfront at once.",
+      "Evacuate the high farm": "The families on the ridge never heard the evacuation order.",
+      "Cover the rail yard": "The last train is carrying patients who cannot walk to the boats.",
+      "Defend the evacuation quay": "The ferries have to come alongside. Keep the landing clear.",
+      "Optional · Save the ferry pilots": "Only these pilots know the channel through the submerged wrecks."
+    },
+    "reactions": {
+      "Hold the final pass": "[Commander Vance] The pass held longer than anyone had a right to ask. Fall back when you can.",
+      "Get the boats clear": "[Convoy Lead] Engines are turning over. Every boat is away from the quay.",
+      "Commit 1500 gold to the war effort": "[Chief Rowan] The war chest is empty. Best use it was ever put to.",
+      "Evacuate the high farm": "[Scout Lyric] High farm is empty. They brought the goats. I was not going to argue with the goats.",
+      "Cover the rail yard": "[Convoy Lead] Hospital train is rolling. Sixty-one patients, sixty-one accounted for.",
+      "Defend the evacuation quay": "[Commander Vance] Quay secured. The last ferry goes when the last family is aboard. Not before.",
+      "Optional · Save the ferry pilots": "[Convoy Lead] Pilots aboard. They took one look at the channel and asked who moved the wrecks."
+    }
+  }
 }

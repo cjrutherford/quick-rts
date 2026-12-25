@@ -26,7 +26,7 @@ class WorldCoords {
 
   /// Applies the camera tilt to a world point.
   ///
-  /// Mirrors the shear in `Renderer::tilt_matrix`:
+  /// Mirrors the rotation in `Renderer::tilt_matrix`:
   ///
   /// ```text
   /// screen_y = world_y * cos(t) + world_z * sin(t)
@@ -38,9 +38,23 @@ class WorldCoords {
     return Offset(world.dx, world.dy * _tiltCos + z * _tiltSin);
   }
 
+  /// Half the visible extent across and up the canvas, in view units.
+  ///
+  /// A view keeps the area of the `2 * halfExtent` square whatever its shape, so
+  /// a wide window shows more to the sides instead of stretching the picture.
+  /// Mirrors `view_half_extents` in `native/src/renderer.rs`; if the two drift,
+  /// every click lands beside the thing it was aimed at.
+  static Size viewHalfExtents(double halfExtent, Size canvas) {
+    final aspect = canvas.width / canvas.height;
+    if (!aspect.isFinite || aspect <= 0) return Size(halfExtent, halfExtent);
+    if (aspect < 1) return Size(halfExtent, halfExtent / aspect);
+    final root = math.sqrt(aspect);
+    return Size(halfExtent * root, halfExtent / root);
+  }
+
   /// Maps canvas pixel coordinates to world space.
   ///
-  /// [halfExtent] is half the visible world width; [camera] is its centre.
+  /// [halfExtent] is the camera's zoom (see [viewHalfExtents]); [camera] is its centre.
   ///
   /// The tilt is inverted assuming ground level (`z = 0`), because a click does
   /// not carry a height. Picking is done by the engine in world space, so the
@@ -53,11 +67,12 @@ class WorldCoords {
   ) {
     final ndcX = (pixel.dx / canvas.width) * 2.0 - 1.0;
     final ndcY = 1.0 - (pixel.dy / canvas.height) * 2.0;
-    // The shear compresses world y by cos(t) inside a square box, so the view
-    // spans halfExtent / cos(t) of world y -- the ground receding. Inverting it
+    // The tilt foreshortens world y by cos(t), so the view spans
+    // height / cos(t) of world y -- the ground receding. Inverting it
     // for hit-testing puts the click back on the ground plane it was aimed at.
-    final worldY = ndcY * halfExtent / _tiltCos;
-    return Offset(camera.dx + ndcX * halfExtent, camera.dy + worldY);
+    final view = viewHalfExtents(halfExtent, canvas);
+    final worldY = ndcY * view.height / _tiltCos;
+    return Offset(camera.dx + ndcX * view.width, camera.dy + worldY);
   }
 
   /// Maps world coordinates to canvas pixel space.
@@ -73,17 +88,18 @@ class WorldCoords {
     double z = 0.0,
   }) {
     final tilted = tilt(world, z: z);
-    final ndcX = (tilted.dx - camera.dx) / halfExtent;
+    final view = viewHalfExtents(halfExtent, canvas);
+    final ndcX = (tilted.dx - camera.dx) / view.width;
     // The camera centre has to be tilted too, or an off-centre view drifts: the
     // round-trip test caught exactly that.
-    final ndcY = (tilted.dy - camera.dy * _tiltCos) / halfExtent;
+    final ndcY = (tilted.dy - camera.dy * _tiltCos) / view.height;
     final px = (ndcX + 1.0) * 0.5 * canvas.width;
     final py = (1.0 - ndcY) * 0.5 * canvas.height;
     return Offset(px, py);
   }
 
   // Keep in sync with TERRAIN_Z_SCALE in the native renderer.
-  static const terrainScale = 0.13;
+  static const terrainScale = 0.20;
 
   static int _cell(double value) =>
       ((value + 1) * MapGrid.size / 2).floor().clamp(0, MapGrid.size - 1);
@@ -98,7 +114,7 @@ class WorldCoords {
   static Offset terrainPoint(Offset flat, List<double> heights) {
     if (heights.length != MapGrid.cellCount) return flat;
     final x = _cell(flat.dx);
-    const step = 2 / MapGrid.size;
+    final step = 2 / MapGrid.size;
     var best = flat.dy;
     var error = double.infinity;
     for (var row = 0; row < MapGrid.size; row++) {
@@ -144,14 +160,9 @@ class WorldCoords {
 class MapGrid {
   const MapGrid._();
 
-  /// Mirrors `MAP_SIZE` in `native/src/game.rs`. Keep the two in step: the
-  /// minimap, the editor canvas and the Rust bridge all index the same cells,
-  /// and a mismatch transposes or truncates the map rather than failing loudly.
-  ///
-  /// 64, not 20. At 20 a single cell was a fifth of the map's width, so the
-  /// terrain read as large flat colour fields.
-  static const int size = 64;
-  static const int cellCount = size * size;
+  /// The active simulation owns the grid resolution. Legacy maps default to 96.
+  static int size = 96;
+  static int get cellCount => size * size;
 
   /// Flat index for grid column [x] and row [y].
   static int indexOf(int x, int y) => y * size + x;

@@ -15,6 +15,8 @@ class AudioCue {
     this.kind, {
     this.alliance = 0,
     this.heavy = false,
+    this.pan = 0,
+    this.gain = 1,
     this.voice = '',
     this.unit = '',
   });
@@ -22,6 +24,8 @@ class AudioCue {
   final String kind;
   final int alliance;
   final bool heavy;
+  final double pan;
+  final double gain;
   final String voice;
   final String unit;
 
@@ -42,6 +46,8 @@ class AudioCue {
             kind,
             alliance: (item['alliance'] as num?)?.toInt() ?? 0,
             heavy: item['heavy'] == true,
+            pan: item['pan'] is num ? (item['pan'] as num).toDouble().clamp(-1, 1) : 0,
+            gain: item['gain'] is num ? (item['gain'] as num).toDouble().clamp(0, 1) : 1,
             voice: item['voice']?.toString() ?? '',
             unit: item['unit']?.toString() ?? '',
           ),
@@ -70,6 +76,32 @@ class RtsSoundEngine {
   double _volume;
   final Map<String, int> _lastPlayedMs = <String, int>{};
 
+  String? _weather;
+  int _nextGust = 0;
+  int _gust = 0;
+  final _clock = Stopwatch()..start();
+
+  void beginMission(String theme) {
+    _weather = switch (theme) {
+      'frost' || 'obsidian' => 'wind_high',
+      'ashlands' || 'badlands' => 'wind_low',
+      _ => 'wind_soft',
+    };
+    _gust = 0;
+    _nextGust = _clock.elapsedMilliseconds + 3200;
+    playEvent('deploy');
+  }
+
+  /// Sparse, alternating gusts leave room for orders and radio dialogue.
+  void battlefieldUpdate() {
+    final weather = _weather;
+    final now = _clock.elapsedMilliseconds;
+    if (weather == null || now < _nextGust) return;
+    _nextGust = now + 8700 + (_gust * 1379) % 4700;
+    playEvent(weather, pan: _gust.isEven ? -0.32 : 0.32);
+    _gust++;
+  }
+
   double get volume => _volume;
   set volume(double value) => _volume = value.clamp(0.0, 1.0);
 
@@ -80,20 +112,33 @@ class RtsSoundEngine {
   void playCues(Iterable<AudioCue> cues) {
     if (!enabled || _volume <= 0.001) return;
     for (final cue in cues) {
-      playEvent(cue.kind, alliance: cue.alliance, heavy: cue.heavy, voice: cue.voice);
+      playEvent(
+        cue.kind,
+        alliance: cue.alliance,
+        heavy: cue.heavy,
+        voice: cue.voice,
+        pan: cue.pan,
+        gain: cue.gain,
+      );
     }
   }
 
   /// Plays a single synthesized RTS cue with per-category rate limiting so
   /// large battles stay punchy instead of clipping.
-  void playEvent(String kind, {int alliance = 0, bool heavy = false, String voice = ''}) {
+  void playEvent(
+    String kind, {
+    int alliance = 0,
+    bool heavy = false,
+    String voice = '',
+    double pan = 0,
+    double gain = 1,
+  }) {
     if (!enabled || _volume <= 0.001) return;
 
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final throttleKey = kind == 'weapon_fire'
+    if (gain < 0.045) return;
+    final now = _clock.elapsedMilliseconds;
+    final throttleKey = kind == 'weapon_fire' || kind == 'unit_death'
         ? '$kind:$alliance:${heavy ? 1 : 0}'
-        : kind == 'unit_death'
-        ? '$kind:${heavy ? 1 : 0}'
         : kind;
     final minGapMs = switch (kind) {
       'weapon_fire' => 85,
@@ -114,7 +159,9 @@ class RtsSoundEngine {
     }
     _lastPlayedMs[throttleKey] = now;
 
-    backend.playCue(kind, alliance, heavy, _volume, voice);
+    final combat = kind == 'weapon_fire' || kind == 'unit_death';
+    final mix = combat ? (heavy ? 0.64 : 0.52) : 1.0;
+    backend.playCue(kind, alliance, heavy, _volume * gain * mix, voice, pan);
   }
 
   void dispose() {

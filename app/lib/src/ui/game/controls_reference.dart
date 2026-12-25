@@ -41,6 +41,11 @@ const List<ControlGroup> controlGroups = [
     ControlEntry(['Mouse wheel'], 'Zoom at cursor'),
     ControlEntry(['Shift', 'Z'], 'Zoom out', bound: LogicalKeyboardKey.keyZ),
     ControlEntry(['F5'], 'Toggle whole-map view', bound: LogicalKeyboardKey.f5),
+    ControlEntry(
+      ['O'],
+      'Objectives: list, reasons, hidden',
+      bound: LogicalKeyboardKey.keyO,
+    ),
     ControlEntry(['F4'], 'Centre camera', bound: LogicalKeyboardKey.f4),
     ControlEntry(['Space'], 'Jump to last alert', bound: LogicalKeyboardKey.space),
   ]),
@@ -55,6 +60,10 @@ const List<ControlGroup> controlGroups = [
     ControlEntry(['Right-click ground'], 'Move'),
     ControlEntry(['Right-click enemy'], 'Attack'),
     ControlEntry(['Right-click gold'], 'Harvester repeats trips to a Refinery'),
+    ControlEntry([
+      'Harvester',
+    ], 'Automatically repairs nearby friendly units and buildings'),
+    ControlEntry(['Aether counter'], 'Click to cycle through remaining rifts'),
     ControlEntry(['Build Refinery'], 'Place on an Aether Rift to extract automatically'),
     ControlEntry(['Supply Depot'], 'Build to increase supply by 10'),
     ControlEntry([
@@ -74,7 +83,7 @@ const List<ControlGroup> controlGroups = [
     ControlEntry(['1-9', '1-9'], 'Double-tap: select and centre camera on group'),
   ]),
   ControlGroup('Economy & building', [
-    ControlEntry(['BUILD button'], 'Start placing a structure (right-hand rail)'),
+    ControlEntry(['BUILD button'], 'Start placing a structure (bottom panel)'),
     ControlEntry(['Left-click'], 'Place the structure'),
     ControlEntry(['Esc'], 'Cancel placement', bound: LogicalKeyboardKey.escape),
     ControlEntry(['Click building'], 'Show its Train buttons'),
@@ -92,7 +101,9 @@ const List<ControlGroup> controlGroups = [
       'Open this controls list',
       bound: LogicalKeyboardKey.f10,
     ),
-    ControlEntry(['Objectives panel'], 'Top-left: what the mission needs'),
+    ControlEntry([
+      'Objectives panel',
+    ], 'Click the crosshair beside an order to locate it'),
     ControlEntry(['Gold / Aether / SUP'], 'Top bar: resources and supply'),
   ]),
 ];

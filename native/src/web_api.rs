@@ -236,10 +236,16 @@ pub fn load_scenario(scenario_name: String) -> bool {
         }
         "Skirmish" => {
             game.load_campaign_mission(0);
+            game.mission = None;
+            game.skirmish_ai_enabled = true;
             true
         }
         "Mining Camp" => {
             game.clear_units();
+            game.map = crate::game::Map::new();
+            game.resize_map(crate::game::MAP_SIZE);
+            game.visibility = vec![vec![2; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
+            game.skirmish_ai_enabled = false;
             game.player_gold = 200;
             game.player_aether = 0;
             game.spawn_unit(-0.5, -0.5, 0);
@@ -551,46 +557,38 @@ pub async fn spike_bench(frames: u32, width: u32, height: u32, mode: u32) -> Str
     let mut game = crate::game::GameState::new();
     game.load_campaign_mission(0);
 
-    // Excluded from the numbers: this is where shaders compile.
+    // Keep warmup and prior probes out of the timing. A software adapter
+    // can otherwise have dozens of submissions queued before a single map.
     for _ in 0..5 {
-        if readback {
-            renderer.capture_async(&game).await;
-        } else {
-            renderer.render_and_wait(&game);
-        }
+        renderer.render_and_wait(&game);
+    }
+    if !renderer.drain_benchmark().await {
+        return r#"{"error":"warmup did not finish"}"#.into();
     }
 
     let mut timings: Vec<f64> = Vec::with_capacity(frames as usize);
-    if amortised {
-        // The browser cannot block on the GPU -- `Maintain::Wait` panics there --
-        // so a per-frame "wait" would measure command submission and report a
-        // frame rate in the tens of thousands, which is fiction.
-        //
-        // So submit the whole batch back to back and read one frame at the end.
-        // The final map cannot complete until every queued draw has retired, so
-        // dividing the total by the frame count gives the true amortised cost of
-        // a completed frame, with one copy and one map amortised over the batch.
-        let started = now_seconds();
-        for _ in 0..frames {
-            renderer.render_and_wait(&game);
-        }
-        if renderer.capture_async(&game).await.is_empty() {
-            return "{\"error\":\"the drain frame read back no pixels\"}".to_string();
-        }
-        let per_frame = (now_seconds() - started) * 1000.0 / frames as f64;
-        timings.push(per_frame);
-    } else {
-        for _ in 0..frames {
+    const BATCH: u32 = 5;
+    for first in (0..frames).step_by(BATCH as usize) {
+        let count = (frames - first).min(BATCH);
+        let batch_start = now_seconds();
+        for _ in 0..count {
             let started = now_seconds();
             if readback {
-                let pixels = renderer.capture_async(&game).await;
-                if pixels.is_empty() {
-                    return "{\"error\":\"a frame read back no pixels\"}".to_string();
+                if renderer.capture_async(&game).await.is_empty() {
+                    return r#"{"error":"a frame read back no pixels"}"#.into();
                 }
             } else {
                 renderer.render_and_wait(&game);
             }
-            timings.push((now_seconds() - started) * 1000.0);
+            if !amortised {
+                timings.push((now_seconds() - started) * 1000.0);
+            }
+        }
+        if !readback && !renderer.drain_benchmark().await {
+            return r#"{"error":"draw batch did not finish"}"#.into();
+        }
+        if amortised {
+            timings.push((now_seconds() - batch_start) * 1000.0 / count as f64);
         }
     }
     drop(renderer);
@@ -621,7 +619,7 @@ pub async fn spike_bench(frames: u32, width: u32, height: u32, mode: u32) -> Str
         },
         width,
         height,
-        timings.len(),
+        frames,
         total / timings.len() as f64,
         p50,
         pick(0.95),
@@ -1194,6 +1192,7 @@ pub fn get_production_options_json(building_bits: String) -> String {
     let options: Vec<_> = crate::content::content()
         .produces(def_id)
         .into_iter()
+        .filter(|def| !game.theater.tech.contains(&def.id.as_str()))
         .map(|d| {
             serde_json::json!({
                 "defId": d.id,
@@ -1305,7 +1304,7 @@ pub fn check_structure_placement_json(def_id: String, x: f32, y: f32) -> String 
                 .to_string(),
         )
     } else {
-        (true, String::new())
+        (true, game.placement_hint(&def_id, x, y).to_string())
     };
     serde_json::json!({
         "allowed": allowed,
@@ -1497,17 +1496,17 @@ pub fn get_mission_list_json() -> String {
                 "name": m.name,
                 "summary": m.summary,
                 "briefing": m.briefing,
+                "debriefing": m.debriefing,
+                "recon": m.world.recon,
                 "objectives": m.objectives.iter()
                     .map(crate::missions::objective_label)
                     .collect::<Vec<String>>(),
                 "requires": m.requires.clone(),
                 "theme": m.terrain.theme.as_str(),
                 "region": m.terrain.theme.display_name(),
-                "seconds": m.objectives.iter().map(|o| match o {
-                    crate::missions::Objective::Survive { seconds, .. }
-                    | crate::missions::Objective::HoldZone { seconds, .. } => *seconds,
-                    _ => 0.0,
-                }).fold(0.0f32, f32::max),
+                "fieldScale": m.field_scale,
+                "operations": m.objectives.iter().filter_map(|o| o.operation().map(|op| (crate::missions::objective_label(o),op))).collect::<std::collections::BTreeMap<_,_>>(),
+                "seconds": crate::missions::objective_seconds(m),
             })
         })
         .collect();
@@ -1526,6 +1525,8 @@ fn objectives_json(game: &GameState) -> Vec<serde_json::Value> {
                         "complete": p.complete,
                         "fraction": p.fraction.unwrap_or(0.0),
                         "detail": p.detail,
+                        "stakes": rt.active_file.as_ref().and_then(|m|m.world.stakes.get(&p.label)),
+                        "reaction": rt.active_file.as_ref().and_then(|m|m.world.reactions.get(&p.label)),
                     })
                 })
                 .collect()
@@ -1702,6 +1703,19 @@ pub fn drain_audio_events_json() -> String {
 #[wasm_bindgen(js_name = setFogOfWar)]
 pub fn set_fog_of_war(enabled: bool) {
     GAME_STATE.write().unwrap().set_fog_of_war(enabled);
+}
+
+#[wasm_bindgen(js_name = getLiveriesJson)]
+pub fn get_liveries_json() -> String {
+    GAME_STATE.read().unwrap().liveries_json()
+}
+
+#[wasm_bindgen(js_name = setLivery)]
+pub fn set_livery(side: u8, livery_json: String) -> String {
+    match GAME_STATE.write().unwrap().set_livery(side, &livery_json) {
+        Ok(()) => String::new(),
+        Err(e) => e,
+    }
 }
 
 #[wasm_bindgen(js_name = getVisibilityGrid)]

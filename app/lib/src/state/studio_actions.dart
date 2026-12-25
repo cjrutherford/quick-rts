@@ -12,6 +12,7 @@ extension StudioCommands on StudioController {
   }
 
   void togglePlay() {
+    if (isGameMode && (briefingVisible || gameStatus != 'PLAYING')) return;
     isPlaying = !isPlaying;
     if (isPlaying) {
       _sceneDirty = true;
@@ -62,10 +63,12 @@ extension StudioCommands on StudioController {
     if (isPlaytestingCustomMission && _prePlaytestSceneSnapshot != null) {
       final snap = _prePlaytestSceneSnapshot!;
       _prePlaytestSceneSnapshot = null;
+      _playtestDocument = null;
+      gameStatus = _lastAudioGameStatus = 'PLAYING';
       isPlaytestingCustomMission = false;
       objectives = const [];
-      missionMessage = null;
-      engine.loadScene(snap);
+      radio.clear();
+      if (engine.loadScene(snap)) fieldScale = engine.loadedSceneScale;
       invalidateScene(map: true);
       log('Returned to Studio editor (restored pre-playtest battlefield).');
       notifyStateChanged();
@@ -78,11 +81,11 @@ extension StudioCommands on StudioController {
 
   /// Zoom a loaded map opens on.
   ///
-  /// Calibrated for a large-scale RTS battlefield: at 4.2x zoom roughly a
+  /// Calibrated for a large-scale RTS battlefield: at the default zoom roughly a
   /// quarter of the map's width (~6% of its total area) fills the viewport so
   /// bases have spacious courtyards and players naturally scroll across valleys,
   /// lakes, and forests to scout expansions and enemy strongholds.
-  static const double missionFramingZoom = 4.2;
+  double get missionFramingZoom => 3.15 * (1 + fieldScale) / 2;
 
   /// Point the camera at the player's own force at a zoom where it reads.
   ///
@@ -103,6 +106,7 @@ extension StudioCommands on StudioController {
       return false;
     }
     missionVoice.stop();
+    fieldScale = 1;
     selectedScenario = scenario;
     gameStatus = 'PLAYING';
     controlGroups.clear();
@@ -124,6 +128,7 @@ extension StudioCommands on StudioController {
   Future<void> _refreshNow() async {
     units = await engine.unitList();
     mapGrid = await engine.mapGrid();
+    if (mapGrid.isNotEmpty) MapGrid.size = math.sqrt(mapGrid.length).round();
     mapElevation = await engine.mapElevation();
     playerGold = await engine.playerGold();
     playerAether = await engine.playerAether();
@@ -275,6 +280,7 @@ extension StudioCommands on StudioController {
     final current = engine.saveScene();
     final previous = _undoStack.removeLast();
     if (!engine.loadScene(previous)) return false;
+    fieldScale = engine.loadedSceneScale;
     if (current.isNotEmpty) _redoStack.add(current);
     invalidateScene(map: true);
     await _refreshNow();
@@ -288,6 +294,7 @@ extension StudioCommands on StudioController {
     final current = engine.saveScene();
     final next = _redoStack.removeLast();
     if (!engine.loadScene(next)) return false;
+    fieldScale = engine.loadedSceneScale;
     if (current.isNotEmpty) _undoStack.add(current);
     invalidateScene(map: true);
     await _refreshNow();
@@ -380,7 +387,9 @@ extension StudioCommands on StudioController {
     final structure = pendingStructure;
     if (structure == null) return;
     final result = await engine.checkPlacement(structure.defId, x, y);
-    if (pendingStructure != structure) return; // cancelled or changed while awaiting
+    if (pendingStructure != structure) {
+      return; // cancelled or changed while awaiting
+    }
     placementAllowed = result.allowed;
     placementReason = result.reason;
     notifyStateChanged();
@@ -401,10 +410,12 @@ extension StudioCommands on StudioController {
     }
 
     final paid = '${structure.costGold}g';
-    pendingStructure = null;
+    if (structure.defId != 'vanguard_wall' || playerGold < 2 * structure.costGold) {
+      pendingStructure = null;
+    }
     placementAllowed = false;
     placementReason = '';
-    log('Built ${structure.name} for $paid.');
+    log('Placed ${structure.name} for $paid.');
     tutorial.observe(TutorialEvent.placeStructure);
     _statusStale = true;
     _sceneDirty = true;
@@ -691,7 +702,7 @@ extension StudioCommands on StudioController {
       missionVoice.stop();
       isPlaying = false;
       objectives = const [];
-      missionMessage = null;
+      radio.clear();
     }
     notifyStateChanged();
   }
@@ -749,28 +760,44 @@ extension StudioCommands on StudioController {
       if (index < 0 || index >= missions.length) {
         throw StateError('no mission at index $index');
       }
-      await engine.loadMission(index);
+      final flags = project.save.veteranFlags(project.activeCampaignId);
+      if (missions[index].hasReturningCrew(flags)) {
+        final doc =
+            jsonDecode(await engine.missionDocumentJson(index)) as Map<String, dynamic>;
+        missions[index].applyVeterans(doc, flags);
+        final reply = jsonDecode(await engine.playtestMissionJson(jsonEncode(doc)));
+        if (reply['ok'] != true) throw StateError(reply['error'].toString());
+      } else {
+        await engine.loadMission(index);
+      }
     } catch (e) {
       log('Mission ${index + 1} failed to load: $e');
       notifyStateChanged();
       return;
     }
+    _missionCache = missions;
+    fieldScale = missions[index].fieldScale;
     missionTitle = missions[index].name;
     missionId = missions[index].id;
     objectives = await engine.objectives();
     missionComplete = false;
     gameStatus = _lastAudioGameStatus = 'PLAYING';
+    _missionTicks = 0;
+    sound.beginMission(missions[index].theme);
     missionVoice.start(objectives);
+    _openMission();
     missionMarkers = await _fetchMissionMarkers();
     units = await engine.unitList();
     playerGold = await engine.playerGold();
     playerAether = await engine.playerAether();
     supply = await engine.supplyState();
     buildings = await engine.buildings();
+    mapGrid = await engine.mapGrid();
+    if (mapGrid.isNotEmpty) MapGrid.size = math.sqrt(mapGrid.length).round();
+    mapElevation = await engine.mapElevation();
     mapAppearance = _fetchAppearance();
     await _refreshProductionOptions();
     orderPing = null;
-    missionMessage = null;
     briefingVisible = false;
     isGameMode = true;
     isPlaying = true;
@@ -806,7 +833,7 @@ extension StudioCommands on StudioController {
     controlGroups.clear();
     lastAlert = null;
     objectives = const [];
-    missionMessage = null;
+    radio.clear();
     missionId = '';
     missionTitle = '';
     briefingVisible = true;
@@ -837,8 +864,13 @@ extension StudioCommands on StudioController {
 
   /// Record a victory: mark the mission done and put the summary up.
   void onMissionVictory() {
-    if (missionId.isNotEmpty && !project.campaignCompleted.contains(missionId)) {
-      project.campaignCompleted = [...project.campaignCompleted, missionId];
+    if (!isPlaytestingCustomMission && missionId.isNotEmpty) {
+      final mission = _missionCache.where((m) => m.id == missionId).firstOrNull;
+      project.campaignCompleted = {...project.campaignCompleted, missionId}.toList();
+      project.save.rememberCrews(project.activeCampaignId, [
+        for (final o in objectives)
+          if (o.complete) mission?.operations[o.label]?['award'] as String? ?? '',
+      ]);
       project.persistCampaign();
     }
     missionComplete = true;
@@ -861,7 +893,8 @@ extension StudioCommands on StudioController {
       showBriefing(true);
       return;
     }
-    await startMission(_missionCache.indexOf(next.first));
+    nextBriefingId = next.first.id;
+    showBriefing(true);
   }
 
   void dismissCompletion() {
@@ -873,7 +906,8 @@ extension StudioCommands on StudioController {
   Future<void> retryCurrentMission() async {
     missionComplete = false;
     if (isPlaytestingCustomMission) {
-      await playtestCurrentMission(captureSnapshot: false);
+      final original = _playtestDocument;
+      if (original != null) await _launchPlaytest(original);
       return;
     }
     final idx = _missionCache.indexWhere((m) => m.id == missionId);
@@ -990,6 +1024,9 @@ extension StudioCommands on StudioController {
   /// Exports the live battlefield + [missionDraft] as a validated `RTSMISSION1`
   /// map. Returns `(missionMap, null)` on success or `(null, error)` on failure.
   Future<(Map<String, dynamic>?, String?)> exportCurrentMission() async {
+    for (final objective in missionDraft.objectives) {
+      if (objective.labelError != null) return (null, objective.labelError);
+    }
     final raw = await engine.exportCurrentMissionJson(missionDraft.toMetaJson());
     final reply = jsonDecode(raw) as Map<String, dynamic>;
     if (reply['ok'] != true) {
@@ -1002,14 +1039,32 @@ extension StudioCommands on StudioController {
   }
 
   /// Instant 1-click playtest of the currently authored battlefield + story.
-  Future<String?> playtestCurrentMission({bool captureSnapshot = true}) async {
+  Future<String?> playtestCurrentMission() async {
     final (doc, err) = await exportCurrentMission();
     if (err != null || doc == null) return err ?? 'Export failed';
 
-    if (captureSnapshot) {
-      _prePlaytestSceneSnapshot = engine.saveScene();
+    if (previewVeterans) {
+      for (final objective in doc['objectives'] as List) {
+        final op = objective['operation'];
+        if (op is Map && (op['veteran'] as String? ?? '').isNotEmpty) {
+          op['veteran_present'] = true;
+        }
+      }
     }
-    final raw = await engine.playtestMissionJson(jsonEncode(doc));
+    final snapshot = engine.saveScene();
+    final document = jsonEncode(doc);
+    final error = await _launchPlaytest(document);
+    if (error == null) {
+      _prePlaytestSceneSnapshot = snapshot;
+      _playtestDocument = document;
+    }
+    return error;
+  }
+
+  // Retrying must never export casualties and spent resources as starting state.
+  Future<String?> _launchPlaytest(String document) async {
+    final doc = jsonDecode(document) as Map<String, dynamic>;
+    final raw = await engine.playtestMissionJson(document);
     final reply = jsonDecode(raw) as Map<String, dynamic>;
     if (reply['ok'] != true) {
       final playErr = reply['error']?.toString() ?? 'Could not start playtest';
@@ -1018,17 +1073,25 @@ extension StudioCommands on StudioController {
     }
 
     missionId = doc['id'] as String? ?? missionDraft.id;
+    fieldScale = (doc['field_scale'] as num?)?.toDouble() ?? 1.0;
     missionTitle = doc['name'] as String? ?? missionDraft.name;
     objectives = await engine.objectives();
     missionComplete = false;
     gameStatus = _lastAudioGameStatus = 'PLAYING';
+    _missionTicks = 0;
+    sound.beginMission(doc['terrain']?['theme'] as String? ?? 'temperate');
     missionVoice.start(objectives);
+    _openMission();
     missionMarkers = await _fetchMissionMarkers();
-    missionMessage = null;
     briefingVisible = false;
+    controlGroups.clear();
+    lastAlert = null;
+    orderPing = null;
     isPlaytestingCustomMission = true;
     isGameMode = true;
     isPlaying = true;
+    engine.setSkirmishAi(false);
+    updateFogOfWar(true);
     await _frameLoadedBattlefield();
     invalidateScene(map: true);
     await _refreshNow();
@@ -1040,7 +1103,13 @@ extension StudioCommands on StudioController {
   /// Loads any `RTSMISSION1` document into the Studio editor (paused) and fills
   /// [missionDraft] so the author can visually modify its map, units, and story.
   Future<String?> loadMissionIntoEditor(Map<String, dynamic> doc) async {
-    final raw = await engine.playtestMissionJson(jsonEncode(doc));
+    // Terrain strokes and camp previews are editable overlays. Baking them into
+    // the source scene here would duplicate them on the next playtest.
+    final source = {
+      ...doc,
+      if (doc['world'] is Map) 'world': {'size': doc['world']['size'] ?? 96},
+    };
+    final raw = await engine.playtestMissionJson(jsonEncode(source));
     final reply = jsonDecode(raw) as Map<String, dynamic>;
     if (reply['ok'] != true) {
       final err = reply['error']?.toString() ?? 'Could not load mission';
@@ -1048,6 +1117,7 @@ extension StudioCommands on StudioController {
       return err;
     }
     missionDraft = MissionDraft.fromMissionDocument(doc);
+    fieldScale = missionDraft.fieldScale;
     isPlaytestingCustomMission = false;
     missionVoice.stop();
     isGameMode = false;
@@ -1068,6 +1138,34 @@ extension StudioCommands on StudioController {
     if (raw.isEmpty) return 'Mission not found.';
     final doc = jsonDecode(raw) as Map<String, dynamic>;
     return loadMissionIntoEditor(doc);
+  }
+
+  /// Copy the full catalogue before committing anything to the project.
+  Future<String?> copyCampaignChapters() async {
+    final draft = campaignDraft;
+    final source = activeCampaignMeta;
+    if (draft.missions.isNotEmpty) return 'The draft already has chapters.';
+    final chapters = <Map<String, dynamic>>[];
+    try {
+      for (var i = 0; i < source.missionCount; i++) {
+        final raw = await engine.missionDocumentJson(i);
+        if (raw.isEmpty) return 'Chapter ${i + 1} is unavailable.';
+        chapters.add(jsonDecode(raw) as Map<String, dynamic>);
+      }
+    } on FormatException {
+      return 'Could not read chapter ${chapters.length + 1}.';
+    }
+    if (source != activeCampaignMeta ||
+        draft != campaignDraft ||
+        draft.missions.isNotEmpty) {
+      return 'The campaign changed while copying. Try again.';
+    }
+    draft.missions.addAll(chapters);
+    final saved = await project.saveCampaignDraft(draft);
+    notifyStateChanged();
+    return !saved && project.isSupported
+        ? 'Chapters copied in memory. Could not save the project.'
+        : null;
   }
 
   /// Saves (or updates by ID) the current battlefield + story into the

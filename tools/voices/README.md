@@ -1,21 +1,29 @@
 # Quick RTS field voices
 
-The bundled MP3 files are synthetic performances of Quick RTS campaign and
-unit text. The clips use the [Piper LibriTTS-R medium model](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/libritts_r/medium).
-Its [model card](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/libritts_r/medium/MODEL_CARD)
-credits [LibriTTS-R](https://www.openslr.org/141/) by Yuma Koizumi and colleagues
-([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The original
-speech dataset and model weights are not distributed with the game. The
-renderer assigns speakers by role and applies speech synthesis, pitch changes,
-filtering, compression and loudness normalization.
+Campaign and unit lines are rendered offline using [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)
+and the [Kokoro ONNX v1.0 files](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0).
+Only the resulting MP3 performances are bundled. The game does not download
+models or send dialogue to a speech service. Custom lines without a matching
+clip use the platform speech fallback when available.
 
-To regenerate, install piper-tts and FFmpeg, then download the model and its
-matching .onnx.json sidecar into the same directory. Run from the repo root.
+Dispatch uses Heart. Each named character and unit role has a voice assignment
+in [the renderer](render.py). Vance and Lyric retain their voices when receiving
+orders. Unit replies use faster delivery and a narrower radio band. Dispatch
+and story transmissions keep more high frequencies. All voices pass through
+compression and loudness normalization.
+
+## Regeneration
+
+Install FFmpeg and Dart. Download `kokoro-v1.0.onnx` and `voices-v1.0.bin` from
+the linked release into the same directory outside the project. From the repo
+root, run the following commands with Python 3.12.
 
 ```sh
-python3 tools/voices/render.py /path/to/en_US-libritts_r-medium.onnx
+python3.12 -m venv /tmp/quick-rts-voices
+/tmp/quick-rts-voices/bin/pip install kokoro-onnx==0.6.1
+/tmp/quick-rts-voices/bin/python tools/voices/render.py /path/to/model-directory
 ```
 
-The script caches audio by line, speaker and pitch. If you change the filters,
-move the existing voices directory aside before rendering. The client loads
-one clip at a time and uses system speech for custom lines.
+The script caches clips by voice, line, delivery and filters. It regenerates
+the Dart lookup table after synthesis completes. When retiring a cast, remove
+only the old generated MP3s no longer referenced by the table.

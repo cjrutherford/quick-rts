@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/studio_controller.dart';
 import '../game/controls_reference.dart';
+import '../game/livery_picker.dart';
 import '../insignia.dart';
 import '../shared.dart';
 
@@ -115,6 +116,11 @@ class EditorToolbar extends StatelessWidget {
             icon: controller.soundEnabled ? Icons.volume_up : Icons.volume_off,
             label: controller.soundEnabled ? 'Mute audio' : 'Unmute audio',
             onPressed: controller.toggleSound,
+          ),
+          _IconButton(
+            icon: Icons.format_paint,
+            label: 'Army skins',
+            onPressed: () => showLiveryPicker(context, controller),
           ),
           ControlsButton(controller: controller),
         ],

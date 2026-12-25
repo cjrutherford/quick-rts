@@ -288,222 +288,63 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     queue.submit(std::iter::once(encoder.finish()));
 }
 
-/// Visual surface material style for procedural atlas generation.
+/// Surface treatment for one atlas cell.
 ///
-/// All styles emit neutral grayscale texels (`r == g == b`) so faction colors
-/// tint cleanly without muddying hue, while giving Vanguard armor, Swarm chitin,
-/// Obsidian crystals, industrial structures, and mineral deposits unmistakable
-/// tactile texture.
-#[derive(Clone, Copy)]
+/// Every style is neutral grey (`r == g == b`), because the shader multiplies it by
+/// a faction colour, and every style is *calm*. A model is at most a hundred
+/// pixels across in play: panel lines, rivets and vents at that size are not
+/// detail, they are noise that hides the silhouette. Shape comes from the model
+/// and the lighting; a skin only stops a face looking like plastic.
+#[derive(Clone, Copy, PartialEq)]
 enum MaterialStyle {
-    ArmorPlate,
-    Industrial,
+    /// Painted metal: a soft bevel and one panel seam.
+    Plate,
+    /// Overlapping soft plates.
     Chitin,
+    /// Two-value facets with a bright edge.
     Crystal,
-    MineralRock,
+    Rock,
     Foliage,
 }
 
 /// Per-kind shading rules for one atlas cell.
 struct Skin {
-    base: u8,
-    contrast: u8,
-    seam: u8,
-    rim: u8,
+    base: f32,
     style: MaterialStyle,
+    /// Carries a stripe of team colour. Scenery and ore do not.
+    accent: bool,
     blank: bool,
 }
 
 impl Skin {
     /// Per-kind parameters, in `MeshKind::all()` order (quad excluded -- the quad
     /// is terrain, rings and dots, none of which are skinned).
-    fn for_index(kind: usize) -> Self {
+    fn for_index(index: usize) -> Self {
+        use crate::meshes::MeshKind::*;
         use MaterialStyle::*;
-        match kind {
-            0 => Skin {
-                base: 0,
-                contrast: 0,
-                seam: 0,
-                rim: 0,
-                style: ArmorPlate,
-                blank: true,
-            },
-            1 => Skin {
-                base: 206,
-                contrast: 74,
-                seam: 54,
-                rim: 46,
-                style: Industrial,
-                blank: false,
-            }, // worker
-            2 => Skin {
-                base: 202,
-                contrast: 82,
-                seam: 58,
-                rim: 54,
-                style: ArmorPlate,
-                blank: false,
-            }, // infantry
-            3 => Skin {
-                base: 186,
-                contrast: 78,
-                seam: 62,
-                rim: 48,
-                style: ArmorPlate,
-                blank: false,
-            }, // tank
-            4 => Skin {
-                base: 224,
-                contrast: 82,
-                seam: 54,
-                rim: 64,
-                style: ArmorPlate,
-                blank: false,
-            }, // commander
-            5 => Skin {
-                base: 190,
-                contrast: 70,
-                seam: 52,
-                rim: 44,
-                style: Industrial,
-                blank: false,
-            }, // convoy
-            6 => Skin {
-                base: 178,
-                contrast: 68,
-                seam: 48,
-                rim: 56,
-                style: MineralRock,
-                blank: false,
-            }, // resource node
-            7 => Skin {
-                base: 178,
-                contrast: 66,
-                seam: 52,
-                rim: 40,
-                style: Industrial,
-                blank: false,
-            }, // supply depot
-            8 => Skin {
-                base: 196,
-                contrast: 80,
-                seam: 60,
-                rim: 52,
-                style: ArmorPlate,
-                blank: false,
-            }, // headquarters
-            9 => Skin {
-                base: 188,
-                contrast: 78,
-                seam: 58,
-                rim: 46,
-                style: Industrial,
-                blank: false,
-            }, // refinery
-            10 => Skin {
-                base: 188,
-                contrast: 76,
-                seam: 58,
-                rim: 46,
-                style: ArmorPlate,
-                blank: false,
-            }, // barracks
-            11 => Skin {
-                base: 202,
-                contrast: 82,
-                seam: 64,
-                rim: 56,
-                style: ArmorPlate,
-                blank: false,
-            }, // tower
-            12 => Skin {
-                base: 176,
-                contrast: 88,
-                seam: 60,
-                rim: 54,
-                style: Chitin,
-                blank: false,
-            }, // swarm
-            13 => Skin {
-                base: 216,
-                contrast: 74,
-                seam: 48,
-                rim: 68,
-                style: Crystal,
-                blank: false,
-            }, // aether rift
-            14 => Skin {
-                base: 182,
-                contrast: 74,
-                seam: 56,
-                rim: 44,
-                style: Industrial,
-                blank: false,
-            }, // structure
-            15 => Skin {
-                base: 170,
-                contrast: 92,
-                seam: 64,
-                rim: 58,
-                style: Chitin,
-                blank: false,
-            }, // swarm ravager
-            16 => Skin {
-                base: 164,
-                contrast: 90,
-                seam: 62,
-                rim: 50,
-                style: Chitin,
-                blank: false,
-            }, // swarm hive
-            17 => Skin {
-                base: 210,
-                contrast: 78,
-                seam: 54,
-                rim: 66,
-                style: Crystal,
-                blank: false,
-            }, // obsidian construct
-            18 => Skin {
-                base: 200,
-                contrast: 84,
-                seam: 58,
-                rim: 64,
-                style: Crystal,
-                blank: false,
-            }, // obsidian monolith
-            19 => Skin {
-                base: 196,
-                contrast: 84,
-                seam: 58,
-                rim: 66,
-                style: Crystal,
-                blank: false,
-            }, // obsidian colossus
-            20 => Skin {
-                base: 186,
-                contrast: 84,
-                seam: 54,
-                rim: 48,
-                style: Foliage,
-                blank: false,
-            }, // pine tree
-            21 => Skin {
-                base: 168,
-                contrast: 78,
-                seam: 58,
-                rim: 44,
-                style: MineralRock,
-                blank: false,
-            }, // boulder
-            _ => Skin {
-                base: 0,
-                contrast: 0,
-                seam: 0,
-                rim: 0,
-                style: ArmorPlate,
-                blank: true,
-            },
+        let kinds = crate::meshes::MeshKind::all();
+        let (base, style, accent) = match kinds.get(index) {
+            None | Some(Quad) => {
+                return Skin {
+                    base: 0.0,
+                    style: Plate,
+                    accent: false,
+                    blank: true,
+                };
+            }
+            Some(ResourceNode | Boulder) => (200.0, Rock, false),
+            Some(PineTree | LeafTree | Shrub) => (205.0, Foliage, false),
+            Some(Swarm | Mite | Broodling | SwarmRavager | SwarmHive) => (200.0, Chitin, true),
+            Some(AetherRift | ObsidianConstruct | ObsidianMonolith | ObsidianColossus | Warden) => {
+                (205.0, Crystal, true)
+            }
+            Some(_) => (214.0, Plate, true),
+        };
+        Skin {
+            base,
+            style,
+            accent,
+            blank: false,
         }
     }
 
@@ -514,267 +355,61 @@ impl Skin {
         }
         let fx = (x as f32 + 0.5) / CELL_PX as f32;
         let fy = (y as f32 + 0.5) / CELL_PX as f32;
+        let edge = fx.min(1.0 - fx).min(fy.min(1.0 - fy));
 
-        // Top-lit highlight and bottom contact occlusion shared across materials.
-        let lit = smoothstep(0.32, 0.0, fy) * self.rim as f32;
-        let shaded = smoothstep(0.62, 1.0, fy) * self.contrast as f32;
-        let mut v = self.base as f32 + lit - shaded;
-
-        // Deterministic micro-hash for brushed metal, pores, and mineral flecks.
-        let h1 = ((x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263))
+        let hash = ((x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263))
             .wrapping_mul(1_274_126_177))
             >> 24;
-        let h_norm = (h1 as f32 / 255.0) - 0.5;
+        let grain = hash as f32 / 255.0 - 0.5;
 
-        let (u, w) = (x, y);
-        let (x, y) = (x * DESIGN_PX / CELL_PX, y * DESIGN_PX / CELL_PX);
+        // Lighter at the top of a face, darker at its foot.
+        let mut v = self.base + 14.0 - 34.0 * smoothstep(0.35, 1.0, fy);
         match self.style {
-            MaterialStyle::ArmorPlate => {
-                // High-res double-beveled sci-fi armor panels (32x64 plates).
-                let px = x % 32;
-                let py = y % 64;
-                if px < 2 || py < 2 {
-                    v -= self.seam as f32 * 1.05;
-                } else if px == 2 || px == 3 || py == 2 || py == 3 {
-                    v += self.rim as f32 * 0.52;
-                } else if px == 31 || py == 63 {
-                    v -= self.seam as f32 * 0.45;
-                }
-                // Recessed inner sub-panel bevel.
-                if (px == 6 || px == 26) && (8..56).contains(&py)
-                    || (py == 8 || py == 56) && (6..26).contains(&px)
-                {
-                    v -= self.seam as f32 * 0.35;
-                }
-                // Precision corner rivets with subtle specular glint.
-                if (px == 5 || px == 27) && (py == 5 || py == 58) {
-                    v += 28.0;
-                } else if (px == 6 || px == 28) && (py == 6 || py == 59) {
-                    v -= 20.0;
-                }
-                // Radiator louver vents along lower armor skirt.
-                if (84..108).contains(&y)
-                    && (y % 5 < 2)
-                    && (12..116).contains(&x)
-                    && (x % 32 > 4 && x % 32 < 28)
-                {
-                    v -= self.seam as f32 * 0.65;
-                }
-                // Subtle horizontal brushed-metal micro-grain.
-                let brush =
-                    (((w.wrapping_mul(19) ^ (u / 8).wrapping_mul(7)) % 11) as f32 - 5.0) * 1.4;
-                v += brush + h_norm * 6.0;
-            }
-            MaterialStyle::Industrial => {
-                // High-contrast diagonal caution chevron trim across upper band.
-                if (12..26).contains(&y) {
-                    if ((u + w) / 18).is_multiple_of(2) {
-                        v -= self.seam as f32 * 0.85;
-                    } else {
-                        v += self.rim as f32 * 0.45;
-                    }
-                }
-                if y == 11 || y == 26 || (62..66).contains(&y) {
-                    v -= self.seam as f32 * 0.95;
-                }
-                // Corrugated steel ribbing + diamond-plate tread embossing.
-                let rib = x % 12;
-                if rib < 2 {
-                    v -= self.seam as f32 * 0.60;
-                } else if rib == 2 || rib == 3 {
-                    v += self.rim as f32 * 0.38;
-                }
-                if (70..118).contains(&y) && (x / 4 + y / 4).is_multiple_of(2) && (x % 4 == 1) {
-                    v += 14.0;
-                }
-                // Subtle oil-streak weathering running downward from mid seam.
-                let streak = ((x.wrapping_mul(13) ^ (x / 3).wrapping_mul(29)) % 17) as f32;
-                if y > 64 && streak < 4.0 {
-                    v -= (1.0 - (y - 64) as f32 / 64.0) * 20.0;
-                }
-                v += h_norm * 8.0;
+            MaterialStyle::Plate => {
+                v += 26.0 * smoothstep(0.085, 0.055, edge);
+                v -= 78.0 * smoothstep(0.045, 0.020, edge);
+                v -= 40.0 * smoothstep(0.012, 0.004, (fy - 0.70).abs());
+                v += grain * 6.0;
             }
             MaterialStyle::Chitin => {
-                // Organic overlapping arched carapace plates with glossy ridge crests.
-                let arch = ((fx - 0.5) * (fx - 0.5) * 44.0) as i32;
-                let wave = ((y as i32 + arch).rem_euclid(20)) as u32;
-                if wave < 3 {
-                    v -= self.seam as f32 * 1.05; // deep plate overlap crease
-                } else if wave < 7 {
-                    v += self.rim as f32 * 0.58; // wet glossy chitin lip
-                } else if wave > 16 {
-                    v -= self.seam as f32 * 0.32;
-                }
-                // Fine biological fibrous ridges & subtle carapace spotting.
-                let ridge = (u as f32 * 0.225 + (fy * 8.0).sin() * 2.0).sin() * 9.0;
-                let spot = ((x / 6).wrapping_mul(31) ^ (y / 6).wrapping_mul(17)) % 19;
-                if spot == 0 {
-                    v -= 22.0;
-                } else if spot == 1 {
-                    v += 16.0;
-                }
-                v += ridge + h_norm * 10.0;
+                let arch = (fx - 0.5) * (fx - 0.5) * 0.55;
+                let plate = ((fy + arch) * 3.0).fract();
+                v += 24.0 * smoothstep(0.45, 0.10, plate);
+                v -= 52.0 * smoothstep(0.84, 1.0, plate);
+                v += grain * 8.0;
             }
             MaterialStyle::Crystal => {
-                // Crisp geometric prism facet planes with glowing arcane bevel seams.
-                let d1 = ((x as i32 + y as i32).rem_euclid(36)) as u32;
-                let d2 = ((x as i32 - y as i32).rem_euclid(36)) as u32;
-                let facet = ((x / 24) ^ (y / 24)) & 1;
-                let sub = (((x + y) / 36) ^ ((x + 128 - y) / 36)) & 1;
-                v += if facet == 0 { 16.0 } else { -14.0 };
-                v += if sub == 0 { 8.0 } else { -8.0 };
-                if d1 < 2 || d2 < 2 {
-                    v += self.rim as f32 * 0.92; // bright prismatic edge glint
-                } else if d1 == 2 || d2 == 2 {
-                    v -= self.seam as f32 * 0.72; // crisp recessed bevel
-                }
-                // Radiant geometric core glyph & concentric energy diamond.
-                let manhattan = (fx - 0.5).abs() + (fy - 0.5).abs();
-                if manhattan < 0.13 {
-                    v += 42.0;
-                } else if (manhattan - 0.15).abs() < 0.022 || (manhattan - 0.28).abs() < 0.015 {
-                    v += 28.0;
-                } else if (manhattan - 0.18).abs() < 0.016 {
-                    v -= self.seam as f32 * 0.75;
-                }
-                v += h_norm * 5.0;
+                v += if fx + fy * 0.35 < 0.68 { 18.0 } else { -26.0 };
+                v += 30.0 * smoothstep(0.060, 0.020, edge);
+                v += grain * 4.0;
             }
-            MaterialStyle::MineralRock => {
-                // Stratified geological cleavage planes + fractured cracks + ore glints.
-                let warp = ((fx * 9.0).sin() * 6.0) as i32;
-                let strata = ((y as i32 + (x as i32 / 4) + warp).rem_euclid(18)) as u32;
-                if strata < 2 {
-                    v -= self.seam as f32 * 0.95;
-                } else if strata == 2 || strata == 3 {
-                    v += self.rim as f32 * 0.45;
-                }
-                // Cross-fracture angular rock facets.
-                let crack = ((x as i32 * 2 - y as i32 * 3 + warp * 2).rem_euclid(47)) as u32;
-                if crack < 2 {
-                    v -= self.seam as f32 * 0.85;
-                }
-                // Sparkling mineral flecks.
-                if h1 > 236 {
-                    v += self.rim as f32 * 1.15;
-                } else if h1 < 24 {
-                    v -= 28.0;
-                } else {
-                    v += h_norm * 16.0;
-                }
+            MaterialStyle::Rock => {
+                let warp = (fx * 9.0).sin() * 0.035;
+                let strata = ((fy + warp) * 4.0).fract();
+                v -= 26.0 * smoothstep(0.80, 1.0, strata);
+                v += grain * 22.0;
             }
             MaterialStyle::Foliage => {
-                // Layered evergreen pine needle boughs with sunlit needle tips & deep interior shade.
-                let bough = ((y as i32 + ((fx - 0.5).abs() * 26.0) as i32).rem_euclid(16)) as u32;
-                if bough < 3 {
-                    v -= self.seam as f32 * 0.95; // deep bough under-shadow
-                } else if bough < 7 {
-                    v += self.rim as f32 * 0.62; // sunlit upper needle tips
-                }
-                // Directional fine needle clusters.
-                let needle = (((x.wrapping_mul(5) + y.wrapping_mul(3)) % 7) as f32 - 3.0) * 5.5;
-                v += needle + h_norm * 22.0;
+                let leaf = (fx * 37.0 + (fy * 23.0).sin() * 1.7).sin()
+                    * (fy * 31.0 + (fx * 19.0).sin() * 1.9).sin();
+                v += leaf * 11.0 + grain * 16.0;
             }
-        }
-
-        // Broad recessed frames survive mip filtering at squad zoom.
-        // Use the existing fine grain inside them at inspection zoom.
-        let edge = x.min(DESIGN_PX - 1 - x).min(y.min(DESIGN_PX - 1 - y));
-        let bevel = u.min(CELL_PX - 1 - u).min(w.min(CELL_PX - 1 - w));
-        let dx = x.abs_diff(64);
-        let dy = y.abs_diff(64);
-        match self.style {
-            MaterialStyle::ArmorPlate => {
-                if edge < 6 {
-                    v *= 0.38;
-                } else if edge < 10 {
-                    v += 46.0;
-                } else if dx < 45 && (48..76).contains(&y) {
-                    // Inset visor with bright running lights.
-                    v = if (56..64).contains(&y) && dx < 36 && x % 23 > 4 {
-                        252.0
-                    } else {
-                        (v * 0.36).max(48.0)
-                    };
-                } else if dx > 38 && dy < 45 {
-                    v *= 0.70;
-                }
-            }
-            MaterialStyle::Industrial => {
-                if edge < 7 || (36..42).contains(&dx) {
-                    v *= 0.38;
-                } else if edge < 11 {
-                    v += 47.0;
-                } else if dx < 32 && dy < 27 {
-                    // Louvres with a raised leading edge and a deep shadow.
-                    v = match y % 13 {
-                        0..=6 => (v * 0.32).max(46.0),
-                        7..=9 => 248.0,
-                        _ => v,
-                    };
-                }
-            }
-            MaterialStyle::Chitin => {
-                if dx < 6 {
-                    v += 38.0;
-                } else if (y + dx / 2) % 40 < 7 {
-                    v *= 0.45;
-                }
-            }
-            MaterialStyle::Crystal if (25..33).contains(&(dx + dy)) => v *= 0.42,
-            _ => {}
-        }
-        // A one-texel specular lip and shadow on the metal surrounds.
-        if matches!(
-            self.style,
-            MaterialStyle::ArmorPlate | MaterialStyle::Industrial
-        ) {
-            v += match bevel {
-                15 => 32.0,
-                19 => -35.0,
-                _ => 0.0,
-            };
         }
         let l = v.clamp(0.0, 255.0) as u8;
-        (l, l, l, self.accent_alpha(u, w))
+        (l, l, l, self.accent_alpha(x, y))
     }
 
     /// Team-accent mask, stored in the atlas alpha channel: 255 where the shader
-    /// should paint the team colour (trim, shoulder pads, banners, carapace
-    /// markings, crystal cores), 0 for body material. Alpha is free for this: the
-    /// mesh pipeline never alpha-blends skin texels, the shader reads only
-    /// `.rgb` + this mask, and the mip blit copies all four channels.
-    /// Terrain-like skins (rock, foliage) have no accent region.
-    fn accent_alpha(&self, x: u32, y: u32) -> u8 {
-        if self.blank {
-            return 0;
-        }
-        let fx = (x as f32 + 0.5) / CELL_PX as f32;
+    /// should paint the team colour, 0 for body material. One stripe, wide enough
+    /// to survive mip filtering. Most of a unit's team colour is on its `Livery`
+    /// parts, not here.
+    fn accent_alpha(&self, _x: u32, y: u32) -> u8 {
         let fy = (y as f32 + 0.5) / CELL_PX as f32;
-        let (x, y) = (x * DESIGN_PX / CELL_PX, y * DESIGN_PX / CELL_PX);
-        let on = match self.style {
-            // Shoulder/chest band across the upper plate row plus a vertical stripe.
-            MaterialStyle::ArmorPlate => {
-                (16..34).contains(&y) || (y > 75 && (77..97).contains(&(y - x.abs_diff(64) / 2)))
-            }
-            // The caution-chevron band and a lower banner strip.
-            MaterialStyle::Industrial => {
-                (10..30).contains(&y) || (92..112).contains(&y) && (6..122).contains(&x)
-            }
-            // A glossy ridge stripe down the carapace plus spotting.
-            MaterialStyle::Chitin => {
-                let arch = ((fx - 0.5) * (fx - 0.5) * 44.0) as i32;
-                let wave = ((y as i32 + arch).rem_euclid(20)) as u32;
-                let spot = ((x / 6).wrapping_mul(31) ^ (y / 6).wrapping_mul(17)) % 19;
-                (6..12).contains(&wave) && (fy > 0.2) || spot <= 1
-            }
-            // Glowing core diamond and the outer energy ring.
-            MaterialStyle::Crystal => {
-                let m = (fx - 0.5).abs() + (fy - 0.5).abs();
-                m < 0.15 || (m - 0.30).abs() < 0.03
-            }
-            MaterialStyle::MineralRock | MaterialStyle::Foliage => false,
-        };
-        if on { 255 } else { 0 }
+        if self.accent && (0.40..0.56).contains(&fy) {
+            255
+        } else {
+            0
+        }
     }
 }
 
@@ -929,10 +564,10 @@ mod tests {
 
     #[test]
     fn unit_and_structure_skins_have_a_minority_accent_region() {
-        // Resource node (6), pine (20) and boulder (21) are not team-coloured.
+        // Scenery and ore are not team-coloured.
         for kind in 1..crate::meshes::MeshKind::all().len() {
             let f = accent_fraction(kind);
-            if matches!(kind, 6 | 20 | 21) {
+            if !Skin::for_index(kind).accent {
                 assert_eq!(f, 0.0, "skin {kind} must have no accent region");
             } else {
                 assert!(

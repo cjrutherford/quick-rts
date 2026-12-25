@@ -129,47 +129,72 @@ class _Tabs extends StatelessWidget {
   }
 }
 
-class _LogPanel extends StatelessWidget {
+class _LogPanel extends StatefulWidget {
   const _LogPanel({required this.controller});
   final StudioController controller;
 
   @override
+  State<_LogPanel> createState() => _LogPanelState();
+}
+
+class _LogPanelState extends State<_LogPanel> {
+  bool expanded = false;
+
+  @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 160,
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F0F11),
-        border: Border(top: BorderSide(color: StudioColors.border)),
-      ),
+    final logs = widget.controller.logs;
+    return Material(
+      color: StudioColors.surface,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            color: StudioColors.surface,
-            child: const Text(
-              'SYSTEM LOGS',
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 0.8,
+          InkWell(
+            onTap: () => setState(() => expanded = !expanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  const Icon(Icons.terminal, size: 16, color: StudioColors.teal),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'SYSTEM LOGS',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: .8,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '${logs.length}',
+                    style: const TextStyle(color: StudioColors.textMuted, fontSize: 11),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(expanded ? Icons.expand_more : Icons.expand_less, size: 18),
+                ],
               ),
             ),
           ),
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.all(8),
-              itemCount: controller.logs.length,
-              itemBuilder: (_, i) => Text(
-                controller.logs[i],
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 10,
-                  color: Color(0xFF10B981),
+          if (expanded)
+            Container(
+              height: 132,
+              color: StudioColors.sunken,
+              child: SelectionArea(
+                child: ListView.builder(
+                  padding: const EdgeInsets.all(8),
+                  itemCount: logs.length,
+                  itemBuilder: (_, i) => Text(
+                    logs[i],
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      height: 1.45,
+                      color: StudioColors.textPrimary,
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );

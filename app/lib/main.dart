@@ -19,6 +19,7 @@ import 'src/ui/game/briefing.dart';
 import 'src/ui/game/controls_reference.dart';
 import 'src/ui/game/tutorial_overlay.dart';
 import 'src/ui/game/game_hud.dart';
+import 'src/ui/game/mission_overlay.dart';
 import 'src/ui/game/outcome_overlay.dart';
 import 'src/ui/shared.dart';
 
@@ -210,6 +211,7 @@ class StudioView extends StatefulWidget {
 }
 
 class _StudioViewState extends State<StudioView> {
+  final _shortcuts = _TypingAwareShortcuts();
   late final StudioController _controller;
 
   @override
@@ -222,6 +224,7 @@ class _StudioViewState extends State<StudioView> {
   @override
   void dispose() {
     _controller.releaseAllCameraKeys();
+    _shortcuts.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -249,38 +252,44 @@ class _StudioViewState extends State<StudioView> {
           // autofocusing scope here would steal focus and disconnect every
           // game/editor binding.
           autofocus: false,
-          child: Shortcuts(
+          child: Shortcuts.manager(
             // Escape backs out of placement. Without this the only way out is the
             // panel button, and a mode that swallows the left mouse button must
             // not be able to trap the pointer.
-            shortcuts: <ShortcutActivator, Intent>{
-              const SingleActivator(LogicalKeyboardKey.escape): _CancelPlacementIntent(),
-              for (final key in CanvasView.cameraKeys.entries)
-                SingleActivator(key.key): _PanIntent(key.value),
-              // Commands, on the function row so nothing collides with WASD pan.
-              // These must match the keys printed on the command card; a card that
-              // advertises a shortcut which does nothing is worse than no card.
-              const SingleActivator(LogicalKeyboardKey.f1): _StopIntent(),
-              const SingleActivator(LogicalKeyboardKey.f2): _HoldIntent(),
-              const SingleActivator(LogicalKeyboardKey.f3): _AttackMoveIntent(),
-              const SingleActivator(LogicalKeyboardKey.f4): _CentreIntent(),
-              const SingleActivator(LogicalKeyboardKey.f5): _WholeMapIntent(),
-              const SingleActivator(LogicalKeyboardKey.keyZ, shift: true):
-                  _ZoomOutIntent(),
-              const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
-                  _UndoIntent(),
-              const SingleActivator(LogicalKeyboardKey.keyY, control: true):
-                  _RedoIntent(),
-              const SingleActivator(LogicalKeyboardKey.delete): _DeleteSelectedIntent(),
-              const SingleActivator(LogicalKeyboardKey.space, includeRepeats: false):
-                  _AlertJumpIntent(),
-              // Classic RTS Control Groups: Ctrl+1..9 assigns, 1..9 recalls
-              // (double-tap centers camera on the squad).
-              for (var i = 0; i < 9; i++) ...{
-                SingleActivator(_digitKeys[i], control: true): _AssignGroupIntent(i + 1),
-                SingleActivator(_digitKeys[i]): _RecallGroupIntent(i + 1),
+            manager: _shortcuts
+              ..shortcuts = <ShortcutActivator, Intent>{
+                const SingleActivator(LogicalKeyboardKey.escape):
+                    _CancelPlacementIntent(),
+                for (final key in CanvasView.cameraKeys.entries)
+                  SingleActivator(key.key): _PanIntent(key.value),
+                // Commands, on the function row so nothing collides with WASD pan.
+                // These must match the keys printed on the command card; a card that
+                // advertises a shortcut which does nothing is worse than no card.
+                const SingleActivator(LogicalKeyboardKey.f1): _StopIntent(),
+                const SingleActivator(LogicalKeyboardKey.f2): _HoldIntent(),
+                const SingleActivator(LogicalKeyboardKey.f3): _AttackMoveIntent(),
+                const SingleActivator(LogicalKeyboardKey.f4): _CentreIntent(),
+                const SingleActivator(LogicalKeyboardKey.f5): _WholeMapIntent(),
+                const SingleActivator(LogicalKeyboardKey.keyO, includeRepeats: false):
+                    _ObjectivesIntent(),
+                const SingleActivator(LogicalKeyboardKey.keyZ, shift: true):
+                    _ZoomOutIntent(),
+                const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
+                    _UndoIntent(),
+                const SingleActivator(LogicalKeyboardKey.keyY, control: true):
+                    _RedoIntent(),
+                const SingleActivator(LogicalKeyboardKey.delete): _DeleteSelectedIntent(),
+                const SingleActivator(LogicalKeyboardKey.space, includeRepeats: false):
+                    _AlertJumpIntent(),
+                // Classic RTS Control Groups: Ctrl+1..9 assigns, 1..9 recalls
+                // (double-tap centers camera on the squad).
+                for (var i = 0; i < 9; i++) ...{
+                  SingleActivator(_digitKeys[i], control: true): _AssignGroupIntent(
+                    i + 1,
+                  ),
+                  SingleActivator(_digitKeys[i]): _RecallGroupIntent(i + 1),
+                },
               },
-            },
             child: Actions(
               actions: {
                 _UndoIntent: CallbackAction<_UndoIntent>(
@@ -341,6 +350,12 @@ class _StudioViewState extends State<StudioView> {
                     return null;
                   },
                 ),
+                _ObjectivesIntent: CallbackAction<_ObjectivesIntent>(
+                  onInvoke: (_) {
+                    if (_controller.isGameMode) _controller.cycleObjectives();
+                    return null;
+                  },
+                ),
                 _CentreIntent: CallbackAction<_CentreIntent>(
                   onInvoke: (_) {
                     _controller.focusCamera(0, 0);
@@ -395,25 +410,7 @@ class _StudioViewState extends State<StudioView> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   if (_controller.isGameMode)
-                                    Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        GameHud(controller: _controller),
-                                        // Objectives and wave announcements sit
-                                        // over the field, not in a menu: the
-                                        // player should not have to open anything
-                                        // to find out what the mission wants.
-                                        Padding(
-                                          padding: const EdgeInsets.fromLTRB(
-                                            10,
-                                            8,
-                                            10,
-                                            0,
-                                          ),
-                                          child: ObjectivePanel(controller: _controller),
-                                        ),
-                                      ],
-                                    )
+                                    GameHud(controller: _controller)
                                   else
                                     EditorToolbar(controller: _controller),
                                   Expanded(
@@ -423,6 +420,8 @@ class _StudioViewState extends State<StudioView> {
                                         fit: StackFit.expand,
                                         children: [
                                           CanvasView(controller: _controller),
+                                          if (_controller.isGameMode)
+                                            MissionOverlay(controller: _controller),
                                           OutcomeOverlay(controller: _controller),
                                           TutorialOverlay(controller: _controller),
                                           if (_controller.missionComplete)
@@ -433,15 +432,17 @@ class _StudioViewState extends State<StudioView> {
                                       ),
                                     ),
                                   ),
-                                  CommandCard(controller: _controller),
-                                  StatusBar(controller: _controller),
+                                  if (_controller.isGameMode)
+                                    _CommandDeck(controller: _controller)
+                                  else
+                                    CommandCard(controller: _controller),
+                                  if (!_controller.isGameMode)
+                                    StatusBar(controller: _controller),
                                 ],
                               ),
                             ),
                             if (!_controller.isGameMode)
-                              Inspector(controller: _controller)
-                            else
-                              _GameTacticalRail(controller: _controller),
+                              Inspector(controller: _controller),
                           ],
                         ),
                       ),
@@ -457,112 +458,169 @@ class _StudioViewState extends State<StudioView> {
   }
 }
 
-/// Game Mode tactical side rail: navigable minimap + live supply, structure
-/// placement, and unit production queues. Without this, entering Game Mode or
-/// Campaign Mode hid both the minimap and every build/train control.
-class _GameTacticalRail extends StatelessWidget {
-  const _GameTacticalRail({required this.controller});
+class _CommandDeck extends StatelessWidget {
+  const _CommandDeck({required this.controller});
+  final StudioController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 204,
+      decoration: const BoxDecoration(
+        color: StudioColors.panel,
+        border: Border(top: BorderSide(color: StudioColors.borderStrong)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          final deck = Row(
+            children: [
+              _TacticalMap(controller: controller),
+              SizedBox(
+                width: 264,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SectionHeader('Command & Production'),
+                      CommandCard(controller: controller),
+                      _ControlGroupsBar(controller: controller),
+                      ProductionSupply(controller: controller),
+                    ],
+                  ),
+                ),
+              ),
+              const VerticalDivider(width: 1),
+              Expanded(child: ProductionPanel(controller: controller)),
+            ],
+          );
+          if (bounds.maxWidth >= 950) return deck;
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(width: 950, child: deck),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _TacticalMap extends StatelessWidget {
+  const _TacticalMap({required this.controller});
 
   final StudioController controller;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 268,
-      decoration: const BoxDecoration(
-        color: StudioColors.panel,
-        border: Border(left: BorderSide(color: StudioColors.border)),
+      width: 206,
+      padding: const EdgeInsets.fromLTRB(8, 2, 8, 0),
+      decoration: BoxDecoration(
+        color: StudioColors.panel.withValues(alpha: .94),
+        border: Border.all(color: StudioColors.borderStrong),
+        borderRadius: BorderRadius.circular(6),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: StudioColors.border)),
-            ),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    const Expanded(child: SectionHeader('Tactical Map')),
-                    if (controller.lastAlert != null)
-                      Tooltip(
-                        message: 'Jump to latest alert (Space)',
-                        child: InkWell(
-                          onTap: controller.jumpToLastAlert,
-                          borderRadius: BorderRadius.circular(4),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            margin: const EdgeInsets.only(right: 6),
-                            decoration: BoxDecoration(
-                              color: StudioColors.crimson.withValues(alpha: 0.22),
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(color: StudioColors.crimson),
-                            ),
-                            child: const Text(
-                              'ALERT',
-                              style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFFFCA5A5),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    Tooltip(
-                      message: controller.fogOfWarEnabled
-                          ? 'Fog of War: ON (click to toggle)'
-                          : 'Fog of War: OFF (click to toggle)',
-                      child: InkWell(
-                        onTap: controller.toggleFogOfWar,
+          Row(
+            children: [
+              const Expanded(child: SectionHeader('Tactical Map')),
+              if (controller.lastAlert != null)
+                Tooltip(
+                  message: 'Jump to latest alert (Space)',
+                  child: InkWell(
+                    onTap: controller.jumpToLastAlert,
+                    borderRadius: BorderRadius.circular(4),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      margin: const EdgeInsets.only(right: 6),
+                      decoration: BoxDecoration(
+                        color: StudioColors.crimson.withValues(alpha: 0.22),
                         borderRadius: BorderRadius.circular(4),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: controller.fogOfWarEnabled
-                                ? StudioColors.violetWash
-                                : StudioColors.surfaceAlt,
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(
-                              color: controller.fogOfWarEnabled
-                                  ? StudioColors.violet
-                                  : StudioColors.border,
-                            ),
-                          ),
-                          child: Text(
-                            controller.fogOfWarEnabled ? 'FOW' : 'ALL',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.bold,
-                              color: controller.fogOfWarEnabled
-                                  ? Colors.white
-                                  : StudioColors.textMuted,
-                            ),
-                          ),
+                        border: Border.all(color: StudioColors.crimson),
+                      ),
+                      child: const Text(
+                        '!',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFFFCA5A5),
                         ),
                       ),
                     ),
-                  ],
+                  ),
                 ),
-                Center(child: Minimap(controller: controller)),
-                _ControlGroupsBar(controller: controller),
-              ],
-            ),
+              Tooltip(
+                message: controller.fogOfWarEnabled
+                    ? 'Fog of War: ON (click to toggle)'
+                    : 'Fog of War: OFF (click to toggle)',
+                child: InkWell(
+                  onTap: controller.toggleFogOfWar,
+                  borderRadius: BorderRadius.circular(4),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: controller.fogOfWarEnabled
+                          ? StudioColors.violetWash
+                          : StudioColors.surfaceAlt,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: controller.fogOfWarEnabled
+                            ? StudioColors.violet
+                            : StudioColors.border,
+                      ),
+                    ),
+                    child: Text(
+                      controller.fogOfWarEnabled ? 'FOW' : 'ALL',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                        color: controller.fogOfWarEnabled
+                            ? Colors.white
+                            : StudioColors.textMuted,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(10, 8, 10, 0),
-            child: SectionHeader('Command & Production'),
+          Expanded(
+            child: Center(child: Minimap(controller: controller, side: 156)),
           ),
-          Expanded(child: ProductionPanel(controller: controller)),
         ],
       ),
     );
   }
+}
+
+/// Leaves printable and editing keys to a focused text field. A shortcut that
+/// claims a letter stops it being typed, and most of this table is letters.
+class _TypingAwareShortcuts extends ShortcutManager {
+  @override
+  KeyEventResult handleKeypress(BuildContext context, KeyEvent event) {
+    final focus = FocusManager.instance.primaryFocus?.context;
+    final typing = focus?.findAncestorWidgetOfExactType<EditableText>() != null;
+    if (typing) {
+      final key = event.logicalKey;
+      final printable = key.keyLabel.length == 1 || key == LogicalKeyboardKey.space;
+      final command = HardwareKeyboard.instance.isControlPressed;
+      if ((printable && !command) || _editingKeys.contains(key)) {
+        return KeyEventResult.ignored;
+      }
+    }
+    return super.handleKeypress(context, event);
+  }
+
+  static final _editingKeys = {
+    LogicalKeyboardKey.delete,
+    LogicalKeyboardKey.arrowLeft,
+    LogicalKeyboardKey.arrowRight,
+    LogicalKeyboardKey.arrowUp,
+    LogicalKeyboardKey.arrowDown,
+  };
 }
 
 class _UndoIntent extends Intent {
@@ -605,6 +663,10 @@ class _StopIntent extends Intent {
 
 class _WholeMapIntent extends Intent {
   const _WholeMapIntent();
+}
+
+class _ObjectivesIntent extends Intent {
+  const _ObjectivesIntent();
 }
 
 class _CentreIntent extends Intent {

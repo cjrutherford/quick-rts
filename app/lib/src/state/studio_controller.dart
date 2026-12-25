@@ -1,6 +1,8 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
+import '../coords.dart';
 import 'dart:convert';
 import 'dart:ui' as ui;
 
@@ -15,7 +17,9 @@ import '../data/save_store.dart';
 import '../engine/game_engine.dart';
 import '../rust/bridge.dart/api.dart';
 import 'frame_signal.dart';
+import 'liveries.dart';
 import 'pixel_surface.dart';
+import 'radio.dart';
 import 'tutorial.dart';
 
 part 'studio_actions.dart';
@@ -42,6 +46,9 @@ enum EditorTool {
 /// `setState` every frame, which rebuilt the toolbar, the 400-cell minimap, the
 /// inspector and the log panel sixty times a second — and did so even while
 /// paused. See [FrameSignal] for how the two tiers of notification are split.
+/// The tracker's three sizes, from least map covered to most said.
+enum ObjectiveDetail { chip, list, reasons }
+
 class StudioController extends ChangeNotifier {
   StudioController({GameEngine? engine, bool? isWeb, SaveStore? saveStore})
     : engine = engine ?? GameEngine(),
@@ -63,13 +70,15 @@ class StudioController extends ChangeNotifier {
   final BarkPicker barks = BarkPicker();
   // A selection blip must never suppress the immediately following order.
   final _orders = BarkPicker(cooldown: const Duration(milliseconds: 1050));
-  String? _barkText;
-  bool get showingUnitReply => _barkShownAt != null && missionMessage == _barkText;
+
+  /// What a unit just answered. Separate from [radio] so that ordering troops
+  /// about never talks over the story.
+  String? unitReply;
   DateTime? _barkShownAt;
   static const Duration _barkLifetime = Duration(seconds: 4);
 
   /// Shows the bark for [cueKind] (`order_move`, `ui_select`, ...) spoken by
-  /// the unit with definition [unitId] in the mission message banner.
+  /// the unit with definition [unitId] in the unit reply chip.
   /// A no-op when the cue has no bark, the unit has none, or the cooldown holds.
   void showBark(String cueKind, String unitId) {
     final key = barkKeyForCue(cueKind);
@@ -82,8 +91,7 @@ class StudioController extends ChangeNotifier {
     if (!selection && isGameMode && !briefingVisible && gameStatus == 'PLAYING') {
       missionVoice.acknowledge(unitId, text.substring(def.name.length + 2));
     }
-    missionMessage = text;
-    _barkText = text;
+    unitReply = text;
     _barkShownAt = DateTime.now();
     notifyListeners();
   }
@@ -103,13 +111,8 @@ class StudioController extends ChangeNotifier {
   void _expireBark() {
     final shown = _barkShownAt;
     if (shown == null) return;
-    if (missionMessage != _barkText) {
-      _barkShownAt = null;
-      return;
-    }
     if (DateTime.now().difference(shown) > _barkLifetime) {
-      missionMessage = null;
-      _barkText = null;
+      unitReply = null;
       _barkShownAt = null;
     }
   }
@@ -124,7 +127,7 @@ class StudioController extends ChangeNotifier {
   /// Fog of War vision masking (enabled in Game Mode, off in Studio Editor).
   bool fogOfWarEnabled = false;
 
-  /// Latest 64x64 row-major visibility bytes (`0` shroud, `1` fog, `2` vision).
+  /// Latest row-major visibility bytes (`0` shroud, `1` fog, `2` vision).
   Uint8List visibilityGrid = Uint8List(0);
 
   /// RTS Control Groups (`1..9` -> set of unit entity IDs).
@@ -201,6 +204,30 @@ class StudioController extends ChangeNotifier {
       }
       await StudioCommands(this).focusCamera(sx / aliveIds.length, sy / aliveIds.length);
     }
+    notifyListeners();
+  }
+
+  Future<void> locateObjective(MissionMarker marker) async {
+    final zone = marker.kind == 'hold_zone';
+    final x = zone ? (marker.x0 + marker.x1) / 2 : marker.x;
+    final y = zone ? (marker.y0 + marker.y1) / 2 : marker.y;
+    await StudioCommands(this).focusCamera(x, y);
+    if (_disposed) return;
+    orderPing = OrderPing(x, y, DateTime.now());
+    notifyListeners();
+  }
+
+  BigInt? _lastRift;
+
+  Future<void> locateAether() async {
+    final rifts = units.where((u) => u.alliance == 4 && u.resourceRemaining > 0).toList()
+      ..sort((a, b) => a.id.compareTo(b.id));
+    if (rifts.isEmpty) return;
+    final index = rifts.indexWhere((u) => u.id == _lastRift);
+    final rift = rifts[(index + 1) % rifts.length];
+    _lastRift = rift.id;
+    await StudioCommands(this).focusCamera(rift.x, rift.y);
+    orderPing = OrderPing(rift.x, rift.y, DateTime.now());
     notifyListeners();
   }
 
@@ -332,9 +359,20 @@ class StudioController extends ChangeNotifier {
   /// Objective markers (hold zones, reach/escort points) for canvas overlays.
   List<MissionMarker> missionMarkers = const [];
 
+  List<MissionMarker> get pendingMarkers => !isGameMode
+      ? const []
+      : [
+          for (final marker in missionMarkers)
+            if (!objectives.any(
+              (o) => o.label == marker.label && (o.complete || o.detail == 'waiting'),
+            ))
+              marker,
+        ];
+
   /// True while playtesting the Mission Designer draft directly.
   bool isPlaytestingCustomMission = false;
   String? _prePlaytestSceneSnapshot;
+  String? _playtestDocument;
 
   /// Snapshot-based Undo / Redo stacks for editor map & unit operations.
   final List<String> _undoStack = <String>[];
@@ -362,6 +400,9 @@ class StudioController extends ChangeNotifier {
   /// Half the visible world extent. The painters and hit-testing all derive
   /// from this one number.
   double camHalfExtent = 1.0;
+
+  /// The battlefield pane's size, so the minimap can outline what it shows.
+  ui.Size canvasSize = const ui.Size(1, 1);
 
   /// Keys currently held for camera panning, so the frame loop can repeat.
   final Set<int> _heldCameraKeys = <int>{};
@@ -432,8 +473,81 @@ class StudioController extends ChangeNotifier {
   /// Live objective progress for the HUD.
   List<ObjectiveView> objectives = const [];
 
-  /// A wave or trigger announcement, cleared once shown.
-  String? missionMessage;
+  /// Story lines and title cards waiting to be shown.
+  final RadioDesk radio = RadioDesk();
+
+  /// How much of the objective tracker is open.
+  ObjectiveDetail objectiveDetail = ObjectiveDetail.list;
+
+  void cycleObjectives() {
+    objectiveDetail = ObjectiveDetail
+        .values[(objectiveDetail.index + 1) % ObjectiveDetail.values.length];
+    notifyListeners();
+  }
+
+  void dismissRadio() {
+    radio.dismiss();
+    notifyListeners();
+  }
+
+  /// Army skins, for both the game and the Studio.
+  late final LiveryRack liveries = LiveryRack(engine, () => project)
+    ..addListener(notifyListeners);
+
+  void _openMission() {
+    radio.clear();
+    unitReply = null;
+    final number = RegExp(r'^Mission (\d+):\s*').firstMatch(missionTitle);
+    final first = objectives
+        .where((o) => !o.complete && o.detail != 'waiting')
+        .firstOrNull;
+    radio.announce(
+      StoryMoment(
+        kicker: number == null ? 'MISSION' : 'MISSION ${number.group(1)}',
+        title: missionTitle.substring(number?.end ?? 0),
+        body: first?.stakes ?? '',
+      ),
+    );
+  }
+
+  /// Turns objective progress into story: what fell, what it meant to
+  /// somebody, and what it makes possible next.
+  void _narrateProgress(List<ObjectiveView> before) {
+    if (before.length != objectives.length) return;
+    ObjectiveView? done;
+    ObjectiveView? next;
+    for (final (i, now) in objectives.indexed) {
+      if (now.label != before[i].label) return;
+      if (now.complete && !before[i].complete) {
+        done ??= now;
+        radio.receive(now.reaction);
+      } else if (!now.complete &&
+          before[i].detail == 'waiting' &&
+          now.detail != 'waiting') {
+        next ??= now;
+      }
+    }
+    // The debrief shows the last reaction. Avoid a second fanfare and a
+    // title card behind it on the winning tick.
+    if (gameStatus == 'VICTORY') return;
+    if (done != null) {
+      invalidateScene(map: true);
+      sound.playEvent('objective');
+    }
+    if (done == null && next == null) return;
+    radio.announce(
+      StoryMoment(
+        kicker: done == null ? 'NEW OBJECTIVE' : 'OBJECTIVE COMPLETE',
+        title: (done ?? next!).label,
+        body: next == null
+            ? ''
+            : done == null
+            ? next.stakes
+            : 'Next: ${next.label}. ${next.stakes}'.trim(),
+        won: done != null,
+      ),
+    );
+  }
 
   /// True while the briefing screen is up. Off by default: the studio opens on
   /// the editor, and "Play Campaign" is what leads to the briefing.
@@ -442,12 +556,17 @@ class StudioController extends ChangeNotifier {
   /// True once the loaded mission's objectives are met and the completion
   /// screen is up. Drives the between-mission summary and the route onward.
   bool missionComplete = false;
+  bool previewVeterans = false;
 
   /// Demo mode override allowing instant access to all 10 campaign chapters.
   bool demoUnlockAll = false;
 
   /// Elapsed mission time in seconds, for the completion summary.
-  double missionElapsed = 0;
+  double gameSpeed = .75;
+  final _simulationClock = Stopwatch();
+  double _tickCredit = 0;
+  int _missionTicks = 0;
+  double get missionElapsed => _missionTicks / 60;
 
   /// Cached campaign list, so the briefing does not re-read the engine on every
   /// rebuild.
@@ -459,6 +578,8 @@ class StudioController extends ChangeNotifier {
   String missionId = '';
 
   /// The loaded mission's display name, taken from its document.
+  double fieldScale = 1.0;
+  String? nextBriefingId;
   String missionTitle = '';
 
   bool get isPlacingStructure => pendingStructure != null;
@@ -477,7 +598,10 @@ class StudioController extends ChangeNotifier {
   /// Fills the option cache for any definition not yet seen.
   Future<void> _refreshProductionOptions() async {
     for (final building in buildings) {
-      if (_productionOptions.containsKey(building.defId)) continue;
+      if (building.defId != 'vanguard_lab' &&
+          _productionOptions.containsKey(building.defId)) {
+        continue;
+      }
       _productionOptions[building.defId] = await engine.productionOptions(
         building.entityBits,
       );
@@ -623,6 +747,8 @@ class StudioController extends ChangeNotifier {
       if (id != null) log('Native texture registered: $id');
     }
 
+    liveries.restore();
+
     if (!await StudioCommands(this).loadScenario(selectedScenario)) {
       log('Failed to load scenario "$selectedScenario".');
     }
@@ -640,6 +766,11 @@ class StudioController extends ChangeNotifier {
       } else {
         isPlaying = true;
       }
+    }
+
+    if (const bool.fromEnvironment('OPEN_BRIEFING')) {
+      briefingVisible = true;
+      isPlaying = false;
     }
 
     // Adopt the engine's camera before the first frame, so the painter never
@@ -707,9 +838,21 @@ class StudioController extends ChangeNotifier {
     if (!initialized || _disposed) return;
     frames++;
 
-    if (isPlaying) {
-      await engine.tick();
-      _sceneDirty = true;
+    // The engine advances in fixed 1/60 s steps. Never replay a long stall.
+    final micros = _simulationClock.elapsedMicroseconds.clamp(0, 100000);
+    _simulationClock
+      ..reset()
+      ..start();
+    if (!isPlaying) {
+      _tickCredit = 0;
+    } else {
+      _tickCredit += micros * 60 * (isGameMode ? gameSpeed : 1) / 1000000;
+      while (_tickCredit >= 1 && isPlaying && !_disposed) {
+        _tickCredit--;
+        await engine.tick();
+        if (isGameMode) _missionTicks++;
+        _sceneDirty = true;
+      }
     }
 
     final elapsed = _panClock.elapsedMicroseconds;
@@ -754,6 +897,9 @@ class StudioController extends ChangeNotifier {
       units = await engine.unitList();
       if (_mapDirty) {
         mapGrid = await engine.mapGrid();
+        if (mapGrid.isNotEmpty) {
+          MapGrid.size = math.sqrt(mapGrid.length).round();
+        }
         mapElevation = await engine.mapElevation();
         mapAppearance = _fetchAppearance();
         missionMarkers = await _fetchMissionMarkers();
@@ -793,22 +939,32 @@ class StudioController extends ChangeNotifier {
       syncCamera(notify: false);
       supply = await engine.supplyState();
       // Objectives move every tick, so they ride the same pull as the rest.
+      final previous = objectives;
       objectives = await engine.objectives();
       _expireBark();
       final message = await engine.takeMissionMessage();
-      if (message.isNotEmpty) missionMessage = message;
+      radio
+        ..receive(message)
+        ..tick();
       if (isGameMode && !briefingVisible && !_disposed) {
+        if (isPlaying && gameStatus == 'PLAYING') {
+          sound.battlefieldUpdate();
+        }
+        if (isPlaying && (gameStatus == 'PLAYING' || gameStatus == 'VICTORY')) {
+          _narrateProgress(previous);
+        }
         missionVoice.update(objectives, message, gameStatus);
         if (gameStatus == 'DEFEAT') isPlaying = false;
       }
 
       // Victory is detected here rather than pushed, because the completion
       // screen is a UI decision and the engine has no opinion about it.
-      if (!missionComplete && gameStatus == 'VICTORY' && objectives.isNotEmpty) {
+      if (isGameMode &&
+          !briefingVisible &&
+          !missionComplete &&
+          gameStatus == 'VICTORY' &&
+          objectives.isNotEmpty) {
         onMissionVictory();
-      }
-      if (missionElapsed > 0) {
-        missionElapsed += 0.2; // one status tick
       }
       buildings = await engine.buildings();
       buildableStructures = await engine.buildableStructures();
@@ -937,15 +1093,73 @@ class StudioController extends ChangeNotifier {
     }
   }
 
+  Timer? _pausedReadback;
+  bool _webFramePending = false;
+  bool _webFrameRequested = false;
+
+  // WebGPU readback can outlast several simulation steps. Keep one request
+  // in flight and coalesce changes, including the last edit before pausing.
+  Future<void> _refreshPixelImage() async {
+    if (!isWeb) {
+      _pausedReadback?.cancel();
+      await _readPixels();
+      // The native pool delivers the previous submission. Once editing
+      // stops, collect the last change too, especially after a resize
+      // discarded the old pool and the first read returned no pixels.
+      if (!_disposed && !isPlaying) {
+        _pausedReadback = Timer(const Duration(milliseconds: 32), _finishPausedFrame);
+      }
+      return;
+    }
+    if (_webFramePending) {
+      _webFrameRequested = true;
+      return;
+    }
+    _webFramePending = true;
+    unawaited(_presentWebFrame());
+  }
+
+  Future<void> _finishPausedFrame() async {
+    if (_disposed || isPlaying || _sceneDirty || !engine.rendererReady) return;
+    try {
+      await _readPixels();
+      if (!_disposed) frame.pulse();
+    } catch (error) {
+      if (!_disposed) log('Paused frame error: $error');
+    }
+  }
+
+  Future<void> _presentWebFrame() async {
+    try {
+      await _readPixels();
+      if (!_disposed) frame.pulse();
+    } catch (error, stack) {
+      final now = DateTime.now();
+      if (!_disposed && now.difference(_lastErrorAt) > const Duration(seconds: 1)) {
+        _lastErrorAt = now;
+        log('Browser frame error: $error');
+        debugPrintStack(stackTrace: stack);
+      }
+    } finally {
+      _webFramePending = false;
+      if (_webFrameRequested) _sceneDirty = true;
+      _webFrameRequested = false;
+    }
+  }
+
   /// Pulls a frame out of the renderer. See [PixelSurface] for why the image
   /// lifecycle is not a one-liner.
-  Future<void> _refreshPixelImage() async {
+  Future<void> _readPixels() async {
     final w = engine.viewportWidth;
     final h = engine.viewportHeight;
     final data = await engine.renderFrameToBytes();
     if (data.isEmpty || _disposed) return;
     // Skip any stale-dimension buffer still draining from before a resize.
-    if (data.length != w * h * 4) return;
+    if (w != engine.viewportWidth ||
+        h != engine.viewportHeight ||
+        data.length != w * h * 4) {
+      return;
+    }
     await surface.update(data, w, h);
   }
 
@@ -1009,6 +1223,7 @@ class StudioController extends ChangeNotifier {
     if (_disposed) return;
     _running = false;
     _disposed = true;
+    _pausedReadback?.cancel();
     missionVoice.stop();
     sound.dispose();
     surface.dispose();

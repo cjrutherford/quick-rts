@@ -94,7 +94,13 @@ fn every_faction_unit_has_barks_and_only_workers_gather() {
             d.faction,
             FactionId::Vanguard | FactionId::CrimsonSwarm | FactionId::ObsidianOrder
         );
-        if d.immobile || !in_faction {
+        // Prospectors belong to enemy bases and upgrades are research, so
+        // neither ever takes a player's order.
+        let never_ordered = matches!(
+            d.id.as_str(),
+            "swarm_hauler" | "obsidian_hauler" | "vanguard_plating" | "vanguard_optics"
+        );
+        if d.immobile || !in_faction || never_ordered {
             continue;
         }
         for key in ["move", "attack", "stop", "hold", "select"] {

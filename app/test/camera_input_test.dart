@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:app/src/state/studio_controller.dart';
 import 'package:app/src/ui/canvas/canvas_view.dart';
 import 'package:flutter/gestures.dart';
@@ -6,6 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'studio_controller_test.dart' show CountingEngine;
+
+/// The 800x600 test canvas keeps the view's area, so it is √(4/3) wider.
+final wide = math.sqrt(4 / 3);
 
 void main() {
   Future<StudioController> mount(WidgetTester tester) async {
@@ -35,7 +40,7 @@ void main() {
     for (final x in [410.0, 425.0, 440.0, 420.0]) {
       await drag.moveTo(Offset(x, 300));
       await tester.pump();
-      expect(c.camX, closeTo((400 - x) / 800, 1e-6));
+      expect(c.camX, closeTo((400 - x) / 800 * wide, 1e-6));
     }
     expect(c.edgePanDir, Offset.zero);
     await drag.cancel();
@@ -58,12 +63,12 @@ void main() {
     await drag.up();
     await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
     await tester.pump();
-    expect(c.camX, closeTo(-0.1, 1e-6));
+    expect(c.camX, closeTo(-0.1 * wide, 1e-6));
     await tester.sendKeyDownEvent(LogicalKeyboardKey.keyD);
     c.holdCameraKey(68);
     await c.applyHeldCameraPan(0.04);
     final moved = c.camX;
-    expect(moved, closeTo(-0.1 + 0.04 * 1.45 * 0.5, 1e-6));
+    expect(moved, closeTo(-0.1 * wide + 0.04 * 1.45 * 0.5, 1e-6));
     await tester.sendKeyUpEvent(LogicalKeyboardKey.keyD);
     await c.applyHeldCameraPan(0.04);
     expect(c.camX, moved);

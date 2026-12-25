@@ -1,9 +1,11 @@
 {
   "format": "RTSMISSION1",
+  "field_scale": 3.0,
   "id": "mission_8_valley_of_three_banners",
   "name": "Mission 8: Valley of Three Banners",
-  "summary": "Act II Finale · Three-River Delta — Three factions converge across river fords over the Central Aether Nexus.",
-  "briefing": "CHAPTER 8 — VALLEY OF THREE BANNERS\n\nBeyond the Causeway lies the fertile Three-River Delta—and at its heart, the awakened Central Aether Nexus. Three winding rivers divide the delta into separate foothill theaters linked by shallow stone fords.\n\nThe Crimson Swarm is pouring down from the northern highlands while Archon Kael's Obsidian phalanx marches from the eastern plateau. Seize the Central Aether Nexus island, then shatter both rival banners.",
+  "summary": "Act II Finale · Three-River Delta — Turn rival armies against each other and capture their supply lines.",
+  "briefing": "At the Nexus, Lyric finally hears all six notes together. They are coordinates. The Swarm is trying to get home, and Kael has built his citadel across the route.\n\nTake the Nexus with four troops. The two enemy factions also fight one another. Draw their patrols together, then choose which banner to strike first. Destroy both armies.\n\nClaim both supply lines for armor and gold. Then connect the north and south signal towers to bring the valley under one command.",
+  "debriefing": "The last note points beneath the glacier. Kael opens a private channel. “If you turn that key, Commander, you will hear what I have kept outside.”",
   "player": {
     "gold": 800,
     "aether": 300
@@ -12,44 +14,222 @@
     "theme": "temperate",
     "obstacles": [],
     "elevation_paint": [
-      { "x": 0.0, "y": 0.0, "radius": 0.28, "amount": 0.75 },
-      { "x": -0.60, "y": 0.72, "radius": 0.36, "amount": 1.40 },
-      { "x": 0.72, "y": 0.22, "radius": 0.38, "amount": 1.45 },
-      { "x": 0.62, "y": -0.68, "radius": 0.34, "amount": 1.15 }
+      {
+        "x": 0.0,
+        "y": 0.0,
+        "radius": 0.28,
+        "amount": 0.75
+      },
+      {
+        "x": -0.6,
+        "y": 0.72,
+        "radius": 0.36,
+        "amount": 1.4
+      },
+      {
+        "x": 0.72,
+        "y": 0.22,
+        "radius": 0.38,
+        "amount": 1.45
+      },
+      {
+        "x": 0.62,
+        "y": -0.68,
+        "radius": 0.34,
+        "amount": 1.15
+      }
     ],
     "water_paint": [
-      { "x": -0.82, "y": 0.16, "radius": 0.16, "amount": 1.0 },
-      { "x": -0.56, "y": 0.16, "radius": 0.13, "amount": 1.0 },
-      { "x": 0.14, "y": 0.80, "radius": 0.16, "amount": 1.0 },
-      { "x": 0.14, "y": 0.54, "radius": 0.13, "amount": 1.0 },
-      { "x": 0.16, "y": -0.80, "radius": 0.16, "amount": 1.0 },
-      { "x": 0.16, "y": -0.54, "radius": 0.13, "amount": 1.0 }
+      {
+        "x": -0.82,
+        "y": 0.16,
+        "radius": 0.16,
+        "amount": 1.0
+      },
+      {
+        "x": -0.56,
+        "y": 0.16,
+        "radius": 0.13,
+        "amount": 1.0
+      },
+      {
+        "x": 0.14,
+        "y": 0.8,
+        "radius": 0.16,
+        "amount": 1.0
+      },
+      {
+        "x": 0.14,
+        "y": 0.54,
+        "radius": 0.13,
+        "amount": 1.0
+      },
+      {
+        "x": 0.16,
+        "y": -0.8,
+        "radius": 0.16,
+        "amount": 1.0
+      },
+      {
+        "x": 0.16,
+        "y": -0.54,
+        "radius": 0.13,
+        "amount": 1.0
+      }
     ]
   },
   "spawns": [
-    { "def_id": "vanguard_headquarters", "x": -0.74, "y": -0.62 },
-    { "def_id": "vanguard_barracks", "x": -0.42, "y": -0.78 },
-    { "def_id": "vanguard_refinery", "x": -0.80, "y": -0.30 },
-    { "def_id": "vanguard_tower", "x": -0.40, "y": -0.36 },
-    { "def_id": "vanguard_commander", "x": -0.54, "y": -0.50 },
-    { "def_id": "vanguard_paladin", "x": -0.44, "y": -0.54 },
-    { "def_id": "vanguard_tank", "x": -0.34, "y": -0.52, "count": 2, "spread": 0.09 },
-    { "def_id": "vanguard_infantry", "x": -0.44, "y": -0.24, "count": 4, "spread": 0.09 },
-    { "def_id": "vanguard_worker", "x": -0.68, "y": -0.42, "count": 3, "spread": 0.08 },
-    { "def_id": "swarm_hive", "x": -0.56, "y": 0.74 },
-    { "def_id": "swarm_ravager", "x": -0.44, "y": 0.56, "count": 2, "spread": 0.10 },
-    { "def_id": "swarm_broodling", "x": -0.30, "y": 0.50, "count": 3, "spread": 0.10 },
-    { "def_id": "swarm_spawnling", "x": -0.40, "y": 0.40, "count": 4, "spread": 0.12 },
-    { "def_id": "obsidian_obelisk", "x": 0.76, "y": 0.22 },
-    { "def_id": "obsidian_colossus", "x": 0.58, "y": 0.16 },
-    { "def_id": "obsidian_warden", "x": 0.56, "y": 0.00, "count": 2, "spread": 0.10 },
-    { "def_id": "obsidian_sentinel", "x": 0.46, "y": 0.28, "count": 3, "spread": 0.11 }
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.74,
+      "y": -0.62
+    },
+    {
+      "def_id": "vanguard_barracks",
+      "x": -0.42,
+      "y": -0.78
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.8,
+      "y": -0.3
+    },
+    {
+      "def_id": "vanguard_tower",
+      "x": -0.4,
+      "y": -0.36
+    },
+    {
+      "def_id": "vanguard_commander",
+      "x": -0.54,
+      "y": -0.5
+    },
+    {
+      "def_id": "vanguard_paladin",
+      "x": -0.44,
+      "y": -0.54
+    },
+    {
+      "def_id": "vanguard_tank",
+      "x": -0.34,
+      "y": -0.52,
+      "count": 2,
+      "spread": 0.09
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.44,
+      "y": -0.24,
+      "count": 4,
+      "spread": 0.09
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.68,
+      "y": -0.42,
+      "count": 3,
+      "spread": 0.08
+    },
+    {
+      "def_id": "swarm_hive",
+      "x": -0.56,
+      "y": 0.74
+    },
+    {
+      "def_id": "swarm_ravager",
+      "x": -0.44,
+      "y": 0.56,
+      "count": 2,
+      "spread": 0.1
+    },
+    {
+      "def_id": "swarm_broodling",
+      "x": -0.3,
+      "y": 0.5,
+      "count": 3,
+      "spread": 0.1
+    },
+    {
+      "def_id": "swarm_spawnling",
+      "x": -0.4,
+      "y": 0.4,
+      "count": 4,
+      "spread": 0.12
+    },
+    {
+      "def_id": "obsidian_obelisk",
+      "x": 0.76,
+      "y": 0.22
+    },
+    {
+      "def_id": "obsidian_colossus",
+      "x": 0.58,
+      "y": 0.16
+    },
+    {
+      "def_id": "obsidian_warden",
+      "x": 0.56,
+      "y": 0.0,
+      "count": 2,
+      "spread": 0.1
+    },
+    {
+      "def_id": "obsidian_sentinel",
+      "x": 0.46,
+      "y": 0.28,
+      "count": 3,
+      "spread": 0.11
+    }
   ],
   "resources": [
-    { "def_id": "gold_mine", "x": -0.58, "y": -0.10, "amount": 1800 },
-    { "def_id": "gold_mine", "x": 0.0, "y": -0.34, "amount": 1600 },
-    { "def_id": "aether_rift", "x": 0.0, "y": 0.0, "amount": 600 },
-    { "def_id": "aether_rift", "x": -0.82, "y": -0.80, "amount": 400 }
+    {
+      "def_id": "gold_mine",
+      "x": -0.66,
+      "y": -0.19,
+      "amount": 24000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.0,
+      "y": -0.34,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": 0.0,
+      "y": 0.0,
+      "amount": 4800
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.82,
+      "y": -0.8,
+      "amount": 4800
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.4,
+      "y": 0.73,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.75,
+      "y": 0.58,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.45,
+      "y": -0.52,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": 0.59,
+      "y": 0.62,
+      "amount": 4800
+    }
   ],
   "objectives": [
     {
@@ -58,17 +238,101 @@
       "x": 0.0,
       "y": 0.0,
       "required": 4,
-      "capture_seconds": 20.0
+      "capture_seconds": 20.0,
+      "landmark": "nexus"
     },
     {
       "type": "eliminate",
       "label": "Break the Crimson Swarm northern brood",
-      "alliances": [1]
+      "alliances": [
+        1
+      ]
     },
     {
       "type": "eliminate",
       "label": "Shatter the Obsidian eastern vanguard",
-      "alliances": [2]
+      "alliances": [
+        2
+      ]
+    },
+    {
+      "type": "reach",
+      "label": "Claim the brood road",
+      "x": -0.67,
+      "y": 0.49,
+      "required": 3,
+      "capture_seconds": 90,
+      "after": "Capture the Central Aether Nexus",
+      "operation": {
+        "gold": 500,
+        "squad": "vanguard_tank",
+        "count": 2,
+        "raid": "swarm_broodling",
+        "interval": 38
+      },
+      "landmark": "road"
+    },
+    {
+      "type": "reach",
+      "label": "Take the glass road",
+      "x": 0.63,
+      "y": -0.35,
+      "required": 3,
+      "capture_seconds": 90,
+      "after": "Capture the Central Aether Nexus",
+      "operation": {
+        "gold": 500,
+        "squad": "vanguard_paladin",
+        "count": 2,
+        "raid": "obsidian_sentinel",
+        "interval": 40
+      },
+      "landmark": "road"
+    },
+    {
+      "type": "reach",
+      "label": "Raise the north banner",
+      "x": 0.58,
+      "y": 0.78,
+      "required": 3,
+      "capture_seconds": 110,
+      "after": "Claim the brood road",
+      "operation": {
+        "raid": "swarm_broodling",
+        "interval": 41
+      },
+      "landmark": "banner"
+    },
+    {
+      "type": "reach",
+      "label": "Raise the south banner",
+      "x": -0.31,
+      "y": -0.77,
+      "required": 3,
+      "capture_seconds": 110,
+      "after": "Take the glass road",
+      "operation": {
+        "raid": "obsidian_sentinel",
+        "interval": 44
+      },
+      "landmark": "banner"
+    },
+    {
+      "type": "reach",
+      "label": "Optional · Rescue signal corps",
+      "x": -0.88,
+      "y": 0.76,
+      "required": 2,
+      "capture_seconds": 12,
+      "operation": {
+        "optional": true,
+        "gold": 320,
+        "award": "relay",
+        "squad": "vanguard_infantry",
+        "count": 2,
+        "radio": "[Scout Lyric] Three flags, four opinions, one very stressed flagpole."
+      },
+      "landmark": "signals"
     }
   ],
   "triggers": [
@@ -88,8 +352,20 @@
       "label": "Northern Swarm Rush",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": -0.38, "y": 0.62, "count": 7, "spread": 0.16 },
-          { "def_id": "swarm_ravager", "x": -0.42, "y": 0.65, "count": 3, "spread": 0.14 }
+          {
+            "def_id": "swarm_spawnling",
+            "x": -0.38,
+            "y": 0.62,
+            "count": 7,
+            "spread": 0.16
+          },
+          {
+            "def_id": "swarm_ravager",
+            "x": -0.42,
+            "y": 0.65,
+            "count": 3,
+            "spread": 0.14
+          }
         ]
       }
     },
@@ -104,13 +380,399 @@
       "label": "Obsidian Phalanx Advance",
       "wave": {
         "spawns": [
-          { "def_id": "obsidian_sentinel", "x": 0.66, "y": 0.10, "count": 6, "spread": 0.14 },
-          { "def_id": "obsidian_warden", "x": 0.68, "y": 0.25, "count": 4, "spread": 0.12 }
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.66,
+            "y": 0.1,
+            "count": 6,
+            "spread": 0.14
+          },
+          {
+            "def_id": "obsidian_warden",
+            "x": 0.68,
+            "y": 0.25,
+            "count": 4,
+            "spread": 0.12
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 122,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.14,
+            "y": 0.32,
+            "count": 4,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 122,
+      "label": "Rivals clash at the ford",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.11,
+            "y": 0.26,
+            "count": 3,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 218,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.14,
+            "y": 0.32,
+            "count": 4,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 218,
+      "label": "Rivals clash at the ford",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.11,
+            "y": 0.26,
+            "count": 3,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 322,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.14,
+            "y": 0.32,
+            "count": 4,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 322,
+      "label": "Rivals clash at the ford",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.11,
+            "y": 0.26,
+            "count": 3,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 391,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.14,
+            "y": 0.32,
+            "count": 4,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 391,
+      "label": "Rivals clash at the ford",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.11,
+            "y": 0.26,
+            "count": 3,
+            "spread": 0.11
+          }
         ]
       }
     }
   ],
   "requires": [
     "mission_7_shattered_causeway"
-  ]
+  ],
+  "world": {
+    "recon": "Two rival forces patrol the valley. Let them meet at the nexus, then hit a depot while its guards are away.",
+    "size": 384,
+    "features": [
+      {
+        "kind": "ridge",
+        "a": [
+          -0.42,
+          0.19
+        ],
+        "b": [
+          -0.14,
+          0.24
+        ],
+        "width": 0.041
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.26,
+          -0.24
+        ],
+        "b": [
+          0.72,
+          -0.17
+        ],
+        "width": 0.041
+      },
+      {
+        "kind": "ramp",
+        "a": [
+          0.43,
+          -0.41
+        ],
+        "b": [
+          0.43,
+          -0.07
+        ],
+        "width": 0.088
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.74,
+          -0.62
+        ],
+        "b": [
+          0,
+          0
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0,
+          0
+        ],
+        "b": [
+          -0.24,
+          0.42
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.24,
+          0.42
+        ],
+        "b": [
+          -0.56,
+          0.74
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.31,
+          -0.77
+        ],
+        "b": [
+          0,
+          0
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0,
+          0
+        ],
+        "b": [
+          0.63,
+          -0.35
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.63,
+          -0.35
+        ],
+        "b": [
+          0.76,
+          0.22
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.76,
+          0.22
+        ],
+        "b": [
+          0.58,
+          0.78
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.89,
+          -0.08
+        ],
+        "b": [
+          -0.7,
+          -0.05
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ruins",
+        "a": [
+          0.46,
+          0.4
+        ],
+        "b": [
+          0.6,
+          0.49
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ramp",
+        "a": [
+          -0.24,
+          0.11
+        ],
+        "b": [
+          -0.22,
+          0.38
+        ],
+        "width": 0.073
+      }
+    ],
+    "bases": [
+      {
+        "alliance": 1,
+        "home": [
+          -0.56,
+          0.74
+        ],
+        "mine": [
+          -0.38,
+          0.86
+        ],
+        "patrol": [
+          [
+            -0.67,
+            0.49
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            -0.52,
+            -0.46
+          ],
+          [
+            -0.45,
+            0.59
+          ]
+        ],
+        "interval": 26,
+        "expansion": null
+      },
+      {
+        "alliance": 2,
+        "home": [
+          0.76,
+          0.22
+        ],
+        "mine": [
+          0.88,
+          0.39
+        ],
+        "patrol": [
+          [
+            0.63,
+            -0.35
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            -0.31,
+            -0.77
+          ],
+          [
+            0.61,
+            0.18
+          ]
+        ],
+        "interval": 26,
+        "expansion": null
+      }
+    ],
+    "stakes": {
+      "Capture the Central Aether Nexus": "Both armies want the reactor feed. Take the junction before either can tap it.",
+      "Break the Crimson Swarm northern brood": "The northern brood has been taking prisoners off the valley road.",
+      "Shatter the Obsidian eastern vanguard": "The eastern vanguard is carrying orders for another purge.",
+      "Claim the brood road": "This is the route the prisoners took. Cut off the brood wagons.",
+      "Take the glass road": "The glass road carries ammunition to the siege line.",
+      "Raise the north banner": "The northern villages will come out of hiding when they see our colors.",
+      "Raise the south banner": "The southern militia need proof the road is ours before they march.",
+      "Optional · Rescue signal corps": "Our signal crew still has the codes that open the Citadel approaches."
+    },
+    "reactions": {
+      "Capture the Central Aether Nexus": "[Commander Vance] The Nexus is ours. Both armies just lost the thing they were fighting over.",
+      "Break the Crimson Swarm northern brood": "[Scout Lyric] Northern brood is broken. We found the prisoners. They are thin, and they are alive.",
+      "Shatter the Obsidian eastern vanguard": "[Archon Kael] One vanguard. I have a hundred. You have a handful of farmers and a flag.",
+      "Claim the brood road": "[Scout Lyric] Brood road is cut. Three wagons stopped. All three were full of people.",
+      "Take the glass road": "[Chief Rowan] Glass road is closed. Their siege line can throw rocks.",
+      "Raise the north banner": "[Scout Lyric] North banner is up. Doors are opening. They were watching us the whole time.",
+      "Raise the south banner": "[Commander Vance] South banner is flying. The militia are marching, and they are singing. Badly.",
+      "Optional · Rescue signal corps": "[Chief Rowan] Signal corps is safe. They still have the Citadel codes, sewn into a hat."
+    }
+  }
 }

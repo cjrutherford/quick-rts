@@ -116,7 +116,7 @@ pub fn migrate_map(data: &str) -> Result<String, MigrationError> {
             validate_map_v1(&lines)?;
             // Bound to a name because the array is built inline and would
             // otherwise be dropped before the borrow is used.
-            let dry: String = std::iter::repeat_n('0', MAP_CELLS).collect();
+            let dry: String = std::iter::repeat_n('0', lines[1].len()).collect();
             Ok(normalise_map_v2(&[MAP_HEADER_V2, lines[1], lines[2], &dry]))
         }
 
@@ -188,7 +188,7 @@ fn validate_map_v1(lines: &[&str]) -> Result<(), MigrationError> {
         )));
     }
     // Cells are `0`/`1`, so a correct grid is exactly MAP_CELLS characters.
-    if lines[1].len() != MAP_CELLS {
+    if crate::game::layer_size(lines[1].len()).is_none() && lines[1].len() != 4096 {
         return Err(shape(format!(
             "grid must be {MAP_CELLS} cells, got {}",
             lines[1].len()
@@ -198,7 +198,7 @@ fn validate_map_v1(lines: &[&str]) -> Result<(), MigrationError> {
     // was the original guess here and it was wrong: the validator rejected
     // every map the game itself writes. The round-trip test against
     // `save_map` is what caught it.
-    if lines[2].split(',').count() != MAP_CELLS {
+    if lines[2].split(',').count() != lines[1].len() {
         return Err(shape(format!(
             "elevation must have {MAP_CELLS} comma-separated values, got {}",
             lines[2].split(',').count()
@@ -234,7 +234,7 @@ fn validate_map_v2(lines: &[&str]) -> Result<(), MigrationError> {
         )));
     }
     validate_map_v1(&lines[..3])?;
-    if lines[3].len() != MAP_CELLS {
+    if lines[3].len() != lines[1].len() {
         return Err(shape(format!(
             "water must be {MAP_CELLS} cells, got {}",
             lines[3].len()

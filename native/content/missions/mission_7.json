@@ -1,57 +1,245 @@
 {
   "format": "RTSMISSION1",
+  "field_scale": 2.8,
   "id": "mission_7_shattered_causeway",
   "name": "Mission 7: Shattered Causeway",
-  "summary": "Act II · Sapphire Sound — Escort the Aether Reactor Convoy across the narrow sea-bridge under Obsidian fire.",
-  "briefing": "CHAPTER 7 — THE SHATTERED CAUSEWAY\n\nWith the Swarm hatcheries broken, the road east leads across the Sapphire Sound—a vast inland sea bridged only by the ancient Shattered Causeway.\n\nObsidian Resonance Obelisks command the eastern landing while Swarm stragglers prowl the northern reef. Fund armored reinforcements, escort the Aether Reactor Convoy across the central sea-bridge with at least two infantry, and hold the eastern beachhead for forty-five seconds.",
+  "summary": "Act II · Sapphire Sound — Rebuild the causeway under fire and tow the reactor across.",
+  "briefing": "The reactor is on the same truck that came through Iron Pass. Its driver has painted six white bars on the cab. He asks if the bridge will hold. Rowan changes the subject.\n\nSend one Harvester to each amber repair marker in turn. Protect it with armor until the water clears. If it is mining, cancel its mining order first. Reissue the crossing order after repairs.\n\nFund 500 gold of support. Take the reactor and two infantry east, hold for 45 seconds after delivery, then energize the lighthouse and the inland pylons.",
+  "debriefing": "The driver adds a seventh bar. Across the water, three columns of light rise from the delta. Every army on the coast can see where we are going.",
   "player": {
-    "gold": 650,
+    "gold": 320,
     "aether": 220
   },
   "terrain": {
     "theme": "temperate",
     "obstacles": [],
     "elevation_paint": [
-      { "x": 0.0, "y": 0.02, "radius": 0.24, "amount": 0.65 },
-      { "x": -0.78, "y": 0.58, "radius": 0.28, "amount": 1.25 },
-      { "x": 0.78, "y": 0.56, "radius": 0.30, "amount": 1.35 },
-      { "x": 0.74, "y": -0.62, "radius": 0.30, "amount": 1.15 }
+      {
+        "x": 0.0,
+        "y": 0.02,
+        "radius": 0.24,
+        "amount": 0.65
+      },
+      {
+        "x": -0.78,
+        "y": 0.58,
+        "radius": 0.28,
+        "amount": 1.25
+      },
+      {
+        "x": 0.78,
+        "y": 0.56,
+        "radius": 0.3,
+        "amount": 1.35
+      },
+      {
+        "x": 0.74,
+        "y": -0.62,
+        "radius": 0.3,
+        "amount": 1.15
+      }
     ],
     "water_paint": [
-      { "x": -0.26, "y": 0.56, "radius": 0.24, "amount": 1.0 },
-      { "x": 0.04, "y": 0.58, "radius": 0.26, "amount": 1.0 },
-      { "x": 0.34, "y": 0.56, "radius": 0.23, "amount": 1.0 },
-      { "x": -0.22, "y": -0.56, "radius": 0.24, "amount": 1.0 },
-      { "x": 0.08, "y": -0.58, "radius": 0.26, "amount": 1.0 },
-      { "x": 0.36, "y": -0.56, "radius": 0.23, "amount": 1.0 }
+      {
+        "x": -0.26,
+        "y": 0.56,
+        "radius": 0.24,
+        "amount": 1.0
+      },
+      {
+        "x": 0.04,
+        "y": 0.58,
+        "radius": 0.26,
+        "amount": 1.0
+      },
+      {
+        "x": 0.34,
+        "y": 0.56,
+        "radius": 0.23,
+        "amount": 1.0
+      },
+      {
+        "x": -0.22,
+        "y": -0.56,
+        "radius": 0.24,
+        "amount": 1.0
+      },
+      {
+        "x": 0.08,
+        "y": -0.58,
+        "radius": 0.26,
+        "amount": 1.0
+      },
+      {
+        "x": 0.36,
+        "y": -0.56,
+        "radius": 0.23,
+        "amount": 1.0
+      },
+      {
+        "x": -0.15,
+        "y": -0.21,
+        "radius": 0.14,
+        "amount": 1
+      },
+      {
+        "x": -0.15,
+        "y": 0,
+        "radius": 0.14,
+        "amount": 1
+      },
+      {
+        "x": -0.15,
+        "y": 0.21,
+        "radius": 0.14,
+        "amount": 1
+      },
+      {
+        "x": 0.28,
+        "y": -0.21,
+        "radius": 0.14,
+        "amount": 1
+      },
+      {
+        "x": 0.28,
+        "y": 0,
+        "radius": 0.14,
+        "amount": 1
+      },
+      {
+        "x": 0.28,
+        "y": 0.21,
+        "radius": 0.14,
+        "amount": 1
+      }
     ]
   },
   "spawns": [
-    { "def_id": "vanguard_headquarters", "x": -0.78, "y": -0.28 },
-    { "def_id": "vanguard_barracks", "x": -0.78, "y": -0.66 },
-    { "def_id": "vanguard_refinery", "x": -0.44, "y": -0.80 },
-    { "def_id": "vanguard_paladin", "x": -0.56, "y": -0.14 },
-    { "def_id": "vanguard_tank", "x": -0.56, "y": -0.30 },
-    { "def_id": "vanguard_infantry", "x": -0.48, "y": 0.04, "count": 4, "spread": 0.08 },
-    { "def_id": "vanguard_worker", "x": -0.60, "y": -0.50, "count": 3, "spread": 0.08 },
-    { "def_id": "obsidian_sentinel", "x": 0.54, "y": 0.10, "count": 3, "spread": 0.10 },
-    { "def_id": "obsidian_warden", "x": 0.68, "y": -0.06, "count": 2, "spread": 0.10 },
-    { "def_id": "obsidian_obelisk", "x": 0.78, "y": 0.34 },
-    { "def_id": "swarm_spawnling", "x": -0.56, "y": 0.78, "count": 4, "spread": 0.11 }
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.78,
+      "y": -0.28
+    },
+    {
+      "def_id": "vanguard_barracks",
+      "x": -0.78,
+      "y": -0.66
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.44,
+      "y": -0.8
+    },
+    {
+      "def_id": "vanguard_paladin",
+      "x": -0.56,
+      "y": -0.14
+    },
+    {
+      "def_id": "vanguard_tank",
+      "x": -0.56,
+      "y": -0.3
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.48,
+      "y": 0.04,
+      "count": 4,
+      "spread": 0.08
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.6,
+      "y": -0.5,
+      "count": 3,
+      "spread": 0.08
+    },
+    {
+      "def_id": "obsidian_sentinel",
+      "x": 0.54,
+      "y": 0.1,
+      "count": 3,
+      "spread": 0.1
+    },
+    {
+      "def_id": "obsidian_warden",
+      "x": 0.68,
+      "y": -0.06,
+      "count": 2,
+      "spread": 0.1
+    },
+    {
+      "def_id": "obsidian_obelisk",
+      "x": 0.78,
+      "y": 0.34
+    },
+    {
+      "def_id": "swarm_spawnling",
+      "x": -0.56,
+      "y": 0.78,
+      "count": 4,
+      "spread": 0.11
+    },
+    {
+      "def_id": "vanguard_tower",
+      "x": -0.45,
+      "y": -0.12
+    }
   ],
   "resources": [
-    { "def_id": "gold_mine", "x": -0.48, "y": -0.34, "amount": 1600 },
-    { "def_id": "aether_rift", "x": -0.76, "y": 0.22, "amount": 400 }
+    {
+      "def_id": "gold_mine",
+      "x": -0.59,
+      "y": -0.7,
+      "amount": 24000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.76,
+      "y": 0.22,
+      "amount": 4800
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.53,
+      "y": -0.32,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.78,
+      "y": -0.48,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.65,
+      "y": -0.18,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.84,
+      "y": 0.4,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": 0.7,
+      "y": -0.36,
+      "amount": 4800
+    }
   ],
   "objectives": [
     {
       "type": "escort",
       "label": "Escort the Aether Reactor Convoy across the Causeway",
-      "x": 0.80,
+      "x": 0.8,
       "y": 0.04,
       "escort_def": "vanguard_infantry",
       "required": 2,
-      "capture_seconds": 15.0
+      "capture_seconds": 15.0,
+      "landmark": "landing"
     },
     {
       "type": "spend",
@@ -63,6 +251,68 @@
       "label": "Defend the Eastern Bridgehead (45s)",
       "seconds": 45.0,
       "after": "Escort the Aether Reactor Convoy across the Causeway"
+    },
+    {
+      "type": "reach",
+      "label": "Harvester · west bridge",
+      "x": -0.31,
+      "y": 0,
+      "required": 1,
+      "capture_seconds": 55,
+      "operation": {
+        "worker": true,
+        "passage": true,
+        "radio": "[Chief Rowan] West deck connected. I am legally required to call this a bridge.",
+        "squad": "vanguard_tank",
+        "count": 3
+      },
+      "landmark": "bridge"
+    },
+    {
+      "type": "reach",
+      "label": "Harvester · east bridge",
+      "x": 0.12,
+      "y": 0,
+      "required": 1,
+      "capture_seconds": 60,
+      "after": "Harvester · west bridge",
+      "operation": {
+        "worker": true,
+        "passage": true,
+        "radio": "[Convoy Lead] The second bridge is open. Nobody breathe until I get across.",
+        "squad": "vanguard_paladin",
+        "count": 2
+      },
+      "landmark": "bridge"
+    },
+    {
+      "type": "reach",
+      "label": "Power the lighthouse",
+      "x": 0.78,
+      "y": 0.73,
+      "required": 3,
+      "capture_seconds": 115,
+      "after": "Defend the Eastern Bridgehead (45s)",
+      "operation": {
+        "raid": "obsidian_sentinel",
+        "interval": 38,
+        "gold": 70
+      },
+      "landmark": "lighthouse"
+    },
+    {
+      "type": "reach",
+      "label": "Synchronize the inland pylons",
+      "x": 0.71,
+      "y": -0.65,
+      "required": 3,
+      "capture_seconds": 115,
+      "after": "Power the lighthouse",
+      "operation": {
+        "raid": "obsidian_warden",
+        "interval": 46
+      },
+      "landmark": "pylons"
     }
   ],
   "triggers": [
@@ -82,24 +332,112 @@
       "label": "Northern Swarm Flank",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_spawnling", "x": -0.62, "y": 0.76, "count": 6, "spread": 0.14 },
-          { "def_id": "swarm_ravager", "x": -0.56, "y": 0.80, "count": 2, "spread": 0.14 }
+          {
+            "def_id": "swarm_spawnling",
+            "x": -0.62,
+            "y": 0.76,
+            "count": 6,
+            "spread": 0.14
+          },
+          {
+            "def_id": "swarm_ravager",
+            "x": -0.56,
+            "y": 0.8,
+            "count": 2,
+            "spread": 0.14
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 117,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.65,
+            "y": 0.21,
+            "count": 4,
+            "spread": 0.11
+          }
         ]
       }
     },
     {
       "action": "message",
-      "at_second": 68,
+      "at_second": 162,
       "text": "[Archon Kael] Seal the eastern bridgehead! Deploy an Obsidian Colossus!"
     },
     {
       "action": "spawn_wave",
-      "at_second": 70,
+      "at_second": 164,
       "label": "Obsidian Bridgehead Counter",
       "wave": {
         "spawns": [
-          { "def_id": "obsidian_sentinel", "x": 0.68, "y": -0.24, "count": 5, "spread": 0.14 },
-          { "def_id": "obsidian_colossus", "x": 0.76, "y": -0.32, "count": 2, "spread": 0.14 }
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.68,
+            "y": -0.24,
+            "count": 5,
+            "spread": 0.14
+          },
+          {
+            "def_id": "obsidian_colossus",
+            "x": 0.76,
+            "y": -0.32,
+            "count": 2,
+            "spread": 0.14
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 205,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_warden",
+            "x": 0.72,
+            "y": 0.54,
+            "count": 3,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 313,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.7,
+            "y": -0.25,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 378,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.9,
+            "y": -0.52,
+            "count": 4,
+            "spread": 0.11
+          }
         ]
       }
     }
@@ -113,5 +451,185 @@
     "y": 0.08,
     "label": "Aether Reactor Convoy",
     "speed_scale": 0.72
+  },
+  "world": {
+    "recon": "Send a gatherer to each broken deck in turn. Leave a reserve on the western shore to protect the mine. The convoy needs a clear path through both spans.",
+    "size": 384,
+    "features": [
+      {
+        "kind": "road",
+        "a": [
+          -0.78,
+          -0.28
+        ],
+        "b": [
+          -0.31,
+          0
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.31,
+          0
+        ],
+        "b": [
+          0.12,
+          0
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.12,
+          0
+        ],
+        "b": [
+          0.8,
+          0.04
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.71,
+          -0.65
+        ],
+        "b": [
+          0.8,
+          0.04
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.8,
+          0.04
+        ],
+        "b": [
+          0.78,
+          0.73
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.65,
+          0.46
+        ],
+        "b": [
+          -0.52,
+          0.33
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ruins",
+        "a": [
+          0.62,
+          -0.04
+        ],
+        "b": [
+          0.69,
+          -0.21
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.91,
+          0.48
+        ],
+        "b": [
+          -0.89,
+          -0.51
+        ],
+        "width": 0.029
+      }
+    ],
+    "bases": [
+      {
+        "alliance": 2,
+        "home": [
+          0.78,
+          0.34
+        ],
+        "mine": [
+          0.91,
+          0.51
+        ],
+        "patrol": [
+          [
+            0.8,
+            0.04
+          ],
+          [
+            0.12,
+            0
+          ],
+          [
+            -0.31,
+            0
+          ],
+          [
+            0.62,
+            0.27
+          ]
+        ],
+        "interval": 28,
+        "expansion": null
+      },
+      {
+        "alliance": 1,
+        "home": [
+          -0.69,
+          0.77
+        ],
+        "mine": [
+          -0.87,
+          0.61
+        ],
+        "patrol": [
+          [
+            -0.76,
+            0.22
+          ],
+          [
+            -0.78,
+            -0.28
+          ],
+          [
+            -0.55,
+            0.62
+          ]
+        ],
+        "interval": 28,
+        "expansion": null
+      }
+    ],
+    "stakes": {
+      "Escort the Aether Reactor Convoy across the Causeway": "The reactor is the only power source strong enough to restart the valley grid.",
+      "Fund causeway armor support (500 gold)": "The convoy cannot return fire. Give the drivers an armored escort.",
+      "Defend the Eastern Bridgehead (45s)": "The crew must uncouple the reactor before they can take shelter.",
+      "Harvester · west bridge": "The west deck fell under the last convoy. Send a gatherer to rebuild it.",
+      "Harvester · east bridge": "The first span ends on an island. Our engineer must finish the eastern link.",
+      "Power the lighthouse": "The relief ships are steering blind through the rocks. Light their way home.",
+      "Synchronize the inland pylons": "The reactor is live. Connect the pylons before the charge burns out the cables."
+    },
+    "reactions": {
+      "Escort the Aether Reactor Convoy across the Causeway": "[Convoy Lead] Reactor is across. I would like to never do that again, please.",
+      "Fund causeway armor support (500 gold)": "[Chief Rowan] Escort is paid for. The drivers have stopped writing letters home.",
+      "Defend the Eastern Bridgehead (45s)": "[Commander Vance] Bridgehead held. The crew is under cover and the reactor is ours to use.",
+      "Harvester · west bridge": "[Chief Rowan] West deck is sound. I walked it myself. Quickly.",
+      "Harvester · east bridge": "[Chief Rowan] East span is joined. That bridge has been broken since before Lyric was born.",
+      "Power the lighthouse": "[Convoy Lead] Lighthouse is lit! Four ships just turned together. They can see the rocks.",
+      "Synchronize the inland pylons": "[Scout Lyric] Pylons in step. There are lights in the valley. Actual kitchen windows."
+    }
   }
 }

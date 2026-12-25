@@ -1,50 +1,206 @@
 {
   "format": "RTSMISSION1",
+  "field_scale": 2.65,
   "id": "mission_6_brood_basin",
   "name": "Mission 6: The Brood Basin",
-  "summary": "Act II · Sunken Marshlands — Roll out Ironclad Siege Tanks across the flooded bog islands and purge the Swarm Hatcheries.",
-  "briefing": "CHAPTER 6 — THE BROOD BASIN (ACT II OPENS)\n\nAfter holding Cinderwall, Vanguard Intelligence tracked the Crimson Swarm's retreating packs into the sunken viridian marshlands of the Brood Basin.\n\nDeep emerald bog channels slice the basin into three flooded islands. Chief Engineer Rowan has cleared the new Ironclad Siege Tank division for field deployment. Secure the central marsh bridgehead, roll out armored siege columns, and burn both Brood Hatcheries to ash.",
+  "summary": "Act II · Sunken Marshlands — Silence two living hatcheries and scour the Brood Basin.",
+  "briefing": "The cable ends in a drowned pumping station. Two hatcheries cling to its turbines. Each pulse brings another clutch to life. Rowan has brought the first Ironclads down on barges.\n\nFund the armored column and take the west bridgehead. Each living hatchery breeds raiders. Destroy either one first to cut its stream of reinforcements.\n\nFlush the three spawning pools in order and clear the Swarm. A scouting party can recover the abandoned siege guns south of the basin.",
+  "debriefing": "Inside the station, Rowan finds a circuit that can reverse the signal. It needs a reactor and a connection to the Nexus across Sapphire Sound.",
   "player": {
-    "gold": 650,
+    "gold": 340,
     "aether": 240
   },
   "terrain": {
     "theme": "swamp",
     "obstacles": [],
     "elevation_paint": [
-      { "x": -0.68, "y": -0.64, "radius": 0.36, "amount": 0.65 },
-      { "x": -0.15, "y": 0.02, "radius": 0.26, "amount": 0.60 },
-      { "x": 0.64, "y": 0.58, "radius": 0.38, "amount": 1.35 },
-      { "x": 0.74, "y": -0.18, "radius": 0.32, "amount": 1.15 },
-      { "x": -0.62, "y": 0.56, "radius": 0.30, "amount": 0.95 }
+      {
+        "x": -0.68,
+        "y": -0.64,
+        "radius": 0.36,
+        "amount": 0.65
+      },
+      {
+        "x": -0.15,
+        "y": 0.02,
+        "radius": 0.26,
+        "amount": 0.6
+      },
+      {
+        "x": 0.64,
+        "y": 0.58,
+        "radius": 0.38,
+        "amount": 1.35
+      },
+      {
+        "x": 0.74,
+        "y": -0.18,
+        "radius": 0.32,
+        "amount": 1.15
+      },
+      {
+        "x": -0.62,
+        "y": 0.56,
+        "radius": 0.3,
+        "amount": 0.95
+      }
     ],
     "water_paint": [
-      { "x": -0.35, "y": 0.56, "radius": 0.19, "amount": 1.0 },
-      { "x": -0.14, "y": 0.44, "radius": 0.18, "amount": 1.0 },
-      { "x": 0.14, "y": 0.42, "radius": 0.17, "amount": 1.0 },
-      { "x": 0.24, "y": -0.22, "radius": 0.19, "amount": 1.0 },
-      { "x": 0.18, "y": -0.48, "radius": 0.17, "amount": 1.0 },
-      { "x": -0.78, "y": 0.78, "radius": 0.18, "amount": 1.0 }
+      {
+        "x": -0.35,
+        "y": 0.56,
+        "radius": 0.19,
+        "amount": 1.0
+      },
+      {
+        "x": -0.14,
+        "y": 0.44,
+        "radius": 0.18,
+        "amount": 1.0
+      },
+      {
+        "x": 0.14,
+        "y": 0.42,
+        "radius": 0.17,
+        "amount": 1.0
+      },
+      {
+        "x": 0.24,
+        "y": -0.22,
+        "radius": 0.19,
+        "amount": 1.0
+      },
+      {
+        "x": 0.18,
+        "y": -0.48,
+        "radius": 0.17,
+        "amount": 1.0
+      },
+      {
+        "x": -0.78,
+        "y": 0.78,
+        "radius": 0.18,
+        "amount": 1.0
+      }
     ]
   },
   "spawns": [
-    { "def_id": "vanguard_headquarters", "x": -0.74, "y": -0.48 },
-    { "def_id": "vanguard_barracks", "x": -0.72, "y": -0.80 },
-    { "def_id": "vanguard_refinery", "x": -0.34, "y": -0.80 },
-    { "def_id": "vanguard_commander", "x": -0.54, "y": -0.44 },
-    { "def_id": "vanguard_tank", "x": -0.46, "y": -0.54, "count": 2, "spread": 0.09 },
-    { "def_id": "vanguard_infantry", "x": -0.40, "y": -0.34, "count": 4, "spread": 0.09 },
-    { "def_id": "vanguard_worker", "x": -0.52, "y": -0.68, "count": 3, "spread": 0.08 },
-    { "def_id": "swarm_hive", "x": 0.68, "y": 0.62 },
-    { "def_id": "swarm_hive", "x": 0.76, "y": -0.14 },
-    { "def_id": "swarm_ravager", "x": 0.50, "y": 0.46, "count": 3, "spread": 0.11 },
-    { "def_id": "swarm_broodling", "x": 0.56, "y": -0.06, "count": 3, "spread": 0.11 },
-    { "def_id": "swarm_spawnling", "x": 0.36, "y": 0.22, "count": 5, "spread": 0.13 }
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.74,
+      "y": -0.48
+    },
+    {
+      "def_id": "vanguard_barracks",
+      "x": -0.72,
+      "y": -0.8
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.34,
+      "y": -0.8
+    },
+    {
+      "def_id": "vanguard_commander",
+      "x": -0.54,
+      "y": -0.44
+    },
+    {
+      "def_id": "vanguard_tank",
+      "x": -0.46,
+      "y": -0.54,
+      "count": 2,
+      "spread": 0.09
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.4,
+      "y": -0.34,
+      "count": 4,
+      "spread": 0.09
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.52,
+      "y": -0.68,
+      "count": 3,
+      "spread": 0.08
+    },
+    {
+      "def_id": "swarm_hive",
+      "x": 0.68,
+      "y": 0.62
+    },
+    {
+      "def_id": "swarm_hive",
+      "x": 0.76,
+      "y": -0.14
+    },
+    {
+      "def_id": "swarm_ravager",
+      "x": 0.5,
+      "y": 0.46,
+      "count": 3,
+      "spread": 0.11
+    },
+    {
+      "def_id": "swarm_broodling",
+      "x": 0.56,
+      "y": -0.06,
+      "count": 3,
+      "spread": 0.11
+    },
+    {
+      "def_id": "swarm_spawnling",
+      "x": 0.36,
+      "y": 0.22,
+      "count": 5,
+      "spread": 0.13
+    }
   ],
   "resources": [
-    { "def_id": "gold_mine", "x": -0.12, "y": -0.72, "amount": 1800 },
-    { "def_id": "gold_mine", "x": -0.38, "y": 0.18, "amount": 1400 },
-    { "def_id": "aether_rift", "x": -0.54, "y": -0.86, "amount": 450 }
+    {
+      "def_id": "gold_mine",
+      "x": -0.2,
+      "y": -0.69,
+      "amount": 24000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.38,
+      "y": 0.18,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.54,
+      "y": -0.86,
+      "amount": 4800
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.53,
+      "y": -0.78,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.79,
+      "y": -0.63,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.62,
+      "y": -0.05,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": 0.68,
+      "y": -0.78,
+      "amount": 4800
+    }
   ],
   "objectives": [
     {
@@ -53,7 +209,8 @@
       "x": -0.15,
       "y": 0.0,
       "required": 3,
-      "capture_seconds": 15.0
+      "capture_seconds": 15.0,
+      "landmark": "bridgehead"
     },
     {
       "type": "spend",
@@ -63,7 +220,94 @@
     {
       "type": "eliminate",
       "label": "Purge all Crimson Brood Hatcheries & Swarm",
-      "alliances": [1]
+      "alliances": [
+        1
+      ]
+    },
+    {
+      "type": "reach",
+      "label": "Destroy the south hatchery",
+      "x": 0.76,
+      "y": -0.14,
+      "required": 1,
+      "operation": {
+        "destroy": "swarm_hive",
+        "raid": "swarm_broodling",
+        "interval": 26,
+        "gold": 70
+      }
+    },
+    {
+      "type": "reach",
+      "label": "Destroy the north hatchery",
+      "x": 0.68,
+      "y": 0.62,
+      "required": 1,
+      "operation": {
+        "destroy": "swarm_hive",
+        "raid": "swarm_spawnling",
+        "interval": 26,
+        "gold": 70
+      }
+    },
+    {
+      "type": "reach",
+      "label": "Drain the lower pool",
+      "x": 0.52,
+      "y": -0.59,
+      "required": 3,
+      "capture_seconds": 95,
+      "after": "Secure the Western Bridgehead",
+      "operation": {
+        "raid": "swarm_spawnling",
+        "interval": 26
+      },
+      "landmark": "pool"
+    },
+    {
+      "type": "reach",
+      "label": "Burn the reed beds",
+      "x": 0.46,
+      "y": 0.18,
+      "required": 3,
+      "capture_seconds": 100,
+      "after": "Drain the lower pool",
+      "operation": {
+        "raid": "swarm_broodling",
+        "interval": 38
+      },
+      "landmark": "reeds"
+    },
+    {
+      "type": "reach",
+      "label": "Purge the spawning basin",
+      "x": -0.19,
+      "y": 0.77,
+      "required": 3,
+      "capture_seconds": 105,
+      "after": "Burn the reed beds",
+      "operation": {
+        "raid": "swarm_ravager",
+        "interval": 48
+      },
+      "landmark": "basin"
+    },
+    {
+      "type": "reach",
+      "label": "Optional · Recover siege guns",
+      "x": -0.06,
+      "y": -0.89,
+      "required": 2,
+      "capture_seconds": 12,
+      "operation": {
+        "optional": true,
+        "gold": 70,
+        "award": "guns",
+        "squad": "vanguard_tank",
+        "count": 2,
+        "radio": "[Chief Rowan] Guns recovered. The previous owners seem to have been digested."
+      },
+      "landmark": "artillery"
     }
   ],
   "triggers": [
@@ -83,15 +327,27 @@
       "label": "Basin Skirmishers",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_mite", "x": 0.48, "y": 0.35, "count": 7, "spread": 0.16 },
-          { "def_id": "swarm_ravager", "x": 0.56, "y": 0.44, "count": 2, "spread": 0.14 }
+          {
+            "def_id": "swarm_mite",
+            "x": 0.48,
+            "y": 0.35,
+            "count": 7,
+            "spread": 0.16
+          },
+          {
+            "def_id": "swarm_ravager",
+            "x": 0.56,
+            "y": 0.44,
+            "count": 2,
+            "spread": 0.14
+          }
         ]
       }
     },
     {
       "action": "message",
       "at_second": 73,
-      "text": "[Brood-Seer] The steel-shells trespass in the mire... drown them in teeth and chitin!"
+      "text": "[Brood-Seer] The steel-shells trespass in the mire... drown them in teeth and chicken!"
     },
     {
       "action": "spawn_wave",
@@ -99,13 +355,389 @@
       "label": "Hatchery Counter-Charge",
       "wave": {
         "spawns": [
-          { "def_id": "swarm_ravager", "x": 0.64, "y": 0.0, "count": 4, "spread": 0.14 },
-          { "def_id": "swarm_broodling", "x": 0.58, "y": 0.42, "count": 5, "spread": 0.16 }
+          {
+            "def_id": "swarm_ravager",
+            "x": 0.64,
+            "y": 0.0,
+            "count": 4,
+            "spread": 0.14
+          },
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.58,
+            "y": 0.42,
+            "count": 5,
+            "spread": 0.16
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 133,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": 0.74,
+            "y": 0.56,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 217,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_ravager",
+            "x": 0.44,
+            "y": 0.36,
+            "count": 3,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 320,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_broodling",
+            "x": -0.05,
+            "y": 0.8,
+            "count": 6,
+            "spread": 0.11
+          }
         ]
       }
     }
   ],
   "requires": [
     "mission_5_last_stand"
-  ]
+  ],
+  "world": {
+    "recon": "Each hatchery runs its own mine. Cut the southern supply line first. Longbow artillery from a siege foundry can break cover at the basin.",
+    "size": 320,
+    "features": [
+      {
+        "kind": "river",
+        "a": [
+          -0.92,
+          0.63
+        ],
+        "b": [
+          -0.14,
+          0.44
+        ],
+        "width": 0.047
+      },
+      {
+        "kind": "river",
+        "a": [
+          -0.14,
+          0.44
+        ],
+        "b": [
+          0.24,
+          -0.22
+        ],
+        "width": 0.047
+      },
+      {
+        "kind": "river",
+        "a": [
+          0.24,
+          -0.22
+        ],
+        "b": [
+          0.18,
+          -0.48
+        ],
+        "width": 0.047
+      },
+      {
+        "kind": "river",
+        "a": [
+          0.18,
+          -0.48
+        ],
+        "b": [
+          0.21,
+          -0.99
+        ],
+        "width": 0.047
+      },
+      {
+        "kind": "ford",
+        "a": [
+          -0.52,
+          0.74
+        ],
+        "b": [
+          -0.53,
+          0.21
+        ],
+        "width": 0.088
+      },
+      {
+        "kind": "bridge",
+        "a": [
+          -0.12,
+          0
+        ],
+        "b": [
+          0.42,
+          0
+        ],
+        "width": 0.088
+      },
+      {
+        "kind": "ford",
+        "a": [
+          -0.04,
+          -0.74
+        ],
+        "b": [
+          0.41,
+          -0.74
+        ],
+        "width": 0.088
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.74,
+          -0.48
+        ],
+        "b": [
+          -0.15,
+          0
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.15,
+          0
+        ],
+        "b": [
+          0.44,
+          0
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.44,
+          0
+        ],
+        "b": [
+          0.76,
+          -0.14
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.76,
+          -0.14
+        ],
+        "b": [
+          0.68,
+          0.62
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.68,
+          0.62
+        ],
+        "b": [
+          -0.19,
+          0.77
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.19,
+          0.77
+        ],
+        "b": [
+          -0.52,
+          0.74
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.74,
+          -0.48
+        ],
+        "b": [
+          -0.06,
+          -0.89
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.06,
+          -0.89
+        ],
+        "b": [
+          0.52,
+          -0.59
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.52,
+          -0.59
+        ],
+        "b": [
+          0.76,
+          -0.14
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.68,
+          0.13
+        ],
+        "b": [
+          -0.51,
+          -0.14
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ruins",
+        "a": [
+          0.43,
+          0.51
+        ],
+        "b": [
+          0.45,
+          0.33
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ford",
+        "a": [
+          -0.24,
+          0.15
+        ],
+        "b": [
+          -0.05,
+          0.75
+        ],
+        "width": 0.073
+      }
+    ],
+    "bases": [
+      {
+        "alliance": 1,
+        "home": [
+          0.68,
+          0.62
+        ],
+        "mine": [
+          0.87,
+          0.71
+        ],
+        "patrol": [
+          [
+            -0.19,
+            0.77
+          ],
+          [
+            -0.15,
+            0
+          ],
+          [
+            0.54,
+            0.5
+          ]
+        ],
+        "interval": 30,
+        "expansion": null
+      },
+      {
+        "alliance": 1,
+        "home": [
+          0.76,
+          -0.14
+        ],
+        "mine": [
+          0.89,
+          -0.34
+        ],
+        "patrol": [
+          [
+            0.52,
+            -0.59
+          ],
+          [
+            -0.06,
+            -0.89
+          ],
+          [
+            -0.56,
+            -0.44
+          ],
+          [
+            0.61,
+            -0.11
+          ]
+        ],
+        "interval": 30,
+        "expansion": null
+      }
+    ],
+    "stakes": {
+      "Secure the Western Bridgehead": "The bridge is the only way to get siege guns into the basin.",
+      "Deploy armored siege column (600 gold)": "The nests are buried in stone. We need armor to get close enough.",
+      "Purge all Crimson Brood Hatcheries & Swarm": "One surviving brood can start the whole infestation again.",
+      "Destroy the south hatchery": "The southern nest feeds the raiders cutting our supply road.",
+      "Destroy the north hatchery": "The northern hive is sending fresh broods downriver to the coast.",
+      "Drain the lower pool": "The eggs survive underwater. Open the sluice and expose them.",
+      "Burn the reed beds": "The reeds hide runners carrying eggs out of the basin.",
+      "Purge the spawning basin": "The remaining larvae are stranded in the basin. Finish this before the rain.",
+      "Optional · Recover siege guns": "The abandoned guns can cover our engineers on the causeway."
+    },
+    "reactions": {
+      "Secure the Western Bridgehead": "[Chief Rowan] Bridgehead is ours. Bring the guns over one at a time and nobody sneeze.",
+      "Deploy armored siege column (600 gold)": "[Chief Rowan] Siege column formed up. The ground shakes when they idle.",
+      "Purge all Crimson Brood Hatcheries & Swarm": "[Commander Vance] The basin is quiet. Listen to it. Nobody here has heard that in two years.",
+      "Destroy the south hatchery": "[Scout Lyric] South nest is down. The road behind us just stopped moving.",
+      "Destroy the north hatchery": "[Brood-Seer] You burn the cradle and call it peace. The river remembers, steel-shell.",
+      "Drain the lower pool": "[Chief Rowan] Pool is drained. I will not describe what was at the bottom.",
+      "Burn the reed beds": "[Scout Lyric] Reeds are burning. The runners broke cover. None of them got past the bank.",
+      "Purge the spawning basin": "[Commander Vance] Last larva is accounted for. Now let it rain.",
+      "Optional · Recover siege guns": "[Chief Rowan] Siege guns recovered. A little mud in the breech. Adds character."
+    }
+  }
 }

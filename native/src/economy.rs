@@ -138,7 +138,9 @@ pub const REFINERY_DEF_ID: &str = "vanguard_refinery";
 pub const MAX_QUEUE: usize = 5;
 
 /// How much one trip carries.
-pub const CARGO_CAPACITY: u32 = 10;
+pub const CARGO_CAPACITY: u32 = 20;
+const GOLD_CYCLE_SECONDS: f32 = 2.0;
+const AETHER_PER_CYCLE: u32 = 5;
 
 /// Slack, in cells, added around a structure's footprint for delivery.
 ///
@@ -306,6 +308,16 @@ impl GameState {
             return ProductionRequest::Refused(ProductionError::NoSuchBuilding);
         };
 
+        if matches!(def_id, "vanguard_plating" | "vanguard_optics")
+            && (self.theater.tech.contains(&def_id)
+                || self
+                    .world
+                    .query::<&Building>()
+                    .iter()
+                    .any(|(_, b)| b.queue.iter().any(|q| q.def_id == def_id)))
+        {
+            return ProductionRequest::Refused(ProductionError::NotProducible);
+        }
         if !table.can_produce(actual_id, def_id) {
             return ProductionRequest::Refused(ProductionError::NotProducible);
         }
@@ -408,8 +420,14 @@ impl GameState {
     /// Is this footprint clear of terrain, other structures and resource nodes?
     pub fn can_place_at(&self, def: &UnitDefinition, x: f32, y: f32) -> bool {
         let (cx, cy) = self.world_to_grid(Vec3::new(x, y, 0.0));
-        let r = footprint_radius_cells(def.radius);
-        if cx - r < 0 || cy - r < 0 || cx + r >= MAP_SIZE as i32 || cy + r >= MAP_SIZE as i32 {
+        let r = footprint_radius_cells(
+            def.radius / self.field_scale * self.map.size() as f32 / MAP_SIZE as f32,
+        );
+        if cx - r < 0
+            || cy - r < 0
+            || cx + r >= self.map.size() as i32
+            || cy + r >= self.map.size() as i32
+        {
             return false;
         }
         for dx in -r..=r {
@@ -451,7 +469,7 @@ impl GameState {
             {
                 continue;
             }
-            let combined = def.radius + building.radius;
+            let combined = (def.radius + building.radius) / self.field_scale;
             if other.position.distance(center) < combined {
                 hit = true;
                 break;
@@ -486,6 +504,32 @@ impl GameState {
         let stable_id: &'static str = content::intern_id(&def.id);
         drop(table);
         let structure = self.spawn_definition(stable_id, x, y, Some(Building::new(stable_id)));
+        // Field fortifications and industrial sites go up in stages. Queue orders
+        // immediately, but leave the line idle until assembly is finished.
+        if matches!(
+            stable_id,
+            "vanguard_wall"
+                | "vanguard_gate"
+                | "vanguard_lab"
+                | "vanguard_foundry"
+                | "vanguard_barracks"
+                | "vanguard_tower"
+        ) {
+            let total = content::content().require(stable_id).build_time.max(1.);
+            let damage = {
+                let mut stats = self.world.get::<&mut CombatStats>(structure).unwrap();
+                stats.hp *= 0.25;
+                std::mem::take(&mut stats.damage)
+            };
+            let _ = self.world.insert_one(
+                structure,
+                crate::world::Construction {
+                    remaining: total,
+                    total,
+                    damage,
+                },
+            );
+        }
         // A refinery is also a gold drop-off. Only attach it when a free
         // vent is within reach, using the same rules as a manual order.
         if stable_id == REFINERY_DEF_ID {
@@ -507,6 +551,36 @@ impl GameState {
         self.push_order_ping(Vec3::new(x, y, 0.0), [0.35, 0.96, 0.85]);
         self.push_audio("build_placed", 0, true);
         ProductionRequest::Accepted
+    }
+
+    /// Describe a legal placement before the player commits the gold.
+    pub fn placement_hint(&self, def_id: &str, x: f32, y: f32) -> &'static str {
+        if def_id != REFINERY_DEF_ID {
+            return match def_id {
+                "vanguard_gate" => "Friendly passage · blocks enemy troops",
+                "vanguard_wall" => "Blocks movement · leave space for a gate",
+                "vanguard_foundry" => "Trains artillery and tanks · gatherers speed assembly",
+                "vanguard_lab" => "Army-wide upgrades · gatherers speed assembly",
+                "vanguard_barracks" | "vanguard_tower" => "Nearby gatherers speed assembly",
+                _ => "",
+            };
+        }
+        let site = Vec3::new(x, y, 0.0);
+        if self
+            .world
+            .query::<(&Unit, &ResourceNode)>()
+            .iter()
+            .any(|(id, (unit, node))| {
+                node.resource_type == ResourceType::Aether
+                    && node.amount_remaining > 0
+                    && unit.position.distance(site) <= self.collect_range()
+                    && self.collectors_on(id) == 0
+            })
+        {
+            "Aether extraction + gold drop-off"
+        } else {
+            "Gold drop-off only · Find a cyan rift for Aether"
+        }
     }
 
     /// How far a collector must be from a node, in world units.
@@ -630,13 +704,17 @@ impl GameState {
         let _ = self.world.remove_one::<crate::game::FlowTarget>(collector);
         let _ = self.world.remove_one::<crate::game::Path>(collector);
         let _ = self.world.remove_one::<crate::game::RouteGoal>(collector);
-        let _ = self.world.insert_one(
-            collector,
-            Gatherer {
-                target_mine: Some(node),
-                harvest_cooldown: 0.0,
-            },
-        );
+        if let Ok(mut worker) = self.world.get::<&mut Gatherer>(collector) {
+            worker.target_mine = Some(node);
+        } else {
+            let _ = self.world.insert_one(
+                collector,
+                Gatherer {
+                    target_mine: Some(node),
+                    harvest_cooldown: 0.0,
+                },
+            );
+        }
         // tick_harvest routes loaded workers home before visiting the new node.
         Ok(())
     }
@@ -653,14 +731,19 @@ impl GameState {
         else {
             return false;
         };
-        if alliance != PLAYER_ALLIANCE {
+        if alliance != PLAYER_ALLIANCE || self.world.get::<&Building>(building).is_err() {
             return false;
         }
 
         let def_radius = content::content().require(def_id).radius;
         let (cx, cy) = self.world_to_grid(pos);
-        let r = footprint_radius_cells(def_radius);
+        let r = footprint_radius_cells(
+            def_radius / self.field_scale * self.map.size() as f32 / MAP_SIZE as f32,
+        );
 
+        if def_id == "vanguard_gate" {
+            return self.world.despawn(building).is_ok();
+        }
         // Despawn first, and only release the footprint if it actually worked.
         //
         // The order matters. Releasing occupancy before the despawn means a
@@ -679,7 +762,8 @@ impl GameState {
         for dx in -r..=r {
             for dy in -r..=r {
                 let (gx, gy) = (cx + dx, cy + dy);
-                if gx < 0 || gx >= MAP_SIZE as i32 || gy < 0 || gy >= MAP_SIZE as i32 {
+                if gx < 0 || gx >= self.map.size() as i32 || gy < 0 || gy >= self.map.size() as i32
+                {
                     continue;
                 }
                 self.map.occupied[gx as usize][gy as usize] = false;
@@ -720,6 +804,13 @@ impl GameState {
             .collect();
 
         for building in buildings {
+            if self
+                .world
+                .get::<&crate::world::Construction>(building)
+                .is_ok()
+            {
+                continue;
+            }
             // Collect what completes this tick before mutating, so the world
             // is not borrowed across the spawn.
             let mut completed: Option<(hecs::Entity, &'static str, Option<Vec3>)> = None;
@@ -761,7 +852,17 @@ impl GameState {
         let Ok(origin) = self.world.get::<&Unit>(producer).map(|u| u.position) else {
             return;
         };
-        let exits = self.walkable_neighbours(origin, 8);
+        if matches!(def_id, "vanguard_plating" | "vanguard_optics") {
+            self.theater.tech.push(def_id);
+            for (_, stats) in self.world.query_mut::<&mut CombatStats>() {
+                if stats.alliance == 0 {
+                    crate::world::upgrade(stats, def_id)
+                }
+            }
+            self.push_audio("unit_trained", 0, false);
+            return;
+        }
+        let exits = self.walkable_neighbours(origin, self.escape_radius_cells(origin) + 3);
         let spawn_at = exits.first().copied().unwrap_or(origin);
         let recruit = self.spawn_definition(def_id, spawn_at.x, spawn_at.y, None);
         if let Some(goal) = rally
@@ -823,11 +924,9 @@ impl GameState {
                 cooldown_updates.push((id, next));
                 continue;
             }
-            // Half a hold per cycle, matching what a worker took from the same
-            // node, so the two resources stay comparable per collector.
             let per_cycle = match res.resource_type {
                 ResourceType::Gold => CARGO_CAPACITY,
-                ResourceType::Aether => CARGO_CAPACITY / 2,
+                ResourceType::Aether => AETHER_PER_CYCLE,
             };
             let actually = per_cycle.min(res.amount_remaining);
             taken.push((node, actually, kind));
@@ -864,7 +963,7 @@ impl GameState {
 
     pub fn tick_harvest(&mut self, dt: f32) {
         // Named, because a seven-field anonymous tuple is unreviewable. The
-        // order is: entity, position, mine, capacity, kind, resource, home.
+        // order is: entity, position, mine, cooldown, kind, resource, home.
         let workers: Vec<HarvesterSnapshot> = self
             .world
             .query::<(&Unit, &Gatherer, &Cargo)>()
@@ -882,13 +981,17 @@ impl GameState {
             })
             .collect();
 
-        let mut take_from_mine: Vec<(hecs::Entity, u32, ResourceKind)> = Vec::new();
+        let mut depleted = Vec::new();
         let mut set_path: Vec<(hecs::Entity, Vec3, Vec<Vec3>)> = Vec::new();
         let mut deposit = Vec::new();
         let mut cargo_updates = Vec::new();
         let mut gatherer_updates = Vec::new();
 
         for (id, pos, target_mine, cooldown, kind, amount, delivery) in workers {
+            // Travel counts toward the mining cycle. Overlapping pickup and
+            // delivery ranges must never allow a fresh load every few frames.
+            let cooldown = (cooldown - dt).max(0.0);
+            gatherer_updates.push((id, target_mine, cooldown));
             // Carrying something: get it home.
             if amount > 0 {
                 if let Some(refinery) = delivery {
@@ -905,10 +1008,6 @@ impl GameState {
                                     delivery_target: None,
                                 },
                             ));
-                            // Cooldown resets because mining rate is limited by
-                            // the round trip, not by a timer at the face: one
-                            // load per visit, then walk home.
-                            gatherer_updates.push((id, target_mine, 0.0));
                         }
                         Some(rp) => {
                             if self.needs_route(id, rp)
@@ -921,16 +1020,15 @@ impl GameState {
                             }
                         }
                         None => {
-                            // Refinery destroyed mid-trip: cargo is lost.
+                            // Keep the load and look for a surviving drop-off.
                             cargo_updates.push((
                                 id,
                                 Cargo {
                                     kind,
-                                    amount: 0,
+                                    amount,
                                     delivery_target: None,
                                 },
                             ));
-                            gatherer_updates.push((id, target_mine, 0.0));
                         }
                     }
                     continue;
@@ -998,35 +1096,37 @@ impl GameState {
                 continue;
             };
 
-            if (mine_pos - pos).length() < 0.15 {
-                let res_type = self
-                    .world
-                    .get::<&ResourceNode>(mine)
-                    .map(|r| r.resource_type)
-                    .unwrap_or(ResourceType::Gold);
-                let next_cooldown = cooldown - dt;
-                if next_cooldown <= 0.0 {
-                    let per_trip = match res_type {
-                        ResourceType::Gold => CARGO_CAPACITY,
-                        ResourceType::Aether => CARGO_CAPACITY / 2,
-                    };
-                    let mined_kind = match res_type {
-                        ResourceType::Gold => ResourceKind::Gold,
-                        ResourceType::Aether => ResourceKind::Aether,
-                    };
-                    take_from_mine.push((mine, per_trip, mined_kind));
-                    cargo_updates.push((
-                        id,
-                        Cargo {
-                            kind: mined_kind,
-                            amount: per_trip,
-                            delivery_target: None,
-                        },
-                    ));
-                    gatherer_updates.push((id, Some(mine), 1.0));
-                } else {
-                    gatherer_updates.push((id, Some(mine), next_cooldown));
+            if (mine_pos - pos).length() < 0.15 / self.field_scale {
+                if cooldown > 0.0 {
+                    continue;
                 }
+                // Reserve this load immediately so simultaneous workers share
+                // the last partial hold without duplicating ore.
+                let Ok(mut node) = self.world.get::<&mut ResourceNode>(mine) else {
+                    continue;
+                };
+                let (kind, capacity, cycle) = match node.resource_type {
+                    ResourceType::Gold => (ResourceKind::Gold, CARGO_CAPACITY, GOLD_CYCLE_SECONDS),
+                    ResourceType::Aether => (ResourceKind::Aether, AETHER_PER_CYCLE, 1.0),
+                };
+                let amount = capacity.min(node.amount_remaining);
+                if amount == 0 {
+                    continue;
+                }
+                node.amount_remaining -= amount;
+                node.gold_remaining = node.amount_remaining;
+                if node.amount_remaining == 0 {
+                    depleted.push(mine);
+                }
+                cargo_updates.push((
+                    id,
+                    Cargo {
+                        kind,
+                        amount,
+                        delivery_target: None,
+                    },
+                ));
+                gatherer_updates.push((id, Some(mine), cycle));
             } else {
                 if self.needs_route(id, mine_pos) {
                     if let Some(path) = self.find_path(pos, mine_pos) {
@@ -1035,7 +1135,6 @@ impl GameState {
                         set_path.push((id, mine_pos, path));
                     }
                 }
-                gatherer_updates.push((id, Some(mine), cooldown));
             }
         }
 
@@ -1058,19 +1157,6 @@ impl GameState {
                 g.harvest_cooldown = cooldown;
             }
         }
-        let mut depleted = Vec::new();
-        for (mine, amount, _kind) in take_from_mine {
-            if let Ok(mut res) = self.world.get::<&mut ResourceNode>(mine) {
-                if res.amount_remaining > amount {
-                    res.amount_remaining -= amount;
-                    res.gold_remaining = res.amount_remaining;
-                } else {
-                    res.amount_remaining = 0;
-                    res.gold_remaining = 0;
-                    depleted.push(mine);
-                }
-            }
-        }
         for m in depleted {
             let _ = self.world.despawn(m);
         }
@@ -1085,7 +1171,7 @@ impl GameState {
     /// How close a worker must get to this structure to unload.
     /// How close a worker must get to unload.
     ///
-    /// Derived from `escape_radius_cells` -- the *same* source as the ring
+    /// Derived from `escape_radius_cells` -- the same source as the ring
     /// `route_to_structure` searches -- because the two have to agree.
     ///
     /// It used to be `DefinitionRef.radius + slack`, a world distance from the
@@ -1100,7 +1186,7 @@ impl GameState {
     /// Sharing the derivation makes the pair correct by construction instead of by
     /// two constants happening to line up.
     pub fn handoff_range(&self, structure: hecs::Entity) -> f32 {
-        let cell = 2.0 / MAP_SIZE as f32;
+        let cell = 2.0 / self.map.size() as f32;
         let escape = self
             .world
             .get::<&Unit>(structure)
@@ -1109,7 +1195,7 @@ impl GameState {
             .unwrap_or(0);
         // Cover the diagonal corners of the Chebyshev escape ring as well as
         // orthogonal faces so a worker approaching a corner can always unload.
-        escape as f32 * std::f32::consts::SQRT_2 * cell + HANDOFF_SLACK_CELLS * cell
+        escape as f32 * std::f32::consts::SQRT_2 * cell + HANDOFF_SLACK_CELLS * 2. / MAP_SIZE as f32
     }
 
     /// Nearest friendly refinery, used by workers and by the UI preview.

@@ -6,7 +6,7 @@
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `camera_out`, `json_err`, `migration_reply`, `objective_seconds`, `objectives_json`
+// These functions are ignored because they are not marked as `pub`: `camera_out`, `json_err`, `migration_reply`, `objectives_json`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ObjectiveState`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
@@ -346,7 +346,16 @@ String drainAudioEventsJson() => RustLib.instance.api.crateApiDrainAudioEventsJs
 void setFogOfWar({required bool enabled}) =>
     RustLib.instance.api.crateApiSetFogOfWar(enabled: enabled);
 
-/// Row-major 64x64 player vision grid (`0` unexplored, `1` explored, `2` active).
+/// Every livery the game ships with and what each side is wearing now:
+/// `{"book": [...], "worn": [player, swarm, obsidian]}`.
+String getLiveriesJson() => RustLib.instance.api.crateApiGetLiveriesJson();
+
+/// Dress a side in a livery, built in or made up. Returns an empty string, or
+/// what was wrong with it, in which case the side keeps what it had on.
+String setLivery({required int side, required String liveryJson}) =>
+    RustLib.instance.api.crateApiSetLivery(side: side, liveryJson: liveryJson);
+
+/// Row-major 96x96 player vision grid (`0` unexplored, `1` explored, `2` active).
 Uint8List getVisibilityGrid() => RustLib.instance.api.crateApiGetVisibilityGrid();
 
 /// Enable or disable the autonomous Skirmish AI wave director.

@@ -29,7 +29,10 @@ const CROSS_TARGET_TICKS: u32 = 600;
 // `./rts verify web` asserts this against the browser build on every run, so it
 // cannot be regenerated on one target alone again.
 // Regenerated after combat balance pass (armor mitigation, attack_interval, unit stats).
-const CROSS_TARGET_CHECKSUM: &str = "AE351435DAE322EC";
+// Regenerated after mission 1 moved to the enlarged map with an enemy economy,
+// and workers stopped circling a shared bend in their route.
+// Rebased for the expanded Iron Pass roads, starting formation and mines.
+const CROSS_TARGET_CHECKSUM: &str = "0CA108FBF7EF583A";
 
 #[test]
 fn scripted_run_matches_cross_target_reference() {

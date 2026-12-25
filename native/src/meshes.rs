@@ -78,6 +78,29 @@ pub enum MeshKind {
     PineTree,
     /// Environmental map prop: jagged mossy outcrop boulder cluster.
     Boulder,
+    Scout,
+    TechWeapon,
+    Paladin,
+    Warden,
+    Mite,
+    Broodling,
+    Span,
+    Pennant,
+    FieldTent,
+    PowerCore,
+    LightHouse,
+    Transmitter,
+    Rail,
+    Rampart,
+    Crown,
+    Causeway,
+    Reeds,
+    Howitzer,
+    /// Broad-crowned tree, so a wood is not all pines.
+    LeafTree,
+    Shrub,
+    Foundry,
+    Lab,
 }
 
 impl MeshKind {
@@ -107,6 +130,28 @@ impl MeshKind {
             ObsidianColossus,
             PineTree,
             Boulder,
+            Scout,
+            TechWeapon,
+            Paladin,
+            Warden,
+            Mite,
+            Broodling,
+            Span,
+            Pennant,
+            FieldTent,
+            PowerCore,
+            LightHouse,
+            Transmitter,
+            Rail,
+            Rampart,
+            Crown,
+            Causeway,
+            Reeds,
+            Howitzer,
+            LeafTree,
+            Shrub,
+            Foundry,
+            Lab,
         ]
     }
 
@@ -134,14 +179,63 @@ impl MeshKind {
             ObsidianMonolith => "obsidian monolith",
             ObsidianColossus => "obsidian colossus",
             PineTree => "pine tree",
+            Scout => "recon scout",
+            TechWeapon => "tech weapon",
+            Paladin => "solar paladin",
+            Warden => "warden",
+            Mite => "mite",
+            Broodling => "broodling",
             Boulder => "boulder",
+            Span => "span",
+            Pennant => "pennant",
+            FieldTent => "fieldtent",
+            PowerCore => "powercore",
+            LightHouse => "lighthouse",
+            Transmitter => "transmitter",
+            Rail => "rail",
+            Rampart => "rampart",
+            Crown => "crown",
+            Causeway => "causeway",
+            Reeds => "reeds",
+            Howitzer => "howitzer",
+            LeafTree => "leaf tree",
+            Shrub => "shrub",
+            Foundry => "foundry",
+            Lab => "laboratory",
         }
     }
 }
 
-/// Accumulates triangles and derives flat normals as it goes.
+#[derive(Default, Clone, Copy)]
+#[repr(u8)]
+pub(crate) enum Material {
+    #[default]
+    Skin = 0,
+    Gunmetal = 1,
+    Brass = 2,
+    Energy = 3,
+    Livery = 4,
+    /// Horn, canvas and glazed tile: the light neutral.
+    Bone = 5,
+    /// Dark glazing.
+    Glass = 6,
+    /// The body colour without the skin's markings, for parts too small to carry them.
+    Plain = 7,
+    Rock = 8,
+    Wood = 9,
+    /// Lamplight and furnace heat, the same for every team.
+    Glow = 10,
+    Ember = 11,
+}
+
 #[derive(Default)]
+/// Accumulates triangles and derives flat normals as it goes.
 pub struct MeshBuilder {
+    pub(crate) material: Material,
+    materials: Vec<Material>,
+    // Local motion channel, shared with vs_main: ±1 legs, 2 weapon, 3 canopy.
+    pub(crate) joint: f32,
+    joints: Vec<f32>,
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     /// Texture coordinates in unit square space, per vertex.
@@ -194,6 +288,8 @@ impl MeshBuilder {
         let base = self.positions.len() as u32;
         for (p, uv) in [(a, ua), (b, ub), (c, uc)] {
             self.positions.push(p);
+            self.materials.push(self.material);
+            self.joints.push(self.joint);
             // The face normal is identical for all three vertices, which is what
             // makes the shading faceted.
             self.normals.push(normal);
@@ -362,6 +458,171 @@ impl MeshBuilder {
         q(self, b00, b01, b11, b10); // bottom
     }
 
+    /// Replaces the flat normals of everything added since `start`, so a curved
+    /// surface shades as one instead of as a stack of facets.
+    fn smooth(&mut self, start: usize, normal: impl Fn([f32; 3]) -> [f32; 3]) {
+        for i in start..self.positions.len() {
+            let n = normal(self.positions[i]);
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if len > 1e-6 {
+                self.normals[i] = [n[0] / len, n[1] / len, n[2] / len];
+            }
+        }
+    }
+
+    /// An ellipsoid.
+    pub fn ball(&mut self, c: [f32; 3], r: [f32; 3], around: usize, up: usize) {
+        use std::f32::consts::{PI, TAU};
+        let at = |i: usize, j: usize| {
+            let a = TAU * i as f32 / around as f32;
+            let b = PI * j as f32 / up as f32 - PI * 0.5;
+            [
+                c[0] + a.cos() * b.cos() * r[0],
+                c[1] + a.sin() * b.cos() * r[1],
+                // Never through the floor, whatever the radius.
+                (c[2] + b.sin() * r[2]).max(0.0),
+            ]
+        };
+        let uv = |i: usize, j: usize| [i as f32 / around as f32, 1.0 - j as f32 / up as f32];
+        let start = self.positions.len();
+        for j in 0..up {
+            for i in 0..around {
+                let (a, b, c, d) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+                self.uv_triangle(a, b, c, uv(i, j), uv(i + 1, j), uv(i + 1, j + 1));
+                self.uv_triangle(a, c, d, uv(i, j), uv(i + 1, j + 1), uv(i, j + 1));
+            }
+        }
+        self.smooth(start, |p| {
+            [
+                (p[0] - c[0]) / (r[0] * r[0]),
+                (p[1] - c[1]) / (r[1] * r[1]),
+                (p[2] - c[2]) / (r[2] * r[2]),
+            ]
+        });
+    }
+
+    /// A round bar from `a` to `b`: limbs, barrels, wheels, pipes.
+    pub fn limb(&mut self, a: [f32; 3], b: [f32; 3], ra: f32, rb: f32, sides: usize) {
+        let start = self.positions.len();
+        let walls = self.bar(a, b, ra, rb, sides);
+        let axis = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let len2 = axis.iter().map(|v| v * v).sum::<f32>().max(1e-9);
+        // A cone's wall leans toward its thin end.
+        let lean = (ra - rb) / len2;
+        let caps = self.normals.split_off(start + walls);
+        let end = self.positions.len();
+        self.normals.resize(end, [0.0, 0.0, 1.0]);
+        self.smooth(start, |p| {
+            let d = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+            let t = (d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]) / len2;
+            let out = [d[0] - axis[0] * t, d[1] - axis[1] * t, d[2] - axis[2] * t];
+            let l = (out[0] * out[0] + out[1] * out[1] + out[2] * out[2]).sqrt();
+            if l < 1e-6 {
+                return axis;
+            }
+            [
+                out[0] / l + axis[0] * lean,
+                out[1] / l + axis[1] * lean,
+                out[2] / l + axis[2] * lean,
+            ]
+        });
+        self.normals.truncate(start + walls);
+        self.normals.extend(caps);
+    }
+
+    /// The same bar with hard edges, for crystal and stone.
+    pub fn limb_faceted(&mut self, a: [f32; 3], b: [f32; 3], ra: f32, rb: f32, sides: usize) {
+        self.bar(a, b, ra, rb, sides);
+    }
+
+    /// Emits walls then caps; returns how many vertices the walls took.
+    fn bar(&mut self, a: [f32; 3], b: [f32; 3], ra: f32, rb: f32, sides: usize) -> usize {
+        let axis = glam::Vec3::from(b) - glam::Vec3::from(a);
+        let dir = axis.normalize_or_zero();
+        let side = if dir.z.abs() > 0.9 {
+            glam::Vec3::X
+        } else {
+            glam::Vec3::Z
+        };
+        let u = dir.cross(side).normalize_or_zero();
+        let v = dir.cross(u);
+        let ring = |c: [f32; 3], r: f32, i: usize| {
+            let t = std::f32::consts::TAU * (i % sides) as f32 / sides as f32;
+            let p = glam::Vec3::from(c) + (u * t.cos() + v * t.sin()) * r;
+            // Feet stay on the floor even when the bar meets it at an angle.
+            [p.x, p.y, p.z.max(0.0)]
+        };
+        let start = self.positions.len();
+        for i in 0..sides {
+            let (u0, u1) = (i as f32 / sides as f32, (i + 1) as f32 / sides as f32);
+            let (a0, a1) = (ring(a, ra, i), ring(a, ra, i + 1));
+            let (b0, b1) = (ring(b, rb, i), ring(b, rb, i + 1));
+            self.uv_triangle(a0, a1, b1, [u0, 1.0], [u1, 1.0], [u1, 0.0]);
+            self.uv_triangle(a0, b1, b0, [u0, 1.0], [u1, 0.0], [u0, 0.0]);
+        }
+        let walls = self.positions.len() - start;
+        for i in 1..sides - 1 {
+            self.triangle(ring(b, rb, 0), ring(b, rb, i), ring(b, rb, i + 1));
+            self.triangle(ring(a, ra, 0), ring(a, ra, i + 1), ring(a, ra, i));
+        }
+        walls
+    }
+
+    /// Extrudes a convex outline, wound anticlockwise seen from `-y`, given as `[x, z]`.
+    pub fn extrude_y(&mut self, outline: &[[f32; 2]], y0: f32, y1: f32) {
+        self.extrude(outline, |p, far| [p[0], if far { y1 } else { y0 }, p[1]]);
+    }
+
+    /// Extrudes a convex outline, wound anticlockwise seen from `+x`, given as `[y, z]`.
+    pub fn extrude_x(&mut self, outline: &[[f32; 2]], x0: f32, x1: f32) {
+        self.extrude(outline, |p, far| [if far { x0 } else { x1 }, p[0], p[1]]);
+    }
+
+    fn extrude(&mut self, outline: &[[f32; 2]], at: impl Fn([f32; 2], bool) -> [f32; 3]) {
+        // Accept either winding: an inside-out part is lit from the wrong side.
+        let area: f32 = (0..outline.len())
+            .map(|i| {
+                let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum();
+        let mut points = outline.to_vec();
+        if area < 0.0 {
+            points.reverse();
+        }
+        let n = points.len();
+        let lo = points
+            .iter()
+            .fold([f32::MAX; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
+        let hi = points
+            .iter()
+            .fold([f32::MIN; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
+        let uv = |p: [f32; 2]| {
+            [
+                (p[0] - lo[0]) / (hi[0] - lo[0]).max(1e-6),
+                1.0 - (p[1] - lo[1]) / (hi[1] - lo[1]).max(1e-6),
+            ]
+        };
+        for i in 0..n {
+            let (a, b) = (points[i], points[(i + 1) % n]);
+            let (a0, b0, b1, a1) = (at(a, false), at(b, false), at(b, true), at(a, true));
+            self.uv_triangle(a0, a1, b1, [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]);
+            self.uv_triangle(a0, b1, b0, [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]);
+        }
+        for i in 1..n - 1 {
+            let (a, b, c) = (points[0], points[i], points[i + 1]);
+            self.uv_triangle(
+                at(a, false),
+                at(b, false),
+                at(c, false),
+                uv(a),
+                uv(b),
+                uv(c),
+            );
+            self.uv_triangle(at(a, true), at(c, true), at(b, true), uv(a), uv(c), uv(b));
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.indices.is_empty()
     }
@@ -381,12 +642,18 @@ impl MeshBuilder {
         // divide by the epsilon and run to infinity. Clamping keeps every face
         // inside the cell, which is all the projection needs to be useful.
         let uv = |v: [f32; 2]| [v[0].clamp(0.0, 1.0), v[1].clamp(0.0, 1.0)];
+        let openness = openness(&self.positions, &self.normals);
         let vertices = self
             .positions
             .iter()
             .zip(&self.normals)
             .zip(&self.uvs)
-            .map(|((p, n), u)| Vertex {
+            .zip(self.materials.into_iter().zip(self.joints))
+            .zip(&openness)
+            .map(|((((p, n), u), (material, joint)), ao)| Vertex {
+                ao: *ao,
+                joint,
+                material: material as u8 as f32,
                 position: *p,
                 normal: *n,
                 tex_coords: uv(*u),
@@ -394,6 +661,87 @@ impl MeshBuilder {
             .collect();
         (vertices, self.indices)
     }
+}
+
+/// How much open air each vertex sees, 0..1: baked ambient occlusion.
+///
+/// The gap under an eave, the inside of an elbow and the ground line of a wall
+/// all go dark. Flat-coloured parts have no other way to show where one stops and
+/// the next begins. Marching a coarse voxel copy of the model keeps this to a few
+/// milliseconds for the whole roster.
+fn openness(positions: &[[f32; 3]], normals: &[[f32; 3]]) -> Vec<f32> {
+    use glam::Vec3;
+    const N: usize = 48;
+    let points: Vec<Vec3> = positions.iter().map(|p| Vec3::from_array(*p)).collect();
+    let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for p in &points {
+        lo = lo.min(*p);
+        hi = hi.max(*p);
+    }
+    let size = (hi - lo).max_element();
+    // Flat decals and the shared quad have nothing to occlude them.
+    if points.is_empty() || hi.z - lo.z < 1e-4 {
+        return vec![1.0; points.len()];
+    }
+    let voxel = size / (N - 2) as f32;
+    let cell = |p: Vec3| {
+        let c = (p - lo) / voxel + Vec3::ONE;
+        (c.min_element() >= 0.0 && c.max_element() < N as f32)
+            .then(|| (c.x as usize * N + c.y as usize) * N + c.z as usize)
+    };
+    let mut solid = vec![false; N * N * N];
+    for t in points.as_chunks::<3>().0 {
+        let longest = (t[1] - t[0]).length().max((t[2] - t[0]).length());
+        let n = ((longest / voxel * 1.5).ceil() as usize).max(1);
+        for i in 0..=n {
+            for j in 0..=(n - i) {
+                let (u, v) = (i as f32 / n as f32, j as f32 / n as f32);
+                if let Some(c) = cell(t[0] + (t[1] - t[0]) * u + (t[2] - t[0]) * v) {
+                    solid[c] = true;
+                }
+            }
+        }
+    }
+    let rays: Vec<Vec3> = (0..24)
+        .map(|i| {
+            let z = 1.0 - (i as f32 + 0.5) / 12.0;
+            let a = i as f32 * 2.399_963;
+            let r = (1.0 - z * z).sqrt();
+            Vec3::new(r * a.cos(), r * a.sin(), z)
+        })
+        .collect();
+    points
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(normals.as_chunks::<3>().0)
+        .flat_map(|(t, ns)| {
+            let middle = (t[0] + t[1] + t[2]) / 3.0;
+            [0, 1, 2].map(|k| {
+                let n = Vec3::from_array(ns[k]);
+                // Pulled in from the corner, or a wall would count the wall it joins.
+                let from = t[k].lerp(middle, 0.12) + n * voxel * 1.8;
+                let (mut open, mut total) = (0.0, 0.0);
+                for ray in &rays {
+                    let facing = ray.dot(n);
+                    if facing <= 0.05 {
+                        continue;
+                    }
+                    total += facing;
+                    let mut blocked = 0.0f32;
+                    for s in 0..9 {
+                        let p = from + *ray * voxel * (s as f32 * 1.3);
+                        if p.z < 0.0 || cell(p).is_some_and(|c| solid[c]) {
+                            blocked = 1.0 - s as f32 / 10.0;
+                            break;
+                        }
+                    }
+                    open += facing * (1.0 - blocked);
+                }
+                if total > 0.0 { open / total } else { 1.0 }
+            })
+        })
+        .collect()
 }
 
 /// The vertex array for a mesh kind, with UVs scaled into that kind's atlas cell.
@@ -469,6 +817,17 @@ pub fn unit_mesh(kind: crate::game::UnitKind) -> MeshKind {
 /// `UnitKind`, which is a Rust enum duplicated from the same JSON -- two sources
 /// of truth that already disagreed.
 pub fn definition_mesh(def_id: &str) -> MeshKind {
+    match def_id {
+        "vanguard_supply_truck" => return MeshKind::Convoy,
+        "terrain_forest" => return MeshKind::PineTree,
+        "terrain_ruins" | "vanguard_wall" => return MeshKind::Rampart,
+        "vanguard_gate" => return MeshKind::Span,
+        "vanguard_foundry" => return MeshKind::Foundry,
+        "vanguard_lab" => return MeshKind::Lab,
+        "vanguard_howitzer" => return MeshKind::Howitzer,
+        "swarm_hauler" | "obsidian_hauler" => return MeshKind::Worker,
+        _ => {}
+    }
     let table = crate::content::content();
     let def = match table.get(def_id) {
         Some(d) => d,
@@ -493,6 +852,15 @@ pub fn definition_mesh(def_id: &str) -> MeshKind {
             crate::content::UnitKindId::AetherRift => MeshKind::AetherRift,
             _ => structure_mesh(def_id),
         };
+    }
+    match def_id {
+        "vanguard_scout" => return MeshKind::Scout,
+        "vanguard_tech_weapon" => return MeshKind::TechWeapon,
+        "vanguard_paladin" => return MeshKind::Paladin,
+        "obsidian_warden" => return MeshKind::Warden,
+        "swarm_mite" => return MeshKind::Mite,
+        "swarm_broodling" => return MeshKind::Broodling,
+        _ => {}
     }
     if def_id.contains("tank") || def_id.contains("ironclad") {
         return MeshKind::Tank;
@@ -556,6 +924,9 @@ pub fn kind_of(index: usize) -> MeshKind {
 /// Geometry for one mesh kind, centred on the origin and sitting on `z = 0`.
 pub fn build(kind: MeshKind) -> MeshBuilder {
     let mut m = MeshBuilder::new();
+    if crate::models::build(kind, &mut m) {
+        return m;
+    }
     match kind {
         MeshKind::Quad => {
             // Two explicit triangles, not a flattened box. A box with min.z ==
@@ -567,622 +938,148 @@ pub fn build(kind: MeshKind) -> MeshBuilder {
             m.triangle([-0.5, -0.5, 0.0], [0.5, 0.5, 0.0], [-0.5, 0.5, 0.0]);
         }
 
-        // Armored Vanguard Marine: legs, beveled chest cuirass, shoulder pauldrons,
-        // visor helmet, power backpack, and forward-held plasma rifle (+X).
-        MeshKind::Infantry => {
-            // Boots & legs
-            m.box_([-0.08, -0.10, 0.0], [0.06, -0.02, 0.13]);
-            m.box_([-0.08, 0.02, 0.0], [0.06, 0.10, 0.13]);
-            // Tapered armored torso cuirass
-            m.tapered_box(
-                [-0.09, -0.11],
-                [0.09, 0.11],
-                [-0.11, -0.13],
-                [0.11, 0.13],
-                0.12,
-                0.30,
-            );
-            // Shoulder pauldrons
-            m.tapered_box(
-                [-0.08, -0.17],
-                [0.08, -0.11],
-                [-0.06, -0.15],
-                [0.06, -0.10],
-                0.22,
-                0.32,
-            );
-            m.tapered_box(
-                [-0.08, 0.11],
-                [0.08, 0.17],
-                [-0.06, 0.10],
-                [0.06, 0.15],
-                0.22,
-                0.32,
-            );
-            // Power backpack
-            m.box_([-0.15, -0.08, 0.14], [-0.09, 0.08, 0.29]);
-            // Visor helmet
-            m.frustum([0.0, 0.0], 0.08, 0.06, 0.30, 0.40, 6, 0.0);
-            // Forward-pointing plasma rifle (+X)
-            m.box_([0.06, -0.12, 0.18], [0.24, -0.06, 0.24]);
-            m.box_([0.22, -0.10, 0.19], [0.28, -0.07, 0.23]);
-        }
-
-        // Ironclad Siege Tank: dual armored treads, sloped glacis hull, engine deck,
-        // chamfered turret, cupola, and heavy long-barrel cannon with muzzle brake (+X).
-        MeshKind::Tank => {
-            // Left and right armored caterpillar tread pods
-            m.tapered_box(
-                [-0.34, -0.25],
-                [0.32, -0.13],
-                [-0.30, -0.23],
-                [0.28, -0.13],
-                0.0,
-                0.13,
-            );
-            m.tapered_box(
-                [-0.34, 0.13],
-                [0.32, 0.25],
-                [-0.30, 0.13],
-                [0.28, 0.23],
-                0.0,
-                0.13,
-            );
-            // Sloped central armored hull
-            m.tapered_box(
-                [-0.30, -0.15],
-                [0.30, 0.15],
-                [-0.26, -0.14],
-                [0.22, 0.14],
-                0.05,
-                0.17,
-            );
-            // Rear twin exhaust vents
-            m.box_([-0.33, -0.11, 0.08], [-0.26, -0.03, 0.16]);
-            m.box_([-0.33, 0.03, 0.08], [-0.26, 0.11, 0.16]);
-            // Beveled heavy turret + commander cupola
-            m.tapered_box(
-                [-0.16, -0.14],
-                [0.16, 0.14],
-                [-0.12, -0.11],
-                [0.12, 0.11],
-                0.17,
-                0.30,
-            );
-            m.frustum([-0.04, 0.0], 0.065, 0.05, 0.30, 0.35, 6, 0.0);
-            // Main cannon barrel + heavy muzzle brake (+X)
-            m.box_([0.12, -0.038, 0.21], [0.38, 0.038, 0.27]);
-            m.box_([0.36, -0.055, 0.195], [0.42, 0.055, 0.285]);
-        }
-
-        // Vanguard Commander / Solar Paladin: heroic broad-shouldered dreadnought,
-        // twin forearm cannons, crested mantle, and soaring command banner mast.
-        MeshKind::Commander => {
-            // Heavy armored legs & greaves
-            m.tapered_box(
-                [-0.13, -0.18],
-                [0.13, -0.04],
-                [-0.11, -0.15],
-                [0.11, -0.04],
-                0.0,
-                0.16,
-            );
-            m.tapered_box(
-                [-0.13, 0.04],
-                [0.13, 0.18],
-                [-0.11, 0.04],
-                [0.11, 0.15],
-                0.0,
-                0.16,
-            );
-            // Broad hero chestplate & reactor core
-            m.tapered_box(
-                [-0.15, -0.18],
-                [0.16, 0.18],
-                [-0.18, -0.22],
-                [0.18, 0.22],
-                0.15,
-                0.38,
-            );
-            // Winged pauldrons
-            m.tapered_box(
-                [-0.14, -0.27],
-                [0.14, -0.18],
-                [-0.10, -0.24],
-                [0.10, -0.16],
-                0.28,
-                0.44,
-            );
-            m.tapered_box(
-                [-0.14, 0.18],
-                [0.14, 0.27],
-                [-0.10, 0.16],
-                [0.10, 0.24],
-                0.28,
-                0.44,
-            );
-            // Twin forearm cannons (+X)
-            m.box_([0.12, -0.24, 0.20], [0.30, -0.16, 0.28]);
-            m.box_([0.12, 0.16, 0.20], [0.30, 0.24, 0.28]);
-            // Crested helm
-            m.frustum([0.0, 0.0], 0.11, 0.08, 0.38, 0.49, 6, 0.0);
-            // Towering command banner mast & halo crossbar (tallest unit on the field)
-            m.box_([-0.12, -0.025, 0.38], [-0.06, 0.025, 0.68]);
-            m.box_([-0.12, -0.11, 0.56], [-0.06, 0.11, 0.61]);
-            m.cone_z([-0.09, 0.0], 0.055, 0.61, 0.72, 4);
-        }
-
-        // Industrial Harvester: tracked utility chassis, roll-cage cab, rear ore hopper,
-        // and front articulated mining scoop (+X).
-        MeshKind::Worker => {
-            // Track pods
-            m.box_([-0.16, -0.15, 0.0], [0.14, -0.09, 0.09]);
-            m.box_([-0.16, 0.09, 0.0], [0.14, 0.15, 0.09]);
-            // Utility body & armored cab
-            m.tapered_box(
-                [-0.16, -0.11],
-                [0.12, 0.11],
-                [-0.14, -0.09],
-                [0.10, 0.09],
-                0.06,
-                0.19,
-            );
-            m.tapered_box(
-                [-0.08, -0.08],
-                [0.08, 0.08],
-                [-0.06, -0.07],
-                [0.06, 0.07],
-                0.19,
-                0.29,
-            );
-            // Rear mineral canister
-            m.frustum([-0.14, 0.0], 0.07, 0.065, 0.14, 0.26, 6, 0.0);
-            // Forward mining arms & mineral scoop (+X)
-            m.box_([0.10, -0.12, 0.08], [0.22, -0.08, 0.14]);
-            m.box_([0.10, 0.08, 0.08], [0.22, 0.12, 0.14]);
-            m.tapered_box(
-                [0.18, -0.12],
-                [0.26, 0.12],
-                [0.20, -0.10],
-                [0.28, 0.10],
-                0.05,
-                0.16,
-            );
-        }
-
-        // Armored Supply Convoy: 6-wheel logistics hauler with twin pressurized tanks.
-        MeshKind::Convoy => {
-            m.tapered_box(
-                [-0.28, -0.18],
-                [0.26, 0.18],
-                [-0.26, -0.16],
-                [0.24, 0.16],
-                0.0,
-                0.10,
-            );
-            // Forward armored cab
-            m.tapered_box(
-                [0.08, -0.14],
-                [0.24, 0.14],
-                [0.06, -0.12],
-                [0.20, 0.12],
-                0.10,
-                0.24,
-            );
-            // Twin pressurized cargo cylinders
-            m.frustum([-0.10, -0.08], 0.095, 0.085, 0.10, 0.29, 8, 0.0);
-            m.frustum([-0.10, 0.08], 0.095, 0.085, 0.10, 0.29, 8, 0.0);
-            m.box_([-0.18, -0.12, 0.29], [-0.02, 0.12, 0.32]);
-        }
-
-        // Rich faceted mineral vein jutting out of a rugged rock base.
-        MeshKind::ResourceNode => {
-            m.frustum([0.0, 0.0], 0.29, 0.22, 0.0, 0.09, 7, 0.2);
-            m.cone_z([0.0, 0.0], 0.18, 0.05, 0.36, 5);
-            m.cone_z([0.15, 0.08], 0.13, 0.03, 0.25, 5);
-            m.cone_z([-0.13, -0.09], 0.14, 0.03, 0.23, 5);
-            m.cone_z([0.04, -0.16], 0.11, 0.02, 0.19, 4);
-            m.cone_z([-0.11, 0.13], 0.10, 0.02, 0.20, 4);
-        }
-
-        // Fortified Vanguard Command Bastion: sloped armored deck, elevated command
-        // tower, 4 reinforced corner bunkers, and twin comms arrays.
-        MeshKind::Headquarters => {
-            m.tapered_box(
-                [-0.47, -0.38],
-                [0.47, 0.38],
-                [-0.42, -0.33],
-                [0.42, 0.33],
-                0.0,
-                0.16,
-            );
-            m.tapered_box(
-                [-0.26, -0.22],
-                [0.26, 0.22],
-                [-0.20, -0.17],
-                [0.20, 0.17],
-                0.16,
-                0.39,
-            );
-            m.tapered_box(
-                [-0.23, -0.19],
-                [0.23, 0.19],
-                [-0.18, -0.15],
-                [0.18, 0.15],
-                0.39,
-                0.46,
-            );
-            // Comms tower & radar dish
-            m.box_([-0.04, -0.04, 0.46], [0.04, 0.04, 0.56]);
-            m.frustum([0.0, 0.0], 0.10, 0.04, 0.52, 0.58, 6, 0.0);
-            // Four corner bastion bunkers
-            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                m.tapered_box(
-                    [sx * 0.39 - 0.08, sy * 0.31 - 0.08],
-                    [sx * 0.39 + 0.08, sy * 0.31 + 0.08],
-                    [sx * 0.39 - 0.06, sy * 0.31 - 0.06],
-                    [sx * 0.39 + 0.06, sy * 0.31 + 0.06],
-                    0.14,
-                    0.30,
-                );
+        MeshKind::Reeds => {
+            for i in 0..7 {
+                let a = i as f32 * 2.4;
+                let x = a.cos() * 0.16;
+                let y = a.sin() * 0.16;
+                let h = 0.39 + 0.15 * a.sin();
+                m.frustum([x, y], 0.022, 0.012, 0., h, 5, 0.);
+                m.cone_z([x, y], 0.04, h - 0.06, h + 0.10, 5);
             }
         }
-
-        // Industrial Ore Refinery: armored pad, twin domed silos, overhead pipe gantry,
-        // smelting smokestack, and ore intake bay.
-        MeshKind::Refinery => {
-            m.tapered_box(
-                [-0.46, -0.35],
-                [0.46, 0.35],
-                [-0.43, -0.32],
-                [0.43, 0.32],
-                0.0,
-                0.11,
-            );
-            // Primary & secondary smelting silos with domed caps
-            m.frustum([-0.20, 0.03], 0.17, 0.16, 0.11, 0.34, 8, 0.0);
-            m.frustum([-0.20, 0.03], 0.16, 0.08, 0.34, 0.40, 8, 0.0);
-            m.frustum([0.14, -0.10], 0.13, 0.12, 0.11, 0.26, 8, 0.0);
-            m.frustum([0.14, -0.10], 0.12, 0.06, 0.26, 0.31, 8, 0.0);
-            // Ore hopper & overhead pipe gantry
-            m.tapered_box(
-                [-0.40, 0.13],
-                [-0.08, 0.30],
-                [-0.36, 0.15],
-                [-0.10, 0.28],
-                0.11,
-                0.22,
-            );
-            m.box_([-0.05, -0.05, 0.33], [0.28, 0.05, 0.40]);
-            m.box_([0.22, -0.05, 0.24], [0.29, 0.05, 0.35]);
-            // Exhaust stack
-            m.frustum([0.32, 0.16], 0.055, 0.04, 0.11, 0.48, 6, 0.0);
+        MeshKind::Causeway => {
+            m.material = Material::Gunmetal;
+            m.box_([-0.51, -0.39, 0.], [0.51, 0.39, 0.045]);
+            m.material = Material::Brass;
+            for y in [-0.36, 0.33] {
+                m.box_([-0.5, y, 0.045], [0.5, y + 0.03, 0.055]);
+            }
+            m.material = Material::Skin;
+            m.box_([-0.22, -0.016, 0.045], [0.22, 0.016, 0.057]);
         }
-
-        // Supply Depot: armored pad with twin beveled cargo pods, tie-down straps, and beacon.
-        MeshKind::SupplyDepot => {
-            m.tapered_box(
-                [-0.38, -0.30],
-                [0.38, 0.30],
-                [-0.35, -0.27],
-                [0.35, 0.27],
-                0.0,
-                0.08,
-            );
-            m.tapered_box(
-                [-0.30, -0.22],
-                [-0.03, 0.22],
-                [-0.27, -0.19],
-                [-0.05, 0.19],
-                0.08,
-                0.24,
-            );
-            m.tapered_box(
-                [0.03, -0.22],
-                [0.30, 0.22],
-                [0.05, -0.19],
-                [0.27, 0.19],
-                0.08,
-                0.24,
-            );
-            // Heavy cross-straps & beacon post
-            m.box_([-0.34, -0.05, 0.08], [0.34, 0.05, 0.26]);
-            m.box_([0.28, 0.20, 0.08], [0.33, 0.25, 0.31]);
-        }
-
-        // Military Garrison Barracks: wide armored hangar with sloped roof ribs,
-        // central bay doors, and flank floodlight towers.
-        MeshKind::Barracks => {
-            m.tapered_box(
-                [-0.46, -0.24],
-                [0.46, 0.24],
-                [-0.42, -0.20],
-                [0.42, 0.20],
-                0.0,
-                0.22,
-            );
-            m.tapered_box(
-                [-0.40, -0.18],
-                [0.40, 0.18],
-                [-0.34, -0.08],
-                [0.34, 0.08],
-                0.22,
-                0.33,
-            );
-            // Central armored deploy bay
-            m.tapered_box(
-                [-0.14, -0.27],
-                [0.14, 0.27],
-                [-0.11, -0.23],
-                [0.11, 0.23],
-                0.0,
-                0.28,
-            );
-            // Roof radar mast & flank pylons
-            m.box_([0.24, -0.03, 0.30], [0.29, 0.03, 0.42]);
-            m.box_([-0.44, -0.24, 0.0], [-0.38, -0.18, 0.31]);
-            m.box_([0.38, -0.24, 0.0], [0.44, -0.18, 0.31]);
-        }
-
-        // Vanguard Defense Turret Tower: reinforced octagonal pedestal, armored gun
-        // deck, twin autocannon barrels, and sensor spire.
-        MeshKind::Tower => {
-            m.frustum([0.0, 0.0], 0.24, 0.17, 0.0, 0.18, 8, 0.0);
-            m.frustum([0.0, 0.0], 0.14, 0.11, 0.18, 0.68, 8, 0.0);
-            m.frustum([0.0, 0.0], 0.24, 0.21, 0.68, 0.80, 8, 0.0);
-            m.tapered_box(
-                [-0.14, -0.14],
-                [0.14, 0.14],
-                [-0.11, -0.11],
-                [0.11, 0.11],
-                0.80,
-                0.90,
-            );
-            // Twin autocannon barrels (+X)
-            m.box_([0.12, -0.08, 0.81], [0.30, -0.03, 0.86]);
-            m.box_([0.12, 0.03, 0.81], [0.30, 0.08, 0.86]);
-            m.cone_z([0.0, 0.0], 0.06, 0.90, 1.00, 6);
-        }
-
-        // Crimson Swarm Spawnling / Mite: predatory insectoid carapace, curved
-        // dorsal spine ridge, 4 angled scythe legs, and forward pincer mandibles (+X).
-        MeshKind::Swarm => {
-            // Segmented low carapace thorax & abdomen
-            m.tapered_box(
-                [-0.22, -0.14],
-                [0.16, 0.14],
-                [-0.16, -0.10],
-                [0.14, 0.10],
-                0.05,
-                0.18,
-            );
-            m.tapered_box(
-                [-0.26, -0.10],
-                [-0.12, 0.10],
-                [-0.22, -0.06],
-                [-0.10, 0.06],
-                0.07,
-                0.22,
-            );
-            // Dorsal bio-crest spines
-            m.cone_z([-0.06, 0.0], 0.07, 0.16, 0.30, 4);
-            m.cone_z([0.08, 0.0], 0.06, 0.15, 0.27, 4);
-            // Forward pincer mandibles (+X)
-            m.tapered_box(
-                [0.14, -0.13],
-                [0.30, -0.05],
-                [0.16, -0.10],
-                [0.32, -0.04],
-                0.04,
-                0.14,
-            );
-            m.tapered_box(
-                [0.14, 0.05],
-                [0.30, 0.13],
-                [0.16, 0.04],
-                [0.32, 0.10],
-                0.04,
-                0.14,
-            );
-            // Four splayed insectoid legs grounded at z = 0
-            for (lx, ly) in [(-0.14, -0.22), (0.06, -0.22), (-0.14, 0.22), (0.06, 0.22)] {
-                m.tapered_box(
-                    [lx - 0.04, ly - 0.04],
-                    [lx + 0.04, ly + 0.04],
-                    [lx - 0.03, ly * 0.55 - 0.03],
-                    [lx + 0.03, ly * 0.55 + 0.03],
-                    0.0,
-                    0.12,
-                );
+        MeshKind::Span => {
+            m.material = Material::Gunmetal;
+            for side in [-0.16, 0.16] {
+                m.box_([-0.5, side - 0.018, 0.], [0.5, side + 0.018, 0.05]);
+                for x in [-0.46, 0., 0.46] {
+                    m.box_(
+                        [x - 0.022, side - 0.022, 0.],
+                        [x + 0.022, side + 0.022, 0.12],
+                    );
+                }
+            }
+            m.material = Material::Brass;
+            for i in 0..12 {
+                let x = i as f32 * 0.082 - 0.49;
+                m.box_([x, -0.15, 0.018], [x + 0.076, 0.15, 0.047]);
             }
         }
-
-        // Aether Rift: hexagonal containment plinth with twin jagged crystalline spires
-        // and levitating diamond shard apex.
-        MeshKind::AetherRift => {
-            m.frustum([0.0, 0.0], 0.30, 0.24, 0.0, 0.08, 6, 0.0);
-            m.cone_z([0.0, 0.0], 0.18, 0.06, 0.62, 6);
-            m.cone_z([0.14, 0.10], 0.09, 0.06, 0.38, 4);
-            m.cone_z([-0.14, -0.08], 0.10, 0.06, 0.42, 4);
-            // Levitating crystal crown
-            m.frustum([0.0, 0.0], 0.02, 0.08, 0.56, 0.67, 4, 0.785);
-            m.cone_z([0.0, 0.0], 0.08, 0.67, 0.78, 4);
-        }
-
-        MeshKind::Structure => {
-            m.tapered_box(
-                [-0.26, -0.26],
-                [0.26, 0.26],
-                [-0.22, -0.22],
-                [0.22, 0.22],
-                0.0,
-                0.20,
-            );
-            m.tapered_box(
-                [-0.22, -0.22],
-                [0.22, 0.22],
-                [-0.12, -0.12],
-                [0.12, 0.12],
-                0.20,
-                0.30,
-            );
-        }
-
-        // Crimson Swarm Ravager / Broodling: hulking heavy bio-charger with horned
-        // armored carapace plates and twin slashing fore-scythes (+X).
-        MeshKind::SwarmRavager => {
-            // Massive armored carapace shell
-            m.tapered_box(
-                [-0.26, -0.20],
-                [0.20, 0.20],
-                [-0.20, -0.16],
-                [0.18, 0.16],
-                0.06,
-                0.26,
-            );
-            // Armored ribbed spine plates
-            m.tapered_box(
-                [-0.22, -0.13],
-                [0.14, 0.13],
-                [-0.14, -0.08],
-                [0.10, 0.08],
-                0.24,
-                0.34,
-            );
-            m.cone_z([-0.12, 0.0], 0.09, 0.26, 0.42, 4);
-            // Horned battering crest (+X)
-            m.cone_z([0.24, 0.0], 0.11, 0.14, 0.38, 4);
-            // Twin heavy slashing fore-scythes (+X)
-            m.tapered_box(
-                [0.16, -0.22],
-                [0.36, -0.10],
-                [0.18, -0.18],
-                [0.38, -0.12],
-                0.02,
-                0.18,
-            );
-            m.tapered_box(
-                [0.16, 0.10],
-                [0.36, 0.22],
-                [0.18, 0.12],
-                [0.38, 0.18],
-                0.02,
-                0.18,
-            );
-            // Four thick bio-legs grounded at z = 0
-            for (lx, ly) in [(-0.18, -0.26), (0.08, -0.26), (-0.18, 0.26), (0.08, 0.26)] {
-                m.tapered_box(
-                    [lx - 0.06, ly - 0.05],
-                    [lx + 0.06, ly + 0.05],
-                    [lx - 0.04, ly * 0.65 - 0.04],
-                    [lx + 0.04, ly * 0.65 + 0.04],
-                    0.0,
-                    0.16,
-                );
-            }
-        }
-
-        // Crimson Swarm Brood Hatchery / Hive: organic volcanic bio-mound with ribbed
-        // carapace buttresses and jutting hive spires.
-        MeshKind::SwarmHive => {
-            m.frustum([0.0, 0.0], 0.44, 0.34, 0.0, 0.18, 7, 0.0);
-            m.frustum([0.0, 0.0], 0.34, 0.22, 0.18, 0.34, 7, 0.22);
-            // Six organic brood spires ringing the caldera
+        MeshKind::Pennant => {
+            m.material = Material::Gunmetal;
+            m.frustum([0., 0.], 0.13, 0.08, 0., 0.08, 8, 0.);
+            m.cylinder([0., 0.], 0.017, 0.79, 8);
+            m.material = Material::Brass;
+            m.cone_z([0., 0.], 0.045, 0.77, 0.86, 6);
+            m.material = Material::Livery;
             for i in 0..6 {
-                let a = std::f32::consts::TAU * i as f32 / 6.0;
-                let cx = a.cos() * 0.26;
-                let cy = a.sin() * 0.26;
-                m.cone_z([cx, cy], 0.10, 0.12, 0.44 + (i % 2) as f32 * 0.08, 4);
-            }
-            // Central hatchery crown
-            m.cone_z([0.0, 0.0], 0.15, 0.24, 0.56, 5);
-        }
-
-        // Obsidian Order Crystalline Warrior (Sentinel / Warden): sleek faceted diamond
-        // monolith torso, floating chevron shoulder pylons, and forward energy lance (+X).
-        MeshKind::ObsidianConstruct => {
-            // Grounded hover-plinth shadow pedestal (minimal footprint)
-            m.frustum([0.0, 0.0], 0.12, 0.04, 0.0, 0.08, 4, 0.785);
-            // Inverted diamond lower chassis -> tall faceted upper torso
-            m.frustum([0.0, 0.0], 0.06, 0.16, 0.08, 0.28, 4, 0.785);
-            m.frustum([0.0, 0.0], 0.16, 0.11, 0.28, 0.44, 4, 0.785);
-            m.cone_z([0.0, 0.0], 0.11, 0.44, 0.54, 4);
-            // Twin floating chevron shoulder pylons
-            m.frustum([0.0, -0.21], 0.04, 0.07, 0.20, 0.36, 4, 0.785);
-            m.cone_z([0.0, -0.21], 0.07, 0.36, 0.45, 4);
-            m.frustum([0.0, 0.21], 0.04, 0.07, 0.20, 0.36, 4, 0.785);
-            m.cone_z([0.0, 0.21], 0.07, 0.36, 0.45, 4);
-            // Forward crystalline prism lance (+X)
-            m.tapered_box(
-                [0.12, -0.045],
-                [0.30, 0.045],
-                [0.14, -0.02],
-                [0.34, 0.02],
-                0.24,
-                0.30,
-            );
-        }
-
-        // Obsidian Order Monolith / Guardian / Obelisk: stepped crystalline ziggurat
-        // crowned with a soaring beveled obelisk and 4 orbiting corner shards.
-        MeshKind::ObsidianMonolith => {
-            m.frustum([0.0, 0.0], 0.36, 0.28, 0.0, 0.14, 4, 0.785);
-            m.frustum([0.0, 0.0], 0.26, 0.18, 0.14, 0.26, 4, 0.785);
-            // Floating beveled central obelisk spire
-            m.frustum([0.0, 0.0], 0.09, 0.17, 0.28, 0.54, 4, 0.785);
-            m.frustum([0.0, 0.0], 0.17, 0.11, 0.54, 0.80, 4, 0.785);
-            m.cone_z([0.0, 0.0], 0.11, 0.80, 0.98, 4);
-            // Four orbiting corner prism shards
-            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                let cx = sx * 0.24;
-                let cy = sy * 0.24;
-                m.frustum([cx, cy], 0.03, 0.06, 0.22, 0.44, 4, 0.785);
-                m.cone_z([cx, cy], 0.06, 0.44, 0.56, 4);
-            }
-        }
-
-        // Obsidian Order Colossus: broad tripod crystalline siege walker with elevated
-        // sanctum prism core and twin forward beam lances (+X).
-        MeshKind::ObsidianColossus => {
-            // Three splayed crystalline strider legs grounded at z = 0
-            for i in 0..3 {
-                let a = std::f32::consts::TAU * i as f32 / 3.0 + 0.52;
-                let fx = a.cos() * 0.30;
-                let fy = a.sin() * 0.30;
-                m.tapered_box(
-                    [fx - 0.06, fy - 0.06],
-                    [fx + 0.06, fy + 0.06],
-                    [fx * 0.45 - 0.05, fy * 0.45 - 0.05],
-                    [fx * 0.45 + 0.05, fy * 0.45 + 0.05],
-                    0.0,
-                    0.24,
+                let x = i as f32 * 0.057;
+                let y = (i as f32 * 1.1).sin() * 0.033;
+                m.box_(
+                    [x, y, 0.49 + x * 0.18],
+                    [x + 0.06, y + 0.034, 0.748 - x * 0.12],
                 );
             }
-            // Elevated hexagonal sanctum chassis & floating crystal core
-            m.frustum([0.0, 0.0], 0.24, 0.20, 0.20, 0.36, 6, 0.0);
-            m.frustum([0.0, 0.0], 0.14, 0.18, 0.36, 0.48, 6, 0.0);
-            m.cone_z([0.0, 0.0], 0.18, 0.48, 0.60, 6);
-            // Twin forward siege prism beams (+X)
-            m.box_([0.14, -0.18, 0.26], [0.36, -0.11, 0.33]);
-            m.box_([0.14, 0.11, 0.26], [0.36, 0.18, 0.33]);
         }
-
-        // Layered evergreen pine tree: grounded trunk + 3 offset hexagonal bough tiers.
-        MeshKind::PineTree => {
-            m.frustum([0.0, 0.0], 0.065, 0.045, 0.0, 0.24, 6, 0.0);
-            m.frustum([0.0, 0.0], 0.25, 0.08, 0.16, 0.42, 6, 0.0);
-            m.frustum([0.0, 0.0], 0.20, 0.06, 0.34, 0.60, 6, 0.52);
-            m.cone_z([0.0, 0.0], 0.14, 0.50, 0.80, 6);
+        MeshKind::FieldTent => {
+            m.tapered_box(
+                [-0.44, -0.32],
+                [0.44, 0.32],
+                [-0.38, -0.028],
+                [0.38, 0.028],
+                0.,
+                0.39,
+            );
+            m.material = Material::Gunmetal;
+            m.box_([-0.12, -0.33, 0.], [0.12, -0.19, 0.19]);
+            m.material = Material::Brass;
+            for x in [-0.39, 0.39] {
+                m.box_([x - 0.016, -0.32, 0.], [x + 0.016, -0.29, 0.32]);
+            }
         }
-
-        // Jagged rocky outcrop / boulder cluster: interlocking faceted crags.
-        MeshKind::Boulder => {
-            m.frustum([0.0, 0.0], 0.26, 0.17, 0.0, 0.18, 6, 0.15);
-            m.frustum([0.02, -0.02], 0.17, 0.06, 0.18, 0.29, 5, 0.4);
-            m.frustum([0.15, 0.09], 0.15, 0.07, 0.0, 0.16, 5, 0.8);
-            m.frustum([-0.14, -0.08], 0.13, 0.05, 0.0, 0.13, 5, 1.3);
+        MeshKind::PowerCore | MeshKind::LightHouse => {
+            let light = kind == MeshKind::LightHouse;
+            let h = if light { 0.76 } else { 0.32 };
+            m.frustum([0., 0.], 0.28, 0.15, 0., h, 10, 0.);
+            m.material = Material::Gunmetal;
+            m.frustum([0., 0.], 0.23, 0.23, h, h + 0.05, 10, 0.);
+            m.material = Material::Energy;
+            m.frustum([0., 0.], 0.15, 0.15, h + 0.05, h + 0.21, 10, 0.);
+            m.material = Material::Brass;
+            m.cone_z([0., 0.], 0.23, h + 0.21, h + 0.33, 10);
+            if !light {
+                for i in 0..6 {
+                    let a = i as f32 * std::f32::consts::TAU / 6.;
+                    m.frustum(
+                        [0.27 * a.cos(), 0.27 * a.sin()],
+                        0.055,
+                        0.043,
+                        0.,
+                        0.43,
+                        6,
+                        0.,
+                    );
+                }
+            }
         }
+        MeshKind::Transmitter => {
+            m.frustum([0., 0.], 0.22, 0.12, 0., 0.16, 8, 0.);
+            m.material = Material::Gunmetal;
+            m.cylinder([0., 0.], 0.034, 0.66, 6);
+            m.material = Material::Brass;
+            m.frustum([0., 0.], 0.04, 0.31, 0.36, 0.52, 12, 0.);
+            m.material = Material::Energy;
+            m.frustum([0., 0.], 0.056, 0.056, 0.61, 0.7, 8, 0.);
+        }
+        MeshKind::Rail => {
+            for i in 0..12 {
+                let x = i as f32 * 0.082 - 0.48;
+                m.box_([x, -0.15, 0.], [x + 0.033, 0.15, 0.018]);
+            }
+            m.material = Material::Gunmetal;
+            for y in [-0.095, 0.095] {
+                m.box_([-0.5, y, 0.015], [0.5, y + 0.018, 0.035]);
+            }
+        }
+        MeshKind::Rampart => {
+            m.tapered_box(
+                [-0.49, -0.12],
+                [0.49, 0.12],
+                [-0.43, -0.085],
+                [0.43, 0.085],
+                0.,
+                0.22,
+            );
+            m.material = Material::Gunmetal;
+            for x in [-0.4, -0.2, 0., 0.2, 0.4] {
+                m.box_([x - 0.06, -0.085, 0.21], [x + 0.06, 0.085, 0.31]);
+            }
+        }
+        MeshKind::Crown => {
+            m.material = Material::Brass;
+            m.frustum([0., 0.], 0.41, 0.34, 0., 0.12, 10, 0.);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::TAU / 8.;
+                m.cone_z([0.31 * a.cos(), 0.31 * a.sin()], 0.075, 0.08, 0.49, 5);
+            }
+            m.material = Material::Energy;
+            m.frustum([0., 0.], 0.03, 0.16, 0.15, 0.44, 6, 0.);
+            m.cone_z([0., 0.], 0.16, 0.44, 0.74, 6);
+        }
+        // Everything else is authored in `models`, and returned above.
+        _ => {}
     }
+    m.joint = 0.0;
     m
 }
 
@@ -1370,6 +1267,12 @@ mod tests {
         // in fact clearly different shapes. Counting primitives measures the
         // implementation; the box measures the outline a player sees.
         let units = [
+            MeshKind::Scout,
+            MeshKind::Paladin,
+            MeshKind::TechWeapon,
+            MeshKind::Warden,
+            MeshKind::Mite,
+            MeshKind::Broodling,
             MeshKind::Worker,
             MeshKind::Infantry,
             MeshKind::Tank,

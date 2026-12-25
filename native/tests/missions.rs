@@ -272,6 +272,19 @@ fn mission_1_is_won_by_holding_the_pass_not_by_wiping_the_swarm() {
         game.tick();
     }
 
+    assert!(game.mission.as_ref().unwrap().progress[1].complete);
+    assert!(!game.objectives_complete());
+    for (_, (u, stats)) in game
+        .world
+        .query_mut::<(&mut native::game::Unit, &native::game::CombatStats)>()
+    {
+        if stats.alliance == 0 {
+            u.position = glam::Vec3::new(0.27, 0.63, 0.);
+        }
+    }
+    game.evaluate_objectives();
+    game.tick_count += 65 * 60;
+    game.evaluate_objectives();
     assert!(
         game.objectives_complete(),
         "holding the pass for its stated duration must satisfy the objective"
@@ -307,17 +320,21 @@ fn a_trap_trigger_fires_exactly_once_however_many_ticks_land_on_it() {
     game.clear_units();
     game.load_mission("mission_1_siege_of_iron_pass").unwrap();
 
-    // Fire both early raids without combat so casualties cannot mask a
-    // duplicate spawn. Rechecking at the same time must be idempotent.
+    // Authored raid times enqueue orders. With no simulation ticks, there
+    // have been no deliveries and therefore no reinforcements.
     game.tick_count = 60 * 60;
     for _ in 0..3 {
         game.run_mission_triggers();
+        let camps = game
+            .world
+            .query::<&native::world::Base>()
+            .iter()
+            .map(|(_, b)| (b.pending_orders(), b.spent))
+            .collect::<Vec<_>>();
+        assert_eq!(camps, vec![(8, 0)]);
         assert_eq!(
-            game.world
-                .query::<&native::game::WaveRaider>()
-                .iter()
-                .count(),
-            4 + 7
+            game.world.query::<&native::world::Orders>().iter().count(),
+            0
         );
     }
 }
@@ -1082,8 +1099,8 @@ fn every_campaign_mission_has_a_distinct_map_and_campaign_spans_all_biomes() {
         themes.insert(g.map.theme.as_str());
 
         let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ g.map.theme.hash_tag();
-        for x in 0..native::game::MAP_SIZE {
-            for y in 0..native::game::MAP_SIZE {
+        for x in 0..g.map.size() {
+            for y in 0..g.map.size() {
                 let bits = g.map.elevation[x][y].to_bits() as u64
                     ^ ((g.map.water[x][y] as u64) << 33)
                     ^ ((g.map.grid[x][y] as u64) << 34);
@@ -1156,13 +1173,10 @@ fn iron_pass_hold_uses_a_fixed_force_and_its_own_clock() {
     g.tick_count += 60 * 150;
     g.evaluate_objectives();
     assert!(hold(&g).complete);
+    assert!(g.mission.as_ref().unwrap().progress[0].complete);
     assert!(
-        g.mission
-            .as_ref()
-            .unwrap()
-            .progress
-            .iter()
-            .all(|o| o.complete)
+        !g.objectives_complete(),
+        "the final truck still needs cover"
     );
 }
 
@@ -1190,6 +1204,12 @@ fn timed_convoy_loss_is_terminal_even_during_capture() {
 fn eliminate_waits_for_the_target_factions_last_wave() {
     let mut m = missions::catalogue().all()[3].clone();
     m.spawns.retain(|s| s.def_id.starts_with("vanguard_"));
+    // Legacy scenarios without an economy may still schedule independent waves.
+    m.world = Default::default();
+    m.objectives = vec![missions::Objective::Eliminate {
+        label: "Clear the garrison".into(),
+        alliances: vec![2],
+    }];
     let mut g = GameState::new();
     g.load_mission_file(&m).unwrap();
     let last = || g.mission.as_ref().unwrap().progress.last().unwrap();

@@ -1,0 +1,82 @@
+{
+  "liveries": [
+    {
+      "id": "azure", "name": "Greycrest Azure", "side": 0,
+      "story": "Issued at the Iron Pass depot. Blue so the convoys know who to run to.",
+      "primary": "#1a73ff", "hull": "#c4ccd4", "trim": "#cc9e4d",
+      "pattern": "plates", "finish": "satin"
+    },
+    {
+      "id": "highland", "name": "Highland Ranger", "side": 0,
+      "story": "Lyric's scouts paint their own armour. Pine green, mud brown, no parade gloss.",
+      "primary": "#4fae3c", "hull": "#b0a878", "trim": "#d8c48a",
+      "pattern": "camo", "finish": "matte"
+    },
+    {
+      "id": "redrock", "name": "Redrock Expedition", "side": 0,
+      "story": "Sand-scoured plating from the canyon campaign. The teal is so you can find each other.",
+      "primary": "#16a99b", "hull": "#d9b27c", "trim": "#7a4a2a",
+      "pattern": "digital", "finish": "matte"
+    },
+    {
+      "id": "whiteout", "name": "Whiteout Guard", "side": 0,
+      "story": "Winter pattern of the northern watch. Ice blue on bone white.",
+      "primary": "#58c4f2", "hull": "#eef4f8", "trim": "#5b7488",
+      "pattern": "splinter", "finish": "satin"
+    },
+    {
+      "id": "coronation", "name": "Coronation Gold", "side": 0,
+      "story": "Navy lacquer and gilt. Vance wore it once and called it a target.",
+      "primary": "#1f3fae", "hull": "#26304e", "trim": "#ffc53d",
+      "pattern": "chevrons", "finish": "polished"
+    },
+    {
+      "id": "nightwatch", "name": "Nightwatch", "side": 0,
+      "story": "Blackout armour with live circuit lines. Rowan's workshop will not say how it is powered.",
+      "primary": "#19e0c0", "hull": "#2a3038", "trim": "#4a5563",
+      "pattern": "circuit", "finish": "polished"
+    },
+    {
+      "id": "roadcrew", "name": "Road Crew", "side": 0,
+      "story": "Rowan's engineers never repainted the bulldozers. Now everyone wants it.",
+      "primary": "#2f86d8", "hull": "#e6e2d6", "trim": "#ffb21a",
+      "pattern": "hazard", "finish": "satin"
+    },
+    {
+      "id": "crimson", "name": "Crimson Brood", "side": 1,
+      "story": "The Swarm as the pass first saw it.",
+      "primary": "#ff1a1f", "hull": "#6e2a30", "trim": "#dbcca8",
+      "pattern": "hide", "finish": "satin"
+    },
+    {
+      "id": "toxic", "name": "Mire Brood", "side": 1,
+      "story": "Swamp-born, venom bright.",
+      "primary": "#a8e01e", "hull": "#3a4a26", "trim": "#e0d6a0",
+      "pattern": "hide", "finish": "polished"
+    },
+    {
+      "id": "magma", "name": "Ember Brood", "side": 1,
+      "story": "It crawled out of the caldera and kept the heat.",
+      "primary": "#ff6a14", "hull": "#2c2224", "trim": "#8a5a4a",
+      "pattern": "circuit", "finish": "matte"
+    },
+    {
+      "id": "amber", "name": "Archon Amber", "side": 2,
+      "story": "Kael's own guard, cut from the sealed canyon.",
+      "primary": "#ff9e0d", "hull": "#5a4678", "trim": "#ffd98a",
+      "pattern": "facets", "finish": "polished"
+    },
+    {
+      "id": "violet", "name": "Violet Tomb", "side": 2,
+      "story": "Older than the archive that names them.",
+      "primary": "#9a4dff", "hull": "#33294f", "trim": "#d8c890",
+      "pattern": "facets", "finish": "polished"
+    },
+    {
+      "id": "bonewhite", "name": "Pale Court", "side": 2,
+      "story": "Quartz bodies, rose cores. They do not speak.",
+      "primary": "#ff5fa2", "hull": "#d8d2dc", "trim": "#8a7f96",
+      "pattern": "facets", "finish": "satin"
+    }
+  ]
+}

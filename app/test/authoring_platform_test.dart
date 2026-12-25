@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:app/main.dart';
+import 'package:app/src/ui/canvas/canvas_view.dart';
+import 'package:app/src/ui/editor/minimap.dart';
+import 'package:app/src/ui/editor/production_panel.dart';
 import 'package:app/src/data/authoring_models.dart';
 import 'package:app/src/engine/game_engine.dart';
 import 'package:app/src/rust/bridge.dart/api.dart';
@@ -15,6 +18,8 @@ class _AuthoringFakeEngine extends GameEngine {
   String _scene = '{"version":1,"units":[]}';
   int sceneLoads = 0;
   int playtestCalls = 0;
+  int exports = 0;
+  final launches = <String>[];
   int installCampaignCalls = 0;
   String? lastSpawnedDefId;
 
@@ -126,6 +131,7 @@ class _AuthoringFakeEngine extends GameEngine {
 
   @override
   Future<String> exportCurrentMissionJson(String metaJson) async {
+    exports++;
     final meta = jsonDecode(metaJson) as Map<String, dynamic>;
     final doc = {
       'format': 'RTSMISSION1',
@@ -147,6 +153,7 @@ class _AuthoringFakeEngine extends GameEngine {
   @override
   Future<String> playtestMissionJson(String missionJson) async {
     playtestCalls++;
+    launches.add(missionJson);
     return jsonEncode({'ok': true, 'id': 'custom', 'objectives': []});
   }
 
@@ -259,9 +266,20 @@ void main() {
       expect(ctrl.isGameMode, isTrue);
       expect(ctrl.isPlaytestingCustomMission, isTrue);
 
+      expect(ctrl.fogOfWarEnabled, isTrue);
+      expect(ctrl.radio.moment, isNotNull);
+      ctrl.gameStatus = 'DEFEAT';
+      ctrl.isPlaying = false;
+      ctrl.togglePlay();
+      expect(ctrl.isPlaying, isFalse);
+      await ctrl.retryCurrentMission();
+      expect(engine.exports, 1);
+      expect(engine.launches, [engine.launches.first, engine.launches.first]);
+      expect(ctrl.gameStatus, 'PLAYING');
       ctrl.exitGameMode();
       expect(ctrl.isGameMode, isFalse);
       expect(ctrl.isPlaytestingCustomMission, isFalse);
+      expect(ctrl.fogOfWarEnabled, isFalse);
       expect(engine.sceneLoads, greaterThan(loadsBefore));
 
       // Saving mission to campaign and installing custom campaign opens briefing.
@@ -301,6 +319,28 @@ void main() {
     expect(find.text('COMMAND & PRODUCTION'), findsOneWidget);
     expect(find.text('Supply'), findsOneWidget);
     expect(find.text('CAMPAIGNS'), findsOneWidget);
+    tester.view.physicalSize = const Size(1280, 720);
+    await tester.pump();
+    final c = tester.widget<CanvasView>(find.byType(CanvasView)).controller;
+    c.mapGrid = List.filled(64 * 64, true);
+    c.mapAppearance = List.filled(64 * 64, (r: 45, g: 75, b: 55));
+    c.notifyStateChanged();
+    await tester.pump();
+    final field = tester.getRect(find.byType(CanvasView));
+    expect(tester.getSize(find.byType(Minimap)).width, greaterThan(140));
+    expect(field.overlaps(tester.getRect(find.byType(Minimap))), isFalse);
+    expect(
+      tester.getTopLeft(find.byType(ProductionPanel)).dy,
+      greaterThanOrEqualTo(field.bottom),
+    );
+    mock.queueLength = 12;
+    c.buildings = mock.crateApiGetBuildings();
+    c.notifyStateChanged();
+    await tester.pump();
+    expect(find.text('×12  '), findsOneWidget);
+    expect(tester.getRect(find.byType(CanvasView)), field);
+
+    expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 50));
@@ -345,8 +385,22 @@ class _WidgetMockRustLibApi extends Fake implements RustLibApi {
   @override
   SupplyState crateApiGetSupplyState() =>
       const SupplyState(cap: 10, used: 2, remaining: 8);
+  int queueLength = 0;
   @override
-  List<BuildingState> crateApiGetBuildings() => const [];
+  List<BuildingState> crateApiGetBuildings() => [
+    BuildingState(
+      entityBits: BigInt.one,
+      defId: 'barracks',
+      name: 'Barracks',
+      queued: List.filled(
+        queueLength,
+        const QueueEntry(defId: 'infantry', name: 'Infantry', remaining: 3, buildTime: 5),
+      ),
+      progress: 0,
+      hp: 500,
+      maxHp: 500,
+    ),
+  ];
   @override
   List<ProductionOption> crateApiGetBuildableStructures() => const [];
   @override

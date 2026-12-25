@@ -28,7 +28,9 @@
 //! mountain" biome directly. You paint the mountain, and the grass goes where the
 //! mountain is not steep. That is the behaviour a heightmap should have.
 
-use crate::game::{GameState, MAP_SIZE};
+use crate::game::GameState;
+#[cfg(test)]
+use crate::game::MAP_SIZE;
 use serde::{Deserialize, Serialize};
 
 /// Regional biome theme giving each campaign map a distinct visual world,
@@ -255,7 +257,7 @@ fn slope_at(game: &GameState, x: usize, y: usize) -> f32 {
     for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
         let nx = x as i32 + dx;
         let ny = y as i32 + dy;
-        if nx < 0 || ny < 0 || nx >= MAP_SIZE as i32 || ny >= MAP_SIZE as i32 {
+        if nx < 0 || ny < 0 || nx >= game.map.size() as i32 || ny >= game.map.size() as i32 {
             // Off-map counts as flat, so a map edge does not read as a cliff.
             continue;
         }
@@ -271,7 +273,7 @@ fn near_water(game: &GameState, x: usize, y: usize) -> bool {
         for dx in -SHORE_RANGE..=SHORE_RANGE {
             let nx = x as i32 + dx;
             let ny = y as i32 + dy;
-            if nx < 0 || ny < 0 || nx >= MAP_SIZE as i32 || ny >= MAP_SIZE as i32 {
+            if nx < 0 || ny < 0 || nx >= game.map.size() as i32 || ny >= game.map.size() as i32 {
                 continue;
             }
             if game.map.water[nx as usize][ny as usize] {
@@ -309,7 +311,21 @@ pub fn cell_biome(game: &GameState, x: usize, y: usize) -> Biome {
 /// battlefield agree, and a screenshot taken twice looks the same.
 pub fn cell_color(game: &GameState, x: usize, y: usize) -> [f32; 3] {
     let biome = cell_biome(game, x, y);
-    let mut base = biome.color_for_theme(game.map.theme);
+    let mut base = match game.theater.surfaces.get(x).and_then(|r| r.get(y)) {
+        Some(1) => [0.49, 0.36, 0.22],
+        Some(s @ (2 | 3)) => {
+            let laid = if *s == 2 {
+                [0.28, 0.52, 0.54]
+            } else {
+                [0.54, 0.48, 0.38]
+            };
+            let ground = biome.color_for_theme(game.map.theme);
+            let over = over_water(game, x, y);
+            std::array::from_fn(|i| ground[i] + (laid[i] - ground[i]) * over)
+        }
+        Some(4) => [0.38, 0.35, 0.33],
+        _ => biome.color_for_theme(game.map.theme),
+    };
 
     if biome != Biome::Water {
         // +/- 4% tint, stable per cell.
@@ -334,15 +350,42 @@ pub fn cell_color(game: &GameState, x: usize, y: usize) -> [f32; 3] {
     base
 }
 
+/// How much of a crossing is really over the water here, 0..1.
+///
+/// Crossings are laid as one long capsule that overshoots both banks, and a ford
+/// painted across dry sand looks like a spill rather than a way over.
+fn over_water(game: &GameState, x: usize, y: usize) -> f32 {
+    let n = game.map.size() as i32;
+    let reach = n / 10;
+    let mut nearest = i32::MAX;
+    for (dx, dy) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
+        let hit = |sign: i32| {
+            (1..=reach).find(|d| {
+                let (cx, cy) = (x as i32 + dx * d * sign, y as i32 + dy * d * sign);
+                (0..n).contains(&cx)
+                    && (0..n).contains(&cy)
+                    && game.map.water[cx as usize][cy as usize]
+            })
+        };
+        match (hit(1), hit(-1)) {
+            // Water on both sides: this is the middle of the crossing.
+            (Some(_), Some(_)) => return 1.0,
+            (a, b) => nearest = nearest.min(a.or(b).unwrap_or(i32::MAX)),
+        }
+    }
+    let far = nearest as f32 * 256.0 / n as f32;
+    (1.0 - (far - 2.0) / 7.0).clamp(0.0, 1.0)
+}
+
 impl GameState {
     /// Per-cell display colours, row-major from the origin corner.
     ///
     /// This is what both the renderer and the minimap use. If they ever disagree,
     /// it is because one of them stopped calling this.
     pub fn appearance_grid(&self) -> Vec<[f32; 3]> {
-        let mut out = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
-        for y in 0..MAP_SIZE {
-            for x in 0..MAP_SIZE {
+        let mut out = Vec::with_capacity(self.map.size() * self.map.size());
+        for y in 0..self.map.size() {
+            for x in 0..self.map.size() {
                 out.push(cell_color(self, x, y));
             }
         }
@@ -355,7 +398,7 @@ impl GameState {
     /// three numbers per cell, and anything richer invites them to interpret it
     /// differently, which is the problem this module exists to solve.
     pub fn appearance_grid_json(&self) -> String {
-        let mut out = String::with_capacity(MAP_SIZE * MAP_SIZE * 14);
+        let mut out = String::with_capacity(self.map.size() * self.map.size() * 14);
         out.push('[');
         for (i, c) in self.appearance_grid().iter().enumerate() {
             if i > 0 {
@@ -382,8 +425,8 @@ impl GameState {
     /// this is the cheapest way to notice.
     pub fn biome_histogram(&self) -> Vec<(&'static str, usize)> {
         let mut counts = [0usize; 7];
-        for y in 0..MAP_SIZE {
-            for x in 0..MAP_SIZE {
+        for y in 0..self.map.size() {
+            for x in 0..self.map.size() {
                 let b = cell_biome(self, x, y);
                 counts[biome_index(b)] += 1;
             }
@@ -454,10 +497,10 @@ mod tests {
     fn flat_map() -> GameState {
         let mut g = GameState::new();
         g.clear_units();
-        g.map.grid = [[true; MAP_SIZE]; MAP_SIZE];
-        g.map.elevation = [[0.0; MAP_SIZE]; MAP_SIZE];
-        g.map.water = [[false; MAP_SIZE]; MAP_SIZE];
-        g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
+        g.map.grid = vec![vec![true; MAP_SIZE]; MAP_SIZE];
+        g.map.elevation = vec![vec![0.0; MAP_SIZE]; MAP_SIZE];
+        g.map.water = vec![vec![false; MAP_SIZE]; MAP_SIZE];
+        g.map.occupied = vec![vec![false; MAP_SIZE]; MAP_SIZE];
         g
     }
 

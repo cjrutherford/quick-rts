@@ -246,15 +246,21 @@ class MissionObjectiveDraft {
     this.x = 0.4,
     this.y = 0.4,
     this.seconds = 60,
+    Map<String, dynamic>? operation,
+    this.landmark = '',
     this.after = '',
     this.requiredCount = 1,
     this.captureSeconds,
     this.escortDef = 'vanguard_infantry',
     this.gold = 300,
-  });
+  }) : operation = operation ?? {};
+
+  final Map<String, dynamic> operation;
 
   String type; // eliminate, hold_zone, survive, reach, escort, spend
   String label;
+  String? pendingLabel;
+  String? labelError;
   List<int> alliances;
   double x0;
   double y0;
@@ -264,6 +270,7 @@ class MissionObjectiveDraft {
   double y;
   double seconds;
   String after;
+  String landmark;
   int requiredCount;
   double? captureSeconds;
   String escortDef;
@@ -274,6 +281,7 @@ class MissionObjectiveDraft {
       case 'hold_zone':
         return {
           'type': 'hold_zone',
+          if (landmark.isNotEmpty) 'landmark': landmark,
           'required': requiredCount,
           'label': label,
           'zone': {'x0': x0, 'y0': y0, 'x1': x1, 'y1': y1},
@@ -289,6 +297,9 @@ class MissionObjectiveDraft {
       case 'reach':
         return {
           'type': 'reach',
+          if (landmark.isNotEmpty) 'landmark': landmark,
+          if (operation.isNotEmpty) 'operation': operation,
+          if (after.trim().isNotEmpty) 'after': after.trim(),
           'label': label,
           'x': x,
           'y': y,
@@ -299,6 +310,7 @@ class MissionObjectiveDraft {
       case 'escort':
         return {
           'type': 'escort',
+          if (landmark.isNotEmpty) 'landmark': landmark,
           'label': label,
           'x': x,
           'y': y,
@@ -335,6 +347,8 @@ class MissionObjectiveDraft {
       x: (m['x'] as num?)?.toDouble() ?? 0.4,
       y: (m['y'] as num?)?.toDouble() ?? 0.4,
       seconds: (m['seconds'] as num?)?.toDouble() ?? 60,
+      operation: m['operation'] as Map<String, dynamic>?,
+      landmark: m['landmark'] as String? ?? '',
       after: m['after'] as String? ?? '',
       requiredCount: (m['required'] as num?)?.toInt() ?? 1,
       captureSeconds: (m['capture_seconds'] as num?)?.toDouble(),
@@ -344,72 +358,75 @@ class MissionObjectiveDraft {
   }
 }
 
+class WaveGroup {
+  WaveGroup({
+    this.defId = 'swarm_spawnling',
+    this.x = 0.6,
+    this.y = 0.6,
+    this.count = 4,
+    this.spread = 0.14,
+    this.alliance,
+  });
+
+  String defId;
+  double x;
+  double y;
+  int count;
+  double spread;
+  int? alliance;
+
+  factory WaveGroup.fromJson(Map<String, dynamic> m) => WaveGroup(
+    defId: m['def_id'] as String,
+    x: (m['x'] as num).toDouble(),
+    y: (m['y'] as num).toDouble(),
+    count: m['count'] as int? ?? 1,
+    spread: (m['spread'] as num?)?.toDouble() ?? 0,
+    alliance: m['alliance'] as int?,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'def_id': defId,
+    'x': x,
+    'y': y,
+    'count': count,
+    'spread': spread,
+    if (alliance != null) 'alliance': alliance,
+  };
+}
+
 class MissionTriggerDraft {
   MissionTriggerDraft({
     required this.action,
     required this.atSecond,
     this.text = '',
     this.label = '',
-    this.defId = 'swarm_spawnling',
-    this.x = 0.6,
-    this.y = 0.6,
-    this.count = 4,
-    this.spread = 0.14,
-  });
+    List<WaveGroup>? groups,
+  }) : groups = groups ?? [WaveGroup()];
 
-  String action; // message, spawn_wave
+  String action;
   double atSecond;
   String text;
   String label;
-  String defId;
-  double x;
-  double y;
-  int count;
-  double spread;
+  final List<WaveGroup> groups;
 
-  Map<String, dynamic> toJson() {
-    if (action == 'spawn_wave') {
-      return {
-        'action': 'spawn_wave',
-        'at_second': atSecond,
-        'label': label.isEmpty ? 'Reinforcements' : label,
-        'wave': {
-          'spawns': [
-            {
-              'def_id': defId,
-              'x': x,
-              'y': y,
-              'count': count < 1 ? 1 : count,
-              'spread': spread,
-            },
-          ],
-        },
-      };
-    }
-    return {
-      'action': 'message',
-      'at_second': atSecond,
+  Map<String, dynamic> toJson() => {
+    'action': action,
+    'at_second': atSecond,
+    if (action == 'spawn_wave') ...{
+      'label': label,
+      'wave': {'spawns': groups.map((g) => g.toJson()).toList()},
+    } else
       'text': text.isEmpty ? 'Transmission received.' : text,
-    };
-  }
+  };
 
   factory MissionTriggerDraft.fromJson(Map<String, dynamic> m) {
-    final action = m['action'] as String? ?? 'message';
-    final wave = m['wave'] as Map<String, dynamic>?;
-    final spawns = wave?['spawns'] as List<dynamic>?;
-    final first = spawns != null && spawns.isNotEmpty
-        ? spawns.first as Map<String, dynamic>
-        : null;
+    final spawns = m['wave']?['spawns'] as List?;
     return MissionTriggerDraft(
-      action: action,
+      action: m['action'] as String? ?? 'message',
       atSecond: (m['at_second'] as num?)?.toDouble() ?? 10,
       text: m['text'] as String? ?? '',
       label: m['label'] as String? ?? '',
-      defId: first?['def_id'] as String? ?? 'swarm_spawnling',
-      x: (first?['x'] as num?)?.toDouble() ?? 0.6,
-      y: (first?['y'] as num?)?.toDouble() ?? 0.6,
-      count: (first?['count'] as num?)?.toInt() ?? 4,
-      spread: (first?['spread'] as num?)?.toDouble() ?? 0.14,
+      groups: spawns?.cast<Map<String, dynamic>>().map(WaveGroup.fromJson).toList(),
     );
   }
 }
@@ -417,8 +434,11 @@ class MissionTriggerDraft {
 class MissionDraft {
   MissionDraft({
     this.id = 'custom_mission_1',
+    this.fieldScale = 1.0,
+    Map<String, dynamic>? world,
     this.name = 'Chapter 1: Frontier Outpost',
     this.summary = 'Establish a foothold and repel the raiders.',
+    this.debriefing = '',
     this.briefing =
         'Commander,\n\nSensors have picked up hostile movement across the ridge. '
         'Hold the valley, secure the local resources, and drive them back.',
@@ -426,11 +446,13 @@ class MissionDraft {
     List<MissionTriggerDraft>? triggers,
     List<String>? requires,
     this.escortEnabled = false,
+    this.escortSpeed = 0.7,
     this.escortDefId = 'vanguard_worker',
     this.escortLabel = 'Supply Convoy',
     this.escortX = -0.6,
     this.escortY = -0.6,
-  }) : objectives =
+  }) : world = world ?? {},
+       objectives =
            objectives ??
            [
              MissionObjectiveDraft(
@@ -454,21 +476,51 @@ class MissionDraft {
   String name;
   String summary;
   String briefing;
+  String debriefing;
+  double fieldScale;
+  final Map<String, dynamic> world;
   List<MissionObjectiveDraft> objectives;
   List<MissionTriggerDraft> triggers;
   List<String> requires;
   bool escortEnabled;
+  double escortSpeed;
   String escortDefId;
   String escortLabel;
   double escortX;
   double escortY;
 
+  // Labels are also keys for dialogue and timed prerequisites. Keep the last
+  // valid key while the author clears a field or types through another name.
+  void renameObjective(MissionObjectiveDraft target, String input) {
+    final name = input.trim();
+    final taken = objectives.any((o) => o != target && o.label == name);
+    target.labelError = name.isEmpty
+        ? 'Enter an objective name'
+        : taken
+        ? 'Use a unique objective name'
+        : null;
+    target.pendingLabel = target.labelError == null ? null : input;
+    if (target.labelError != null || name == target.label) return;
+    for (final o in objectives) {
+      if (target.label.isNotEmpty && o.after == target.label) o.after = name;
+    }
+    for (final key in ['stakes', 'reactions']) {
+      final lines = world[key] as Map?;
+      final line = lines?.remove(target.label);
+      if (line != null) lines![name] = line;
+    }
+    target.label = name;
+  }
+
   String toMetaJson() {
     final map = <String, dynamic>{
       'id': sanitizeId(id),
+      'field_scale': fieldScale,
+      'world': world,
       'name': name.trim().isEmpty ? 'Untitled Mission' : name.trim(),
       'summary': summary.trim(),
       'briefing': briefing.trim(),
+      'debriefing': debriefing.trim(),
       'objectives': objectives.map((o) => o.toJson()).toList(),
       'triggers': triggers.map((t) => t.toJson()).toList(),
       'requires': requires.where((r) => r.trim().isNotEmpty).toList(),
@@ -478,7 +530,7 @@ class MissionDraft {
           'x': escortX,
           'y': escortY,
           'label': escortLabel,
-          'speed_scale': 0.7,
+          'speed_scale': escortSpeed,
         },
     };
     return jsonEncode(map);
@@ -490,7 +542,10 @@ class MissionDraft {
       id: doc['id'] as String? ?? 'custom_mission',
       name: doc['name'] as String? ?? 'Untitled Mission',
       summary: doc['summary'] as String? ?? '',
+      world: doc['world'] as Map<String, dynamic>?,
+      fieldScale: (doc['field_scale'] as num?)?.toDouble() ?? 1.0,
       briefing: doc['briefing'] as String? ?? '',
+      debriefing: doc['debriefing'] as String? ?? '',
       objectives: (doc['objectives'] as List<dynamic>? ?? const [])
           .map((e) => MissionObjectiveDraft.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList(),
@@ -501,6 +556,7 @@ class MissionDraft {
           .map((e) => e.toString())
           .toList(),
       escortEnabled: escort != null,
+      escortSpeed: (escort?['speed_scale'] as num?)?.toDouble() ?? 0.7,
       escortDefId: escort?['def_id'] as String? ?? 'vanguard_worker',
       escortLabel: escort?['label'] as String? ?? 'Supply Convoy',
       escortX: (escort?['x'] as num?)?.toDouble() ?? -0.6,
@@ -582,11 +638,11 @@ class CampaignMeta {
   static const CampaignMeta builtInFallback = CampaignMeta(
     custom: false,
     id: 'vanguard_chronicles',
-    title: 'Vanguard Chronicles (Built-in)',
+    title: 'Vanguard Chronicles • Six Notes',
     author: 'Quick-RTS',
     version: '0.1.0',
-    description: 'Built-in 5-mission showcase campaign.',
-    missionCount: 5,
+    description: 'Built-in 10-mission showcase campaign.',
+    missionCount: 10,
   );
 
   factory CampaignMeta.fromJson(Map<String, dynamic> m) => CampaignMeta(
@@ -623,6 +679,7 @@ class InstalledCampaignEntry {
 class MissionMarker {
   const MissionMarker({
     required this.kind,
+    this.optional = false,
     required this.label,
     this.x0 = 0,
     this.y0 = 0,
@@ -632,6 +689,7 @@ class MissionMarker {
     this.y = 0,
   });
 
+  final bool optional;
   final String kind; // hold_zone, reach, escort
   final String label;
   final double x0;
@@ -642,6 +700,7 @@ class MissionMarker {
   final double y;
 
   factory MissionMarker.fromJson(Map<String, dynamic> m) => MissionMarker(
+    optional: m['optional'] == true,
     kind: m['kind'] as String? ?? '',
     label: m['label'] as String? ?? '',
     x0: (m['x0'] as num?)?.toDouble() ?? 0,

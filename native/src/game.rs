@@ -4,26 +4,30 @@ use hecs::World;
 use pathfinding::prelude::astar;
 use std::collections::VecDeque;
 
-/// Map grid width and height in cells.
-///
-/// Raised from 20 to 64. At 20 a cell was a fifth of the map's width, so the
-/// terrain read as large flat colour fields -- at the report's 5.6x zoom a single
-/// cell filled a quarter of the viewport in one colour, which is most of why the
-/// world looked unfinished.
-///
-/// Format-visible: it changes the on-disk cell count of every `.rtsmap` from 400
-/// to 4096. *Not* content-visible: mission terrain is stored as paint operations
-/// in world coordinates, so all five missions carried over unedited.
-///
-/// Four latent bugs had to be fixed first, all the same class -- a world
-/// distance written as a cell count, or a count that did not scale:
-/// a fixed 3-cell structure search, a handoff range read from the content
-/// definition rather than the claimed footprint, brush radii converted with
-/// `radius * MAP_SIZE` instead of `radius * MAP_SIZE / 2`, and an escort
-/// objective that re-evaluated a live world and so could un-complete itself.
-///
-/// Mirrored by `MapGrid.size` in `app/lib/src/coords.dart`.
-pub const MAP_SIZE: usize = 64;
+/// How far a unit that has not moved yet is turned toward the camera, in radians.
+/// Side-on, a soldier hides their own face, chest and weapon.
+const IDLE_TURN: f32 = 0.70;
+
+/// Mirrored by MapGrid.size in the client.
+pub const MAP_SIZE: usize = 96;
+pub fn layer_size(len: usize) -> Option<usize> {
+    if len == 4096 {
+        return Some(MAP_SIZE);
+    }
+    let n = len.isqrt();
+    (n * n == len && (96..=512).contains(&n)).then_some(n)
+}
+
+/// Sample a legacy 64² layer at current cell centres without moving landmarks.
+pub(crate) fn upgrade_grid<T: Copy>(values: &mut Vec<T>) {
+    if values.len() == 64 * 64 {
+        let old = std::mem::take(values);
+        let source = |n: usize| (2 * n + 1) * 64 / (2 * MAP_SIZE);
+        values.extend(
+            (0..MAP_SIZE * MAP_SIZE).map(|i| old[source(i / MAP_SIZE) * 64 + source(i % MAP_SIZE)]),
+        );
+    }
+}
 
 /// Alliance ID for player-owned entities.
 pub const PLAYER_ALLIANCE: u8 = 0;
@@ -45,27 +49,53 @@ pub const MAP_FORMAT_HEADER_V1: &str = "RTSMAP1";
 pub struct FlowField {
     pub target_grid: (usize, usize),
     pub target_world: Vec3,
-    pub integration_field: [[u16; MAP_SIZE]; MAP_SIZE],
-    pub vector_field: [[Vec2; MAP_SIZE]; MAP_SIZE],
+    pub integration_field: std::sync::Arc<Vec<Vec<u16>>>,
+    pub vector_field: std::sync::Arc<Vec<Vec<Vec2>>>,
 }
 
 impl FlowField {
     pub fn new(target_grid: (usize, usize), target_world: Vec3, map: &Map) -> Self {
-        let mut integration_field = [[u16::MAX; MAP_SIZE]; MAP_SIZE];
-        let mut vector_field = [[Vec2::ZERO; MAP_SIZE]; MAP_SIZE];
+        let mut integration_field = vec![vec![u16::MAX; map.size()]; map.size()];
+        let mut vector_field = vec![vec![Vec2::ZERO; map.size()]; map.size()];
 
-        let target_x = target_grid.0.clamp(0, MAP_SIZE - 1);
-        let target_y = target_grid.1.clamp(0, MAP_SIZE - 1);
+        let target_x = target_grid.0.clamp(0, map.size() - 1);
+        let target_y = target_grid.1.clamp(0, map.size() - 1);
 
-        if !map.grid[target_x][target_y] {
-            return Self {
-                target_grid,
-                target_world,
-                integration_field,
-                vector_field,
+        let (target_x, target_y) = if map.is_walkable(target_x as i32, target_y as i32) {
+            (target_x, target_y)
+        } else {
+            let (x, y) = (target_x as i32, target_y as i32);
+            let near = (1i32..=40).find_map(|r| {
+                (-r..=r)
+                    .flat_map(|i| {
+                        [
+                            (x + i, y - r),
+                            (x + i, y + r),
+                            (x - r, y + i),
+                            (x + r, y + i),
+                        ]
+                    })
+                    .find(|&(a, b)| map.is_walkable(a, b))
+            });
+            let Some((a, b)) = near else {
+                return Self {
+                    target_grid,
+                    target_world,
+                    integration_field: integration_field.into(),
+                    vector_field: vector_field.into(),
+                };
             };
-        }
-
+            (a as usize, b as usize)
+        };
+        let target_world = if (target_x, target_y) != target_grid {
+            Vec3::new(
+                (target_x as f32 + 0.5) * 2. / map.size() as f32 - 1.,
+                (target_y as f32 + 0.5) * 2. / map.size() as f32 - 1.,
+                0.,
+            )
+        } else {
+            target_world
+        };
         // 1. BFS Integration Field Computation
         let mut queue = VecDeque::new();
         integration_field[target_x][target_y] = 0;
@@ -89,12 +119,12 @@ impl FlowField {
                 let nx = cx as i32 + dx;
                 let ny = cy as i32 + dy;
 
-                if nx >= 0 && nx < MAP_SIZE as i32 && ny >= 0 && ny < MAP_SIZE as i32 {
+                if nx >= 0 && nx < map.size() as i32 && ny >= 0 && ny < map.size() as i32 {
                     let unx = nx as usize;
                     let uny = ny as usize;
 
-                    if map.grid[unx][uny] {
-                        let new_cost = current_dist + cost;
+                    if map.can_step(cx as i32, cy as i32, nx, ny) {
+                        let new_cost = current_dist.saturating_add(cost);
                         if new_cost < integration_field[unx][uny] {
                             integration_field[unx][uny] = new_cost;
                             queue.push_back((unx, uny));
@@ -105,9 +135,9 @@ impl FlowField {
         }
 
         // 2. Vector Field Computation
-        for x in 0..MAP_SIZE {
-            for y in 0..MAP_SIZE {
-                if !map.grid[x][y] || integration_field[x][y] == u16::MAX {
+        for x in 0..map.size() {
+            for y in 0..map.size() {
+                if !map.is_walkable(x as i32, y as i32) || integration_field[x][y] == u16::MAX {
                     continue;
                 }
 
@@ -123,12 +153,12 @@ impl FlowField {
                     let nx = x as i32 + dx;
                     let ny = y as i32 + dy;
 
-                    if nx >= 0 && nx < MAP_SIZE as i32 && ny >= 0 && ny < MAP_SIZE as i32 {
+                    if nx >= 0 && nx < map.size() as i32 && ny >= 0 && ny < map.size() as i32 {
                         let unx = nx as usize;
                         let uny = ny as usize;
                         let neighbor_val = integration_field[unx][uny];
 
-                        if neighbor_val < min_val {
+                        if neighbor_val < min_val && map.can_step(x as i32, y as i32, nx, ny) {
                             min_val = neighbor_val;
                             best_dir = Vec2::new(dx as f32, dy as f32);
                         }
@@ -144,13 +174,13 @@ impl FlowField {
         Self {
             target_grid,
             target_world,
-            integration_field,
-            vector_field,
+            integration_field: integration_field.into(),
+            vector_field: vector_field.into(),
         }
     }
 
     pub fn get_direction(&self, gx: usize, gy: usize) -> Vec2 {
-        if gx < MAP_SIZE && gy < MAP_SIZE {
+        if gx < self.vector_field.len() && gy < self.vector_field.len() {
             self.vector_field[gx][gy]
         } else {
             Vec2::ZERO
@@ -159,12 +189,12 @@ impl FlowField {
 }
 
 pub struct Map {
-    pub grid: [[bool; MAP_SIZE]; MAP_SIZE], // true = walkable terrain
-    pub elevation: [[f32; MAP_SIZE]; MAP_SIZE],
+    pub grid: Vec<Vec<bool>>, // true = walkable terrain
+    pub elevation: Vec<Vec<f32>>,
     /// Cells claimed by structures. Kept apart from `grid` so demolishing a
     /// building restores the terrain that was underneath rather than guessing
     /// it, and so a structure is never mistaken for painted terrain.
-    pub occupied: [[bool; MAP_SIZE]; MAP_SIZE],
+    pub occupied: Vec<Vec<bool>>,
     /// Surface water.
     ///
     /// Explicit rather than derived from elevation. Deriving it would be tidier,
@@ -175,7 +205,7 @@ pub struct Map {
     /// Biome, by contrast, *is* derived -- see [biome_at]. Storing it would mean
     /// two places to keep in agreement, and a biome that disagrees with the
     /// terrain it describes is worse than no biome at all.
-    pub water: [[bool; MAP_SIZE]; MAP_SIZE],
+    pub water: Vec<Vec<bool>>,
     /// Regional biome theme determining ground palette, flora, and water tint.
     pub theme: crate::terrain::MapTheme,
 }
@@ -188,8 +218,8 @@ impl Default for Map {
 
 impl Map {
     pub fn new() -> Self {
-        let mut grid = [[true; MAP_SIZE]; MAP_SIZE];
-        let elevation = [[0.0; MAP_SIZE]; MAP_SIZE];
+        let mut grid = vec![vec![true; MAP_SIZE]; MAP_SIZE];
+        let elevation = vec![vec![0.0; MAP_SIZE]; MAP_SIZE];
         // Simple obstacle in the middle. Iterating the rows directly rather
         // than by index: the index was only ever used to subscript `grid`.
         for row in grid.iter_mut().take(12).skip(8) {
@@ -198,16 +228,42 @@ impl Map {
             }
         }
         Self {
-            occupied: [[false; MAP_SIZE]; MAP_SIZE],
-            water: [[false; MAP_SIZE]; MAP_SIZE],
+            occupied: vec![vec![false; MAP_SIZE]; MAP_SIZE],
+            water: vec![vec![false; MAP_SIZE]; MAP_SIZE],
             theme: crate::terrain::MapTheme::Temperate,
             grid,
             elevation,
         }
     }
 
+    pub fn size(&self) -> usize {
+        self.grid.len()
+    }
+    // Both route planners must agree on diagonal clearance at shorelines.
+    pub fn can_step(&self, x: i32, y: i32, nx: i32, ny: i32) -> bool {
+        self.is_walkable(nx, ny)
+            && (x == nx || y == ny || (self.is_walkable(x, ny) && self.is_walkable(nx, y)))
+    }
+    /// Whether a unit can walk straight from `a` to `b` without clipping a corner.
+    pub fn clear_line(&self, a: Vec3, b: Vec3) -> bool {
+        let half = self.size() as f32 * 0.5;
+        let cell = |p: Vec3| {
+            (
+                ((p.x + 1.) * half).floor() as i32,
+                ((p.y + 1.) * half).floor() as i32,
+            )
+        };
+        let steps = ((b - a).length() * half * 4.).ceil().max(1.) as i32;
+        let mut at = cell(a);
+        (1..=steps).all(|i| {
+            let next = cell(a.lerp(b, i as f32 / steps as f32));
+            let ok = next == at || self.can_step(at.0, at.1, next.0, next.1);
+            at = next;
+            ok
+        })
+    }
     pub fn is_walkable(&self, x: i32, y: i32) -> bool {
-        if x < 0 || x >= MAP_SIZE as i32 || y < 0 || y >= MAP_SIZE as i32 {
+        if x < 0 || x >= self.size() as i32 || y < 0 || y >= self.size() as i32 {
             return false;
         }
         let (gx, gy) = (x as usize, y as usize);
@@ -217,9 +273,9 @@ impl Map {
     /// True when the cell is water, ignoring structures and painted obstacles.
     pub fn is_water(&self, x: i32, y: i32) -> bool {
         x >= 0
-            && x < MAP_SIZE as i32
+            && x < self.size() as i32
             && y >= 0
-            && y < MAP_SIZE as i32
+            && y < self.size() as i32
             && self.water[x as usize][y as usize]
     }
 }
@@ -343,6 +399,8 @@ pub struct UnitSceneEntry {
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct SceneData {
+    #[serde(default = "crate::missions::default_field_scale")]
+    pub field_scale: f32,
     pub version: u32,
     pub player_gold: u32,
     pub player_aether: u32,
@@ -392,6 +450,15 @@ impl Stance {
 #[derive(Debug, Clone, Copy)]
 pub struct UnitStance(pub Stance);
 
+/// An idle player unit that stepped off its post to join a nearby fight.
+/// `goal` is the end of the route it chose for itself; any other route means
+/// the player has since given it an order, which releases the post.
+#[derive(Debug, Clone, Copy)]
+struct Guarding {
+    post: Vec3,
+    goal: Vec3,
+}
+
 /// The viewport, owned by the engine.
 ///
 /// World space is the fixed `[-1, 1]` square, so `zoom` is the only degree of
@@ -434,8 +501,15 @@ pub const MIN_ZOOM: f32 = 1.0;
 pub const MAX_ZOOM: f32 = 16.0;
 
 /// Scales content `speed` values into world units/sec across the `[-1, 1]` map
-/// so infantry traverse a full battlefield in ~6-7s rather than <1s.
-const WORLD_MOVE_SCALE: f32 = 0.16;
+/// so infantry cross the field in about ten simulation seconds.
+const WORLD_MOVE_SCALE: f32 = 0.10;
+/// How near a bend counts as rounding it, in world units at field scale 1.
+const BEND_CLEARANCE: f32 = 0.06;
+
+/// How far past its own weapon an idle unit will step to help, and how far
+/// from its post it will let that take it, in multiples of its attack range.
+const GUARD_ACQUIRE: f32 = 1.6;
+const GUARD_LEASH: f32 = 2.0;
 
 impl Default for Camera {
     fn default() -> Self {
@@ -570,6 +644,9 @@ pub struct HitFlash(pub f32);
 /// audio engine. Excluded from deterministic state checksums.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AudioEvent {
+    /// Camera-relative placement, calculated at the instant of the event.
+    pub pan: f32,
+    pub gain: f32,
     pub kind: &'static str,
     pub alliance: u8,
     pub heavy: bool,
@@ -602,6 +679,8 @@ pub fn voice_for_def(def_id: &str) -> &'static str {
 }
 
 pub struct GameState {
+    pub theater: crate::world::Theater,
+    pub field_scale: f32,
     pub world: World,
     pub map: Map,
     /// Legacy single-value camera offset, kept in step with [Self::camera] by
@@ -623,6 +702,8 @@ pub struct GameState {
     pub player_gold_spent: u64,
     /// Live projectile bolts & impact flashes for the renderer.
     pub tracers: Vec<CombatTracer>,
+    /// Visual links for the last repair pulse, keyed by live worker and recipient.
+    pub repair_links: Vec<(hecs::Entity, hecs::Entity)>,
     /// Live explosion shockwaves & radial spark bursts for the renderer.
     pub bursts: Vec<CombatBurst>,
     /// Live ground order-confirmation rings for the renderer.
@@ -631,9 +712,12 @@ pub struct GameState {
     pub audio_events: Vec<AudioEvent>,
     /// Fog of War enabled flag (off by default in Editor; active in Game Mode).
     pub fog_of_war_enabled: bool,
+    /// What each side wears. Cosmetic, so it survives loading a map and is left
+    /// out of saves and state checksums.
+    pub liveries: [crate::livery::Livery; crate::livery::SIDES],
     /// Per-cell player vision state: `0` = unexplored shroud, `1` = explored fog,
     /// `2` = active line of sight. Excluded from deterministic state checksums.
-    pub visibility: [[u8; MAP_SIZE]; MAP_SIZE],
+    pub visibility: Vec<Vec<u8>>,
     /// Autonomous Skirmish AI opponent (active in non-mission Skirmish matches).
     pub skirmish_ai_enabled: bool,
     /// Most recent battlefield alert position (under attack / incoming wave)
@@ -649,6 +733,9 @@ pub struct Unit {
     /// Visual yaw in radians (`0` = `+X` east, `PI` = `-X` west). Excluded from
     /// deterministic state checksums so facing stays purely cosmetic.
     pub facing: f32,
+    /// Travel since spawn and last moving tick drive the visual gait only.
+    pub stride_distance: f32,
+    pub moved_at: u64,
 }
 
 pub struct Selected;
@@ -754,16 +841,20 @@ impl GameState {
             camera_pos: Vec3::ZERO,
             camera: Camera::default(),
             mission: None,
+            theater: Default::default(),
+            field_scale: 1.0,
             tick_count: 0,
             player_gold: 300,
             player_aether: 100,
             player_gold_spent: 0,
             tracers: Vec::new(),
+            repair_links: Vec::new(),
             bursts: Vec::new(),
             order_pings: Vec::new(),
             audio_events: Vec::new(),
             fog_of_war_enabled: false,
-            visibility: [[2; MAP_SIZE]; MAP_SIZE],
+            liveries: crate::livery::defaults(),
+            visibility: vec![vec![2; MAP_SIZE]; MAP_SIZE],
             skirmish_ai_enabled: false,
             last_alert_pos: None,
             last_alert_tick: 0,
@@ -831,33 +922,96 @@ impl GameState {
 
     pub fn tick(&mut self) {
         self.tick_count += 1;
+        if self.tick_count.is_multiple_of(6) {
+            self.tick_world();
+        }
 
         let dt = 1.0 / 60.0;
         let mut to_remove = Vec::new();
+        let mut detours = Vec::new();
 
+        let gates: Vec<_> = self
+            .world
+            .query::<(&Unit, &DefinitionRef)>()
+            .iter()
+            .filter(|(_, (_, d))| d.0 == "vanguard_gate")
+            .map(|(_, (u, _))| u.position)
+            .collect();
+        let blocked = |id: hecs::Entity, p: Vec3| {
+            !gates.is_empty()
+                && gates
+                    .iter()
+                    .any(|g| p.distance(*g) < 0.055 / self.field_scale)
+                && self
+                    .world
+                    .get::<&CombatStats>(id)
+                    .is_ok_and(|s| s.alliance != 0)
+        };
         // 1. Move units along FlowFields or legacy paths
         let mut completed_flow_targets = Vec::new();
         let mut flow_moves = Vec::new();
 
         for (id, (unit, flow_target)) in self.world.query::<(&Unit, &FlowTarget)>().iter() {
+            if blocked(id, unit.position) {
+                continue;
+            }
+            // Keep the shared destination while fighting. A new order replaces it.
+            if self
+                .world
+                .get::<&UnitStance>(id)
+                .is_ok_and(|v| v.0 == Stance::Aggressive)
+                && self.world.get::<&CombatStats>(id).is_ok_and(|stats| {
+                    stats.alliance == 0
+                        && stats.damage > 0.
+                        && self
+                            .world
+                            .query::<(&Unit, &CombatStats)>()
+                            .iter()
+                            .any(|(_, (u, t))| {
+                                matches!(t.alliance, 1 | 2)
+                                    && t.hp > 0.
+                                    && u.position.distance(unit.position) < stats.attack_range
+                            })
+                })
+            {
+                continue;
+            }
             let flow_field = &flow_target.0;
             let dist_to_target = (flow_field.target_world - unit.position).length();
 
-            if dist_to_target < 0.035 {
+            if dist_to_target < 0.035 / self.field_scale {
                 completed_flow_targets.push(id);
             } else {
                 let grid_pos = (
-                    (((unit.position.x + 1.0) / 2.0 * MAP_SIZE as f32) as i32)
-                        .clamp(0, MAP_SIZE as i32 - 1) as usize,
-                    (((unit.position.y + 1.0) / 2.0 * MAP_SIZE as f32) as i32)
-                        .clamp(0, MAP_SIZE as i32 - 1) as usize,
+                    (((unit.position.x + 1.0) / 2.0 * self.map.size() as f32) as i32)
+                        .clamp(0, self.map.size() as i32 - 1) as usize,
+                    (((unit.position.y + 1.0) / 2.0 * self.map.size() as f32) as i32)
+                        .clamp(0, self.map.size() as i32 - 1) as usize,
                 );
                 let dir2d = flow_field.get_direction(grid_pos.0, grid_pos.1);
+                if !self.map.is_walkable(grid_pos.0 as i32, grid_pos.1 as i32) {
+                    // A new structure or scripting may have enclosed a moving unit.
+                    if let Some(exit) = self
+                        .walkable_neighbours(unit.position, self.escape_radius_cells(unit.position))
+                        .first()
+                    {
+                        flow_moves.push((id, *exit - unit.position));
+                    }
+                    continue;
+                }
 
                 let dir = if dir2d.length_squared() > 0.0 {
-                    Vec3::new(dir2d.x, dir2d.y, 0.0)
+                    let next = (
+                        grid_pos.0 as i32 + dir2d.x.round() as i32,
+                        grid_pos.1 as i32 + dir2d.y.round() as i32,
+                    );
+                    (self.grid_to_world(next) - unit.position).normalize_or_zero()
                 } else {
-                    (flow_field.target_world - unit.position).normalize_or_zero()
+                    if flow_field.integration_field[grid_pos.0][grid_pos.1] == u16::MAX {
+                        Vec3::ZERO
+                    } else {
+                        (flow_field.target_world - unit.position).normalize_or_zero()
+                    }
                 };
 
                 if dir.length_squared() > 0.0 {
@@ -869,6 +1023,8 @@ impl GameState {
         for (id, move_delta) in flow_moves {
             if let Ok(mut unit) = self.world.get::<&mut Unit>(id) {
                 unit.position += move_delta;
+                unit.stride_distance += move_delta.length();
+                unit.moved_at = self.tick_count;
                 if move_delta.x * move_delta.x + move_delta.y * move_delta.y > 1e-8 {
                     unit.facing = move_delta.y.atan2(move_delta.x);
                 }
@@ -880,15 +1036,52 @@ impl GameState {
         }
 
         // 1b. Fallback: Move units along legacy paths
-        for (id, (unit, path)) in self.world.query_mut::<(&mut Unit, &mut Path)>() {
+        for (id, (unit, path, stats)) in self
+            .world
+            .query_mut::<(&mut Unit, &mut Path, Option<&CombatStats>)>()
+        {
+            if stats.is_some_and(|s| s.alliance != 0)
+                && gates
+                    .iter()
+                    .any(|g| unit.position.distance(*g) < 0.055 / self.field_scale)
+            {
+                continue;
+            }
+            // A bend is a guide, not a parking space. Neighbours pushing each other
+            // off one exact point would otherwise circle it forever, so a unit
+            // beside a bend moves on once the way to the next one is clear.
+            while path.0.len() > 1
+                && path.0[0].distance(unit.position) < BEND_CLEARANCE / self.field_scale
+                && self.map.clear_line(unit.position, path.0[1])
+            {
+                path.0.remove(0);
+            }
             if let Some(target) = path.0.first() {
                 let dir = *target - unit.position;
                 let dist = dir.length();
-                if dist < 0.025 {
+                // Hit bends exactly. A generous arrival radius on intermediate
+                // vertices cuts across the inside of switchbacks and shorelines.
+                let step = unit.speed * WORLD_MOVE_SCALE * dt;
+                if dist < 1e-6 || (path.0.len() == 1 && dist < 1.55 / self.map.size() as f32) {
                     path.0.remove(0);
                 } else {
-                    let velocity = dir.normalize() * unit.speed * WORLD_MOVE_SCALE;
-                    unit.position += velocity * dt;
+                    let next = unit.position + dir * (step / dist).min(1.);
+                    let cell = |p: f32| ((p + 1.) * 0.5 * self.map.size() as f32).floor() as i32;
+                    let (gx, gy) = (cell(next.x), cell(next.y));
+                    if !self
+                        .map
+                        .can_step(cell(unit.position.x), cell(unit.position.y), gx, gy)
+                        && self
+                            .map
+                            .is_walkable(cell(unit.position.x), cell(unit.position.y))
+                    {
+                        detours.push((id, unit.position, *path.0.last().unwrap()));
+                        to_remove.push(id);
+                        continue;
+                    }
+                    unit.position = next;
+                    unit.stride_distance += step.min(dist);
+                    unit.moved_at = self.tick_count;
                     if dir.x * dir.x + dir.y * dir.y > 1e-8 {
                         unit.facing = dir.y.atan2(dir.x);
                     }
@@ -902,7 +1095,17 @@ impl GameState {
             let _ = self.world.remove_one::<Path>(id);
         }
 
+        // Re-route a clipped bend or a rally path blocked by new construction.
+        for (id, start, goal) in detours {
+            if let Some(mut path) = self.find_path(start, goal) {
+                if !path.is_empty() {
+                    path.insert(0, self.grid_to_world(self.world_to_grid(start)));
+                }
+                let _ = self.world.insert_one(id, Path(path));
+            }
+        }
         // 2. Economy: production queues and worker delivery loops.
+        self.tick_construction(dt);
         self.tick_production(dt);
         self.tick_extract(dt);
         self.tick_harvest(dt);
@@ -924,7 +1127,7 @@ impl GameState {
         if self.tick_count.is_multiple_of(240) {
             self.tick_paladin_heal_pulse();
         }
-        if self.tick_count.is_multiple_of(30) {
+        if self.tick_count.is_multiple_of(Self::REPAIR_TICKS) {
             self.tick_worker_repair();
         }
 
@@ -953,9 +1156,11 @@ impl GameState {
                     if (stats.alliance == 1 || stats.alliance == 2)
                         && stats.hp > 0.0
                         && unit.speed > 0.0
+                        && self.world.get::<&crate::world::Orders>(id).is_err()
+                        && self.world.get::<&crate::world::Freight>(id).is_err()
                     {
                         let has_flow = self.world.get::<&FlowTarget>(id).is_ok();
-                        let has_path = self.world.get::<&Path>(id).is_ok();
+                        let has_path = self.world.get::<&Path>(id).is_ok_and(|p| !p.0.is_empty());
                         if !has_flow && !has_path {
                             let is_raider = self.world.get::<&WaveRaider>(id).is_ok();
                             let aggro_radius = if is_raider {
@@ -966,7 +1171,7 @@ impl GameState {
                                 0.38
                             };
                             let mut nearest_hostile = None;
-                            let mut min_d = aggro_radius;
+                            let mut min_d = aggro_radius / self.field_scale;
                             for &(hp, other_alliance) in &live_combatants {
                                 if other_alliance == stats.alliance {
                                     continue;
@@ -994,8 +1199,8 @@ impl GameState {
         for (id, target_pos) in aggro_orders {
             let grid_pos = self.world_to_grid(target_pos);
             let target_grid = (
-                grid_pos.0.clamp(0, MAP_SIZE as i32 - 1) as usize,
-                grid_pos.1.clamp(0, MAP_SIZE as i32 - 1) as usize,
+                grid_pos.0.clamp(0, self.map.size() as i32 - 1) as usize,
+                grid_pos.1.clamp(0, self.map.size() as i32 - 1) as usize,
             );
             let flow = if let Some((_, cached)) =
                 flow_cache.iter().find(|(cell, _)| *cell == target_grid)
@@ -1057,12 +1262,17 @@ impl GameState {
                     })
                     .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
 
-                if let Some((_enemy, _)) = enemy {
+                if alliance != 0 && enemy.is_some() {
                     let _ = self.world.remove_one::<FlowTarget>(id);
                     let _ = self.world.remove_one::<Path>(id);
                     let _ = self.world.insert_one(id, UnitStance(Stance::Idle));
                 }
             }
+        }
+
+        // 2e. Idle soldiers cover their neighbours.
+        if self.tick_count.is_multiple_of(12) {
+            self.tick_guard();
         }
 
         // Advance and retire transient combat VFX tracers, bursts, order pings, and hit flashes.
@@ -1134,7 +1344,8 @@ impl GameState {
                         // True 3-faction combat: Vanguard (0), Crimson Swarm (1),
                         // and Obsidian Order (2) are all mutually hostile; neutral
                         // resource nodes (3) are never targeted.
-                        let is_hostile = other_alliance != stats.alliance && other_alliance != 3;
+                        let is_hostile = (other_alliance != stats.alliance && other_alliance != 3)
+                            || (stats.alliance == 0 && self.theater.marked == Some(other_id));
 
                         if is_hostile {
                             let dist = (other_pos - unit.position).length();
@@ -1148,13 +1359,14 @@ impl GameState {
                     if let Some((target_id, target_pos)) = nearest_enemy {
                         let mut dmg = stats.damage;
                         if stats.alliance == PLAYER_ALLIANCE
-                            && commander_auras
-                                .iter()
-                                .any(|&cpos| (cpos - unit.position).length() <= 0.26)
+                            && commander_auras.iter().any(|&cpos| {
+                                (cpos - unit.position).length() <= 0.26 / self.field_scale
+                            })
                         {
                             dmg *= 1.20;
                         }
                         let splash_radius = match def_ref.0 {
+                            "vanguard_howitzer" => 0.16,
                             "vanguard_tank" => 0.11,
                             "obsidian_colossus" => 0.12,
                             _ => 0.0,
@@ -1163,7 +1375,7 @@ impl GameState {
                             attacker_id,
                             target_id,
                             dmg,
-                            splash_radius,
+                            splash_radius / self.field_scale,
                             unit.position,
                             target_pos,
                             stats.alliance,
@@ -1202,11 +1414,30 @@ impl GameState {
                     lifetime: 0.34,
                 });
             }
+            // Woods and masonry protect nearby troops from direct ranged fire.
+            // Shells ignore this cover and can destroy it permanently.
+            let covered = splash_radius == 0.
+                && from_pos.distance(to_pos) > 0.12 / self.field_scale
+                && self
+                    .world
+                    .query::<(&Unit, &DefinitionRef)>()
+                    .iter()
+                    .any(|(_, (u, d))| {
+                        d.0.starts_with("terrain_")
+                            && u.position.distance(to_pos) < 0.13 / self.field_scale
+                    });
             let mut hit_player = false;
             if let Ok(mut target_stats) = self.world.get::<&mut CombatStats>(target_id) {
                 // Flat armor mitigation with a minimum 1.0 damage floor so light
                 // swarm units tickle heavy armor while anti-armor weapons punch through.
-                let effective_damage = (damage - target_stats.armor).max(1.0);
+                let effective_damage = (damage
+                    * if covered && target_stats.alliance != 3 {
+                        0.80
+                    } else {
+                        1.
+                    }
+                    - target_stats.armor)
+                    .max(1.0);
                 target_stats.hp -= effective_damage;
                 hit_player = target_stats.alliance == PLAYER_ALLIANCE;
             }
@@ -1218,6 +1449,14 @@ impl GameState {
             // Heavy artillery splash (Ironclad Siege Tank & Obsidian Colossus):
             // 50% splash damage to nearby hostiles around the impact site.
             if splash_radius > 0.0 {
+                for (_, (u, d, s)) in self
+                    .world
+                    .query_mut::<(&Unit, &DefinitionRef, &mut CombatStats)>()
+                {
+                    if d.0.starts_with("terrain_") && u.position.distance(to_pos) < splash_radius {
+                        s.hp -= damage;
+                    }
+                }
                 let splash_targets: Vec<hecs::Entity> = self
                     .world
                     .query::<(&Unit, &CombatStats)>()
@@ -1249,7 +1488,7 @@ impl GameState {
                     });
                 }
             }
-            self.push_audio("weapon_fire", alliance, damage >= 20.0);
+            self.push_combat_audio("weapon_fire", alliance, damage >= 20.0, from_pos);
         }
 
         let mut dead_entities = Vec::new();
@@ -1263,12 +1502,15 @@ impl GameState {
                 let is_heavy = is_building || stats.max_hp >= 200.0;
                 if let Ok(unit) = self.world.get::<&Unit>(id) {
                     death_bursts.push((unit.position, stats.alliance, is_heavy));
-                    if is_building && let Ok(def_ref) = self.world.get::<&DefinitionRef>(id) {
+                    if is_building
+                        && let Ok(def_ref) = self.world.get::<&DefinitionRef>(id)
+                        && def_ref.0 != "vanguard_gate"
+                    {
                         let radius = content_table
                             .get(def_ref.0)
                             .map(|d| d.radius)
                             .unwrap_or(0.06);
-                        destroyed_footprints.push((unit.position, radius));
+                        destroyed_footprints.push((unit.position, radius / self.field_scale));
                     }
                 }
             }
@@ -1277,6 +1519,12 @@ impl GameState {
             let _ = self.world.despawn(entity);
         }
         for (pos, alliance, is_heavy) in death_bursts {
+            if is_heavy || alliance == 3 {
+                if self.theater.scars.len() >= 160 {
+                    self.theater.scars.remove(0);
+                }
+                self.theater.scars.push(pos);
+            }
             let color = match alliance {
                 0 => [0.40, 0.96, 1.0],
                 1 => [1.0, 0.42, 0.16],
@@ -1287,22 +1535,26 @@ impl GameState {
                 self.bursts.push(CombatBurst {
                     position: pos,
                     color,
-                    max_radius: if is_heavy { 0.095 } else { 0.052 },
+                    max_radius: if is_heavy { 0.095 } else { 0.052 } / self.field_scale,
                     age: 0.0,
                     lifetime: if is_heavy { 0.65 } else { 0.42 },
                     sparks: if is_heavy { 6 } else { 4 },
                 });
             }
-            self.push_audio("unit_death", alliance, is_heavy);
+            self.push_combat_audio("unit_death", alliance, is_heavy, pos);
         }
         if !destroyed_footprints.is_empty() {
             for (pos, radius) in destroyed_footprints {
                 let (cx, cy) = self.world_to_grid(pos);
-                let r = crate::economy::footprint_radius_cells(radius);
+                let r = (radius / (2. / self.map.size() as f32)).ceil() as i32;
                 for dx in -r..=r {
                     for dy in -r..=r {
                         let (gx, gy) = (cx + dx, cy + dy);
-                        if gx < 0 || gx >= MAP_SIZE as i32 || gy < 0 || gy >= MAP_SIZE as i32 {
+                        if gx < 0
+                            || gx >= self.map.size() as i32
+                            || gy < 0
+                            || gy >= self.map.size() as i32
+                        {
                             continue;
                         }
                         self.map.occupied[gx as usize][gy as usize] = false;
@@ -1315,18 +1567,54 @@ impl GameState {
         // 4. Local avoidance: push overlapping units apart using each entity's real
         // footprint radius so squads stay crisp while never clipping into buildings or mines.
         let table = crate::content::content();
-        let mut entities: Vec<(hecs::Entity, Vec3, f32, f32)> = self
+        let mut entities: Vec<_> = self
             .world
             .query::<(&Unit, &DefinitionRef)>()
             .iter()
             .map(|(id, (unit, def))| {
                 let base_r = table.get(def.0).map(|d| d.radius).unwrap_or(0.026);
-                let eff_r = if unit.speed == 0.0 {
+                let eff_r = if def.0 == "vanguard_gate" {
+                    -0.15
+                } else if unit.speed == 0.0 {
                     base_r + 0.018
                 } else {
                     base_r
                 };
-                (id, unit.position, unit.speed, eff_r)
+                // Haulers share a route in both directions. In a one-cell
+                // pass a returning load must be able to cross an outbound cart.
+                let haul = self
+                    .world
+                    .get::<&crate::economy::Cargo>(id)
+                    .ok()
+                    .and_then(|cargo| {
+                        let path = self.world.get::<&Path>(id).ok()?;
+                        let heading = (*path.0.first()? - unit.position).normalize_or_zero();
+                        if cargo.amount > 0
+                            || self
+                                .world
+                                .get::<&Gatherer>(id)
+                                .is_ok_and(|g| g.target_mine.is_some())
+                        {
+                            Some((cargo.amount > 0, heading))
+                        } else {
+                            None
+                        }
+                    })
+                    .or_else(|| {
+                        let f = self.world.get::<&crate::world::Freight>(id).ok()?;
+                        let p = self.world.get::<&Path>(id).ok()?;
+                        Some((
+                            f.cargo > 0,
+                            (*p.0.first()? - unit.position).normalize_or_zero(),
+                        ))
+                    });
+                (
+                    id,
+                    unit.position,
+                    unit.speed,
+                    eff_r / self.field_scale,
+                    haul,
+                )
             })
             .collect();
 
@@ -1338,9 +1626,22 @@ impl GameState {
                     let speed_i = entities[i].2;
                     let speed_j = entities[j].2;
                     let min_dist = entities[i].3 + entities[j].3;
+                    if speed_i == 0. && speed_j == 0. {
+                        continue;
+                    }
                     let dir = pos_j - pos_i;
                     let dist = dir.length();
                     if dist < min_dist && dist > 0.001 {
+                        // Only yield on a head-on approach. Crossing traffic
+                        // and workers queuing for the same destination keep spacing.
+                        if let (Some((loaded_a, a)), Some((loaded_b, b))) =
+                            (entities[i].4, entities[j].4)
+                            && loaded_a != loaded_b
+                            && a.dot(b) < -0.85
+                            && a.dot(dir).abs() > dist * 0.9
+                        {
+                            continue;
+                        }
                         let overlap = min_dist - dist;
                         let push = dir.normalize() * (overlap * 0.5);
                         if speed_i > 0.0 && speed_j > 0.0 {
@@ -1356,7 +1657,11 @@ impl GameState {
             }
         }
 
-        for (id, pos, _, _) in entities {
+        for (id, pos, _, _, _) in entities {
+            let (x, y) = self.world_to_grid(pos);
+            if !self.map.is_walkable(x, y) {
+                continue;
+            }
             if let Ok(mut unit) = self.world.get::<&mut Unit>(id) {
                 unit.position.x = pos.x.clamp(-1.0, 1.0);
                 unit.position.y = pos.y.clamp(-1.0, 1.0);
@@ -1403,17 +1708,19 @@ impl GameState {
         let alliance = def.faction.alliance();
 
         let default_facing = if alliance == 1 || alliance == 2 {
-            std::f32::consts::PI
+            -std::f32::consts::PI + IDLE_TURN
         } else {
-            0.0
+            -IDLE_TURN
         };
 
         let entity = self.world.spawn((
             Unit {
                 position: Vec3::new(x, y, 0.0),
                 color: def.color,
-                speed: def.speed,
+                speed: def.speed / self.field_scale,
                 facing: if def.immobile { 0.0 } else { default_facing },
+                stride_distance: 0.0,
+                moved_at: 0,
             },
             DefinitionRef(def_id),
             Archetype {
@@ -1425,7 +1732,7 @@ impl GameState {
                 max_hp: def.hp,
                 armor: def.armor,
                 damage: def.damage,
-                attack_range: def.attack_range,
+                attack_range: def.attack_range / self.field_scale,
                 attack_cooldown: 0.0,
                 attack_interval: def.attack_cooldown.max(0.1),
                 alliance,
@@ -1458,7 +1765,9 @@ impl GameState {
         }
 
         if let Some(building) = extra {
-            self.claim_cells(entity, x, y, def.radius);
+            if def_id != "vanguard_gate" {
+                self.claim_cells(entity, x, y, def.radius / self.field_scale);
+            }
             let _ = self.world.insert_one(entity, building);
         }
 
@@ -1483,6 +1792,13 @@ impl GameState {
             );
         }
 
+        if alliance == 0
+            && let Ok(mut stats) = self.world.get::<&mut CombatStats>(entity)
+        {
+            for tech in &self.theater.tech {
+                crate::world::upgrade(&mut stats, tech);
+            }
+        }
         entity
     }
 
@@ -1537,7 +1853,11 @@ impl GameState {
                         continue; // ring only
                     }
                     let (gx, gy) = (cx + dx, cy + dy);
-                    if gx < 0 || gx >= MAP_SIZE as i32 || gy < 0 || gy >= MAP_SIZE as i32 {
+                    if gx < 0
+                        || gx >= self.map.size() as i32
+                        || gy < 0
+                        || gy >= self.map.size() as i32
+                    {
                         continue;
                     }
                     if self.map.is_walkable(gx, gy) {
@@ -1600,7 +1920,7 @@ impl GameState {
     pub fn escape_radius_cells(&self, target: Vec3) -> i32 {
         let (cx, cy) = self.world_to_grid(target);
         // The target cell itself counts as "not needing an escape".
-        for r in 1..=MAP_SIZE as i32 {
+        for r in 1..=self.map.size() as i32 {
             let mut ring_has_walkable = false;
             let mut found = false;
             for dx in -r..=r {
@@ -1609,7 +1929,11 @@ impl GameState {
                         continue; // ring only
                     }
                     let (gx, gy) = (cx + dx, cy + dy);
-                    if gx < 0 || gy < 0 || gx >= MAP_SIZE as i32 || gy >= MAP_SIZE as i32 {
+                    if gx < 0
+                        || gy < 0
+                        || gx >= self.map.size() as i32
+                        || gy >= self.map.size() as i32
+                    {
                         continue;
                     }
                     if self.map.is_walkable(gx, gy) {
@@ -1626,7 +1950,7 @@ impl GameState {
                 return r;
             }
         }
-        MAP_SIZE as i32
+        self.map.size() as i32
     }
 
     /// Route to a structure, choosing a neighbour that is actually reachable.
@@ -1662,7 +1986,6 @@ impl GameState {
         match self.world.get::<&mut Gatherer>(worker) {
             Ok(mut g) => {
                 g.target_mine = Some(node);
-                g.harvest_cooldown = 0.0;
             }
             Err(_) => return false,
         }
@@ -1710,12 +2033,13 @@ impl GameState {
     /// Mark the cells a structure covers so pathfinding routes around it.
     pub fn claim_cells(&mut self, _entity: hecs::Entity, x: f32, y: f32, radius: f32) {
         let (cx, cy) = self.world_to_grid(Vec3::new(x, y, 0.0));
-        let r = (radius / (2.0 / MAP_SIZE as f32)).ceil() as i32;
+        let r = (radius / (2.0 / self.map.size() as f32)).ceil() as i32;
         for dx in -r..=r {
             for dy in -r..=r {
                 let gx = cx + dx;
                 let gy = cy + dy;
-                if gx < 0 || gx >= MAP_SIZE as i32 || gy < 0 || gy >= MAP_SIZE as i32 {
+                if gx < 0 || gx >= self.map.size() as i32 || gy < 0 || gy >= self.map.size() as i32
+                {
                     continue;
                 }
                 self.map.occupied[gx as usize][gy as usize] = true;
@@ -1735,7 +2059,7 @@ impl GameState {
                 .entry(grid)
                 .or_insert_with(|| FlowField::new(grid, goal, &self.map));
             target.0 = field.clone();
-            target.0.target_world = goal;
+            // A newly occupied goal is redirected to its walkable perimeter.
         }
     }
 
@@ -1797,13 +2121,13 @@ impl GameState {
     }
 
     pub fn save_scene(&self) -> String {
-        let mut grid = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
-        let mut elevation = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
-        let mut water = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
+        let mut grid = Vec::with_capacity(self.map.size() * self.map.size());
+        let mut elevation = Vec::with_capacity(self.map.size() * self.map.size());
+        let mut water = Vec::with_capacity(self.map.size() * self.map.size());
         // Row-major (y outer, x inner) to match every other serialization
         // boundary and the Flutter minimap. See `MapGrid` in coords.dart.
-        for y in 0..MAP_SIZE {
-            for x in 0..MAP_SIZE {
+        for y in 0..self.map.size() {
+            for x in 0..self.map.size() {
                 grid.push(self.map.grid[x][y]);
                 elevation.push(self.map.elevation[x][y]);
                 water.push(self.map.water[x][y]);
@@ -1839,6 +2163,7 @@ impl GameState {
         }
 
         let scene = SceneData {
+            field_scale: self.field_scale,
             version: 1,
             player_gold: self.player_gold,
             player_aether: self.player_aether,
@@ -1868,17 +2193,24 @@ impl GameState {
     }
 
     pub fn load_scene(&mut self, json_str: &str) -> bool {
-        if let Ok(scene) = serde_json::from_str::<SceneData>(json_str) {
+        if let Ok(mut scene) = serde_json::from_str::<SceneData>(json_str) {
+            upgrade_grid(&mut scene.grid);
+            upgrade_grid(&mut scene.elevation);
+            upgrade_grid(&mut scene.water);
             self.clear_units();
+            self.field_scale = scene.field_scale.clamp(1.0, 6.0);
+            if let Some(n) = layer_size(scene.grid.len()) {
+                self.resize_map(n);
+            }
             self.player_gold = scene.player_gold;
             self.player_aether = scene.player_aether;
 
-            self.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
-            self.map.water = [[false; MAP_SIZE]; MAP_SIZE];
+            self.map.occupied = vec![vec![false; self.map.size()]; self.map.size()];
+            self.map.water = vec![vec![false; self.map.size()]; self.map.size()];
             self.map.theme = scene.theme;
             let mut idx = 0;
-            for y in 0..MAP_SIZE {
-                for x in 0..MAP_SIZE {
+            for y in 0..self.map.size() {
+                for x in 0..self.map.size() {
                     if idx < scene.grid.len() {
                         self.map.grid[x][y] = scene.grid[idx];
                     }
@@ -1928,15 +2260,15 @@ impl GameState {
         }
     }
 
-    /// Walkability in canonical row-major order (`index == y * MAP_SIZE + x`).
+    /// Walkability in canonical row-major order (`index == y * self.map.size() + x`).
     ///
     /// This is the single definition of grid serialization order. `save_map`,
     /// `save_scene` and the bridge accessors must all agree with it, or the
     /// Flutter minimap and 2D canvas painter display a transposed map.
     pub fn map_grid_row_major(&self) -> Vec<bool> {
-        let mut out = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
-        for y in 0..MAP_SIZE {
-            for x in 0..MAP_SIZE {
+        let mut out = Vec::with_capacity(self.map.size() * self.map.size());
+        for y in 0..self.map.size() {
+            for x in 0..self.map.size() {
                 out.push(self.map.grid[x][y]);
             }
         }
@@ -1947,9 +2279,9 @@ impl GameState {
     /// The surface-water mask in row-major order, matching
     /// [Self::save_map]'s fourth line.
     pub fn map_water_row_major(&self) -> Vec<bool> {
-        let mut out = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
-        for y in 0..MAP_SIZE {
-            for x in 0..MAP_SIZE {
+        let mut out = Vec::with_capacity(self.map.size() * self.map.size());
+        for y in 0..self.map.size() {
+            for x in 0..self.map.size() {
                 out.push(self.map.water[x][y]);
             }
         }
@@ -1957,9 +2289,9 @@ impl GameState {
     }
 
     pub fn map_elevation_row_major(&self) -> Vec<f32> {
-        let mut out = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
-        for y in 0..MAP_SIZE {
-            for x in 0..MAP_SIZE {
+        let mut out = Vec::with_capacity(self.map.size() * self.map.size());
+        for y in 0..self.map.size() {
+            for x in 0..self.map.size() {
                 out.push(self.map.elevation[x][y]);
             }
         }
@@ -1978,6 +2310,9 @@ impl GameState {
     /// structure *accepts* a movement order is a separate question, answered by
     /// [`Self::is_mobile`].
     fn is_player_owned(&self, id: hecs::Entity) -> bool {
+        if self.theater.truck == Some(id) {
+            return false;
+        }
         self.world
             .get::<&CombatStats>(id)
             .map(|s| s.alliance == PLAYER_ALLIANCE)
@@ -1999,7 +2334,7 @@ impl GameState {
             .and_then(|did| {
                 crate::content::content()
                     .get(did)
-                    .map(|d| !d.is_structure())
+                    .map(|d| !d.is_structure() && !d.immobile)
             })
             .unwrap_or(false)
     }
@@ -2129,8 +2464,8 @@ impl GameState {
         }
         let target_grid_pos = self.world_to_grid(target_world);
         let target_grid = (
-            target_grid_pos.0.clamp(0, MAP_SIZE as i32 - 1) as usize,
-            target_grid_pos.1.clamp(0, MAP_SIZE as i32 - 1) as usize,
+            target_grid_pos.0.clamp(0, self.map.size() as i32 - 1) as usize,
+            target_grid_pos.1.clamp(0, self.map.size() as i32 - 1) as usize,
         );
 
         let shared_flow_field = FlowField::new(target_grid, target_world, &self.map);
@@ -2147,6 +2482,112 @@ impl GameState {
         self.push_order_audio("order_move", movers);
     }
 
+    /// Idle combat units step up to hostiles just outside their weapon range,
+    /// then walk back to where they were standing. Without this a squad parked
+    /// beside a convoy watches it die to attackers on its far side. Units told
+    /// to hold position, and any unit under orders, are left alone.
+    fn tick_guard(&mut self) {
+        let hostiles: Vec<Vec3> = self
+            .world
+            .query::<(&Unit, &CombatStats)>()
+            .iter()
+            .filter(|(_, (u, s))| matches!(s.alliance, 1 | 2) && s.hp > 0.0 && u.speed > 0.0)
+            .map(|(_, (u, _))| u.position)
+            .collect();
+        let mut released = Vec::new();
+        let mut moves: Vec<(hecs::Entity, Vec3, Vec3, Option<Vec3>, f32)> = Vec::new();
+        for (id, (unit, stats, kind, path, guard, stance)) in self
+            .world
+            .query::<(
+                &Unit,
+                &CombatStats,
+                &Archetype,
+                Option<&Path>,
+                Option<&Guarding>,
+                Option<&UnitStance>,
+            )>()
+            .iter()
+        {
+            if stats.alliance != PLAYER_ALLIANCE
+                || stats.hp <= 0.0
+                || stats.damage <= 0.0
+                || unit.speed <= 0.0
+                || kind.kind == UnitKind::Worker
+            {
+                continue;
+            }
+            let end = path.and_then(|p| p.0.last());
+            let own_route = guard.is_some_and(|g| end.is_none_or(|e| e.distance(g.goal) < 1e-4));
+            if (end.is_some() && !own_route)
+                || self.world.get::<&FlowTarget>(id).is_ok()
+                || stance.is_some_and(|s| s.0 == Stance::Holding || s.0 == Stance::Moving)
+            {
+                if guard.is_some() {
+                    released.push(id);
+                }
+                continue;
+            }
+            let range = stats.attack_range;
+            let post = guard.map_or(unit.position, |g| g.post);
+            let contact = hostiles
+                .iter()
+                .filter(|h| {
+                    h.distance(unit.position) < range * GUARD_ACQUIRE
+                        && h.distance(post) < range * GUARD_LEASH
+                })
+                .min_by(|a, b| {
+                    a.distance(unit.position)
+                        .total_cmp(&b.distance(unit.position))
+                });
+            match contact {
+                // Close enough to shoot: stand and fight.
+                Some(h) if h.distance(unit.position) < range * 0.95 => {
+                    if end.is_some() {
+                        moves.push((id, unit.position, post, None, range));
+                    }
+                }
+                Some(h) => {
+                    if end.is_none_or(|e| e.distance(*h) > range * 0.5) {
+                        moves.push((id, unit.position, post, Some(*h), range));
+                    }
+                }
+                None if guard.is_some() => {
+                    if post.distance(unit.position) < 0.03 {
+                        released.push(id);
+                    } else if end.is_none_or(|e| e.distance(post) > 0.02) {
+                        moves.push((id, unit.position, post, Some(post), f32::INFINITY));
+                    }
+                }
+                None => {}
+            }
+        }
+        for id in released {
+            let _ = self.world.remove_one::<Guarding>(id);
+        }
+        for (id, from, post, goal, range) in moves {
+            let _ = self.world.remove_one::<Path>(id);
+            let Some(goal) = goal else {
+                let _ = self.world.insert_one(id, Guarding { post, goal: from });
+                continue;
+            };
+            let Some(route) = self.find_path(from, goal).filter(|r| !r.is_empty()) else {
+                continue;
+            };
+            // A neighbour across a cliff is not a neighbour.
+            let length = route
+                .iter()
+                .fold((0.0, from), |(d, p), v| (d + p.distance(*v), *v))
+                .0;
+            if length > range * GUARD_LEASH {
+                continue;
+            }
+            let goal = *route.last().unwrap();
+            let _ = self
+                .world
+                .insert(id, (Guarding { post, goal }, Path(route)));
+        }
+    }
+
     /// Cancel every order on the selected units.
     pub fn order_stop(&mut self) -> usize {
         let targets: Vec<hecs::Entity> = self
@@ -2160,6 +2601,7 @@ impl GameState {
             let _ = self.world.remove_one::<Path>(id);
             let _ = self.world.remove_one::<FlowTarget>(id);
             let _ = self.world.remove_one::<Gatherer>(id);
+            let _ = self.world.remove_one::<Guarding>(id);
             // Cargo also identifies workers that can accept future collect orders.
             let _ = self.world.insert_one(id, UnitStance(Stance::Idle));
         }
@@ -2191,6 +2633,7 @@ impl GameState {
             let _ = self.world.remove_one::<Path>(id);
             let _ = self.world.remove_one::<FlowTarget>(id);
             let _ = self.world.remove_one::<Gatherer>(id);
+            let _ = self.world.remove_one::<Guarding>(id);
             let _ = self.world.insert_one(id, UnitStance(Stance::Holding));
         }
         if n > 0 {
@@ -2254,6 +2697,11 @@ impl GameState {
 
         match hostile {
             Some((id, _)) => {
+                self.theater.marked = self
+                    .world
+                    .get::<&DefinitionRef>(id)
+                    .is_ok_and(|d| d.0.starts_with("terrain_"))
+                    .then_some(id);
                 let pos = self
                     .world
                     .get::<&Unit>(id)
@@ -2348,8 +2796,8 @@ impl GameState {
         let target_world = Vec3::new(target_x, target_y, 0.0);
         let grid = self.world_to_grid(target_world);
         let target_grid = (
-            grid.0.clamp(0, MAP_SIZE as i32 - 1) as usize,
-            grid.1.clamp(0, MAP_SIZE as i32 - 1) as usize,
+            grid.0.clamp(0, self.map.size() as i32 - 1) as usize,
+            grid.1.clamp(0, self.map.size() as i32 - 1) as usize,
         );
         let shared = FlowField::new(target_grid, target_world, &self.map);
 
@@ -2541,6 +2989,9 @@ impl GameState {
     pub fn find_path(&self, start: Vec3, end: Vec3) -> Option<Vec<Vec3>> {
         let start_grid = self.world_to_grid(start);
         let end_grid = self.world_to_grid(end);
+        if !self.map.is_walkable(end_grid.0, end_grid.1) {
+            return None;
+        }
 
         let result = astar(
             &start_grid,
@@ -2553,7 +3004,7 @@ impl GameState {
                         }
                         let nx = x + dx;
                         let ny = y + dy;
-                        if self.map.is_walkable(nx, ny) {
+                        if self.map.can_step(x, y, nx, ny) {
                             let cost = if dx == 0 || dy == 0 { 10 } else { 14 }; // 1.0 vs 1.414 scaled
                             successors.push(((nx, ny), cost));
                         }
@@ -2561,22 +3012,43 @@ impl GameState {
                 }
                 successors
             },
-            |&(x, y)| ((x - end_grid.0).abs() + (y - end_grid.1).abs()) * 10,
+            |&(x, y)| {
+                let dx = (x - end_grid.0).abs();
+                let dy = (y - end_grid.1).abs();
+                10 * dx.max(dy) + 4 * dx.min(dy)
+            },
             |&(x, y)| x == end_grid.0 && y == end_grid.1,
         );
 
-        result.map(|(path, _)| path.into_iter().map(|p| self.grid_to_world(p)).collect())
+        result.map(|(path, _)| {
+            // Keep bends, not every cell centre. Paired workers must be able to
+            // approach the same vein in parallel without fighting over a point.
+            let mut result = Vec::new();
+            for (i, &p) in path.iter().enumerate().skip(1) {
+                if i + 1 == path.len()
+                    || (p.0 - path[i - 1].0, p.1 - path[i - 1].1)
+                        != (path[i + 1].0 - p.0, path[i + 1].1 - p.1)
+                {
+                    result.push(self.grid_to_world(p));
+                }
+            }
+            result
+        })
     }
 
     pub fn world_to_grid(&self, pos: Vec3) -> (i32, i32) {
-        let x = (((pos.x + 1.0) / 2.0 * MAP_SIZE as f32) as i32).clamp(0, MAP_SIZE as i32 - 1);
-        let y = (((pos.y + 1.0) / 2.0 * MAP_SIZE as f32) as i32).clamp(0, MAP_SIZE as i32 - 1);
+        let x = (((pos.x + 1.0) / 2.0 * self.map.size() as f32) as i32)
+            .clamp(0, self.map.size() as i32 - 1);
+        let y = (((pos.y + 1.0) / 2.0 * self.map.size() as f32) as i32)
+            .clamp(0, self.map.size() as i32 - 1);
         (x, y)
     }
 
     pub fn grid_to_world(&self, grid: (i32, i32)) -> Vec3 {
-        let x = (grid.0 as f32 / MAP_SIZE as f32) * 2.0 - 1.0 + (1.0 / MAP_SIZE as f32);
-        let y = (grid.1 as f32 / MAP_SIZE as f32) * 2.0 - 1.0 + (1.0 / MAP_SIZE as f32);
+        let x =
+            (grid.0 as f32 / self.map.size() as f32) * 2.0 - 1.0 + (1.0 / self.map.size() as f32);
+        let y =
+            (grid.1 as f32 / self.map.size() as f32) * 2.0 - 1.0 + (1.0 / self.map.size() as f32);
         Vec3::new(x, y, 0.0)
     }
 
@@ -2585,21 +3057,40 @@ impl GameState {
         self.camera_pos.y += dy;
     }
 
+    pub fn resize_map(&mut self, n: usize) {
+        self.theater.surfaces.clear();
+        if self.map.size() == n {
+            return;
+        }
+        self.map.grid = vec![vec![true; n]; n];
+        self.map.occupied = vec![vec![false; n]; n];
+        self.map.elevation = vec![vec![0.; n]; n];
+        self.map.water = vec![vec![false; n]; n];
+        self.visibility = vec![vec![if self.fog_of_war_enabled { 0 } else { 2 }; n]; n];
+    }
+
     pub fn clear_units(&mut self) {
+        self.mission = None;
+        self.theater = Default::default();
+        self.field_scale = 1.0;
+        for row in &mut self.map.occupied {
+            row.fill(false);
+        }
         let entities: Vec<hecs::Entity> = self.world.iter().map(|item| item.entity()).collect();
         for entity in entities {
             let _ = self.world.despawn(entity);
         }
         self.tracers.clear();
+        self.repair_links.clear();
         self.bursts.clear();
         self.order_pings.clear();
         self.audio_events.clear();
         self.last_alert_pos = None;
         self.last_alert_tick = 0;
         if self.fog_of_war_enabled {
-            self.visibility = [[0; MAP_SIZE]; MAP_SIZE];
+            self.visibility = vec![vec![0; self.map.size()]; self.map.size()];
         } else {
-            self.visibility = [[2; MAP_SIZE]; MAP_SIZE];
+            self.visibility = vec![vec![2; self.map.size()]; self.map.size()];
         }
     }
 
@@ -2608,10 +3099,10 @@ impl GameState {
     pub fn set_fog_of_war(&mut self, enabled: bool) {
         self.fog_of_war_enabled = enabled;
         if enabled {
-            self.visibility = [[0; MAP_SIZE]; MAP_SIZE];
+            self.visibility = vec![vec![0; self.map.size()]; self.map.size()];
             self.recompute_visibility();
         } else {
-            self.visibility = [[2; MAP_SIZE]; MAP_SIZE];
+            self.visibility = vec![vec![2; self.map.size()]; self.map.size()];
         }
     }
 
@@ -2626,7 +3117,7 @@ impl GameState {
             }
         }
         let table = crate::content::content();
-        let cell_w = 2.0 / MAP_SIZE as f32;
+        let cell_w = 2.0 / self.map.size() as f32;
         let sight_sources: Vec<(Vec3, f32)> = self
             .world
             .query::<(&Unit, &CombatStats, &DefinitionRef)>()
@@ -2634,7 +3125,7 @@ impl GameState {
             .filter(|(_, (_, s, _))| s.alliance == PLAYER_ALLIANCE && s.hp > 0.0)
             .map(|(_, (u, _, d))| {
                 let sight = table.get(d.0).map(|def| def.sight).unwrap_or(0.42);
-                (u.position, sight.max(0.18))
+                (u.position, sight.max(0.18) / self.field_scale)
             })
             .collect();
 
@@ -2643,9 +3134,9 @@ impl GameState {
             let r_cells = (sight / cell_w).ceil() as i32;
             let sight_sq = sight * sight;
             let x0 = (cx - r_cells).max(0);
-            let x1 = (cx + r_cells).min(MAP_SIZE as i32 - 1);
+            let x1 = (cx + r_cells).min(self.map.size() as i32 - 1);
             let y0 = (cy - r_cells).max(0);
-            let y1 = (cy + r_cells).min(MAP_SIZE as i32 - 1);
+            let y1 = (cy + r_cells).min(self.map.size() as i32 - 1);
             for gx in x0..=x1 {
                 for gy in y0..=y1 {
                     let wp = self.grid_to_world((gx, gy));
@@ -2665,8 +3156,8 @@ impl GameState {
             return true;
         }
         let (gx, gy) = self.world_to_grid(pos);
-        let cx = gx.clamp(0, MAP_SIZE as i32 - 1) as usize;
-        let cy = gy.clamp(0, MAP_SIZE as i32 - 1) as usize;
+        let cx = gx.clamp(0, self.map.size() as i32 - 1) as usize;
+        let cy = gy.clamp(0, self.map.size() as i32 - 1) as usize;
         self.visibility[cx][cy] >= 2
     }
 
@@ -2676,16 +3167,16 @@ impl GameState {
             return true;
         }
         let (gx, gy) = self.world_to_grid(pos);
-        let cx = gx.clamp(0, MAP_SIZE as i32 - 1) as usize;
-        let cy = gy.clamp(0, MAP_SIZE as i32 - 1) as usize;
+        let cx = gx.clamp(0, self.map.size() as i32 - 1) as usize;
+        let cy = gy.clamp(0, self.map.size() as i32 - 1) as usize;
         self.visibility[cx][cy] >= 1
     }
 
-    /// Row-major `MAP_SIZE * MAP_SIZE` visibility bytes (`0`/`1`/`2`) for the minimap.
+    /// Row-major `self.map.size() * self.map.size()` visibility bytes (`0`/`1`/`2`) for the minimap.
     pub fn visibility_grid_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
-        for y in 0..MAP_SIZE {
-            for x in 0..MAP_SIZE {
+        let mut out = Vec::with_capacity(self.map.size() * self.map.size());
+        for y in 0..self.map.size() {
+            for x in 0..self.map.size() {
                 out.push(if self.fog_of_war_enabled {
                     self.visibility[x][y]
                 } else {
@@ -2752,7 +3243,7 @@ impl GameState {
                 if stats.alliance == PLAYER_ALLIANCE
                     && stats.hp > 0.0
                     && stats.hp < stats.max_hp
-                    && (u.position - ppos).length() <= 0.25
+                    && (u.position - ppos).length() <= 0.25 / self.field_scale
                 {
                     stats.hp = (stats.hp + 18.0).min(stats.max_hp);
                     healed_any = true;
@@ -2767,7 +3258,7 @@ impl GameState {
                 self.bursts.push(CombatBurst {
                     position: ppos,
                     color: [1.0, 0.90, 0.32],
-                    max_radius: 0.14,
+                    max_radius: 0.14 / self.field_scale,
                     age: 0.0,
                     lifetime: 0.45,
                     sparks: 5,
@@ -2777,131 +3268,78 @@ impl GameState {
         }
     }
 
-    /// Idle Vanguard Harvesters near a damaged friendly building automatically
-    /// repair it (+12 HP/s) so forward towers and HQs can be sustained in sieges.
+    pub const REPAIR_TICKS: u64 = 30;
+
+    /// Harvesters service one nearby ally per half-second without interrupting
+    /// orders. Each target receives at most one repair per pulse.
     fn tick_worker_repair(&mut self) {
-        let idle_workers: Vec<Vec3> = self
+        let mut workers: Vec<_> = self
             .world
             .query::<(&Unit, &CombatStats, &DefinitionRef)>()
             .iter()
-            .filter(|(id, (_, s, d))| {
-                s.alliance == PLAYER_ALLIANCE
-                    && s.hp > 0.0
-                    && d.0 == "vanguard_worker"
-                    && self.world.get::<&Path>(*id).is_err()
-                    && self.world.get::<&FlowTarget>(*id).is_err()
-                    && self
-                        .world
-                        .get::<&Gatherer>(*id)
-                        .map(|g| g.target_mine.is_none())
-                        .unwrap_or(true)
+            .filter(|(_, (_, s, d))| {
+                s.alliance == PLAYER_ALLIANCE && s.hp > 0.0 && d.0 == "vanguard_worker"
             })
-            .map(|(_, (u, _, _))| u.position)
+            .map(|(id, (u, _, _))| (id, u.position))
             .collect();
-        if idle_workers.is_empty() {
-            return;
-        }
-
-        let mut repaired_positions = Vec::new();
-        for wpos in idle_workers {
-            let mut target: Option<(hecs::Entity, Vec3, f32)> = None;
-            for (bid, (u, stats, _)) in self
+        workers.sort_unstable_by_key(|(id, _)| *id);
+        self.repair_links.clear();
+        let mut serviced = std::collections::HashSet::new();
+        for (worker, pos) in workers {
+            let target = self
                 .world
-                .query::<(&Unit, &CombatStats, &crate::economy::Building)>()
+                .query::<(&Unit, &CombatStats)>()
                 .iter()
-            {
-                if stats.alliance == PLAYER_ALLIANCE && stats.hp > 0.0 && stats.hp < stats.max_hp {
-                    let d = (u.position - wpos).length();
-                    if d <= 0.22 && target.map(|(_, _, bd)| d < bd).unwrap_or(true) {
-                        target = Some((bid, u.position, d));
-                    }
+                .filter(|(id, (_, s))| {
+                    *id != worker
+                        && !serviced.contains(id)
+                        && s.alliance == PLAYER_ALLIANCE
+                        && s.hp > 0.0
+                        && s.hp < s.max_hp
+                })
+                .map(|(id, (u, _))| (id, u.position, pos.distance_squared(u.position)))
+                .filter(|(_, _, distance)| *distance <= (0.22 / self.field_scale).powi(2))
+                .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
+            if let Some((id, _, _)) = target {
+                let building = self.world.get::<&crate::economy::Building>(id).is_ok();
+                if let Ok(mut stats) = self.world.get::<&mut CombatStats>(id) {
+                    stats.hp = (stats.hp + if building { 6.0 } else { 3.0 }).min(stats.max_hp);
+                    serviced.insert(id);
+                    self.repair_links.push((worker, id));
                 }
-            }
-            if let Some((bid, bpos, _)) = target
-                && let Ok(mut stats) = self.world.get::<&mut CombatStats>(bid)
-            {
-                stats.hp = (stats.hp + 6.0).min(stats.max_hp);
-                repaired_positions.push(bpos);
-            }
-        }
-        for bpos in repaired_positions {
-            if self.bursts.len() < 128 {
-                self.bursts.push(CombatBurst {
-                    position: bpos,
-                    color: [0.30, 0.96, 0.85],
-                    max_radius: 0.045,
-                    age: 0.0,
-                    lifetime: 0.24,
-                    sparks: 0,
-                });
             }
         }
     }
 
-    /// Autonomous Skirmish AI director: escalates hostile raiding waves from
-    /// living enemy strongholds in non-mission Skirmish matches.
+    /// Commission the economy of each authored stronghold on the first tick.
     fn tick_skirmish_ai(&mut self) {
-        // Fire every 22 seconds (1320 ticks) once the match is underway.
-        if self.tick_count == 0 || !self.tick_count.is_multiple_of(1320) {
+        if self.theater.managed || self.tick_count != 1 {
             return;
         }
-        let hostile_count = self
+        let bases = self
             .world
-            .query::<&CombatStats>()
+            .query::<(&Unit, &CombatStats, &DefinitionRef)>()
             .iter()
-            .filter(|(_, s)| (s.alliance == 1 || s.alliance == 2) && s.hp > 0.0)
-            .count();
-        if hostile_count == 0 || hostile_count >= 28 {
-            return;
-        }
-
-        // Anchor spawns at a living enemy structure or the northeast flank.
-        let anchor = self
-            .world
-            .query::<(&Unit, &CombatStats, &crate::economy::Building)>()
-            .iter()
-            .find(|(_, (_, s, _))| (s.alliance == 1 || s.alliance == 2) && s.hp > 0.0)
-            .map(|(_, (u, s, _))| (u.position, s.alliance))
-            .unwrap_or((Vec3::new(0.72, 0.72, 0.0), 1));
-
-        let wave_num = (self.tick_count / 1320) as usize;
-        let squad: &[&'static str] = match (anchor.1, wave_num) {
-            (2, 1) => &[
-                "obsidian_sentinel",
-                "obsidian_sentinel",
-                "obsidian_sentinel",
-            ],
-            (2, 2) => &["obsidian_sentinel", "obsidian_sentinel", "obsidian_warden"],
-            (2, _) => &["obsidian_sentinel", "obsidian_warden", "obsidian_colossus"],
-            (_, 1) => &[
-                "swarm_spawnling",
-                "swarm_spawnling",
-                "swarm_spawnling",
-                "swarm_mite",
-            ],
-            (_, 2) => &[
-                "swarm_spawnling",
-                "swarm_spawnling",
-                "swarm_broodling",
-                "swarm_broodling",
-            ],
-            (_, _) => &[
-                "swarm_spawnling",
-                "swarm_broodling",
-                "swarm_ravager",
-                "swarm_ravager",
-            ],
-        };
-
-        for (i, &def_id) in squad.iter().enumerate() {
-            let angle = (i as f32 / squad.len() as f32) * std::f32::consts::TAU;
-            let sx = (anchor.0.x + angle.cos() * 0.09).clamp(-0.95, 0.95);
-            let sy = (anchor.0.y + angle.sin() * 0.09).clamp(-0.95, 0.95);
-            let entity = self.spawn_definition(def_id, sx, sy, None);
-            let _ = self.world.insert_one(entity, WaveRaider);
-        }
-        self.record_alert(anchor.0);
-        self.push_audio("radio_message", 0, false);
+            .filter(|(_, (_, s, d))| matches!(d.0, "swarm_hive" | "obsidian_obelisk") && s.hp > 0.)
+            .map(|(_, (u, s, _))| {
+                let p = u.position;
+                crate::world::BasePlan {
+                    alliance: s.alliance,
+                    home: [p.x, p.y],
+                    mine: [
+                        (p.x - if p.x >= 0. { 0.18 } else { -0.18 }).clamp(-0.95, 0.95),
+                        p.y,
+                    ],
+                    interval: 22,
+                    patrol: vec![[0., 0.], [-p.x, -p.y]],
+                    ..Default::default()
+                }
+            })
+            .collect();
+        self.install_world(&crate::world::WorldPlan {
+            bases,
+            ..Default::default()
+        });
     }
 
     /// Queue a transient ground confirmation ping (capped to keep VFX bounded).
@@ -2934,26 +3372,52 @@ impl GameState {
         voice: &'static str,
         unit: &'static str,
     ) {
-        if self.audio_events.len() >= 32 {
-            return;
-        }
-        if kind == "weapon_fire" {
-            let same_fire = self
-                .audio_events
-                .iter()
-                .filter(|e| e.kind == "weapon_fire" && e.alliance == alliance)
-                .count();
-            if same_fire >= 2 {
-                return;
-            }
-        }
-        self.audio_events.push(AudioEvent {
+        self.queue_cue(AudioEvent {
             kind,
             alliance,
             heavy,
             voice,
             unit,
+            pan: 0.0,
+            gain: 1.0,
         });
+    }
+
+    fn push_combat_audio(&mut self, kind: &'static str, alliance: u8, heavy: bool, pos: Vec3) {
+        if alliance != 0 && !self.is_visible_to_player(pos) {
+            return;
+        }
+        let delta = (pos - self.camera.pos) / self.camera.half_extent();
+        let distance = delta.truncate().length();
+        let gain = 1.0 / (1.0 + 0.55 * distance * distance);
+        self.queue_cue(AudioEvent {
+            kind,
+            alliance,
+            heavy,
+            voice: "",
+            unit: "",
+            pan: (delta.x * 0.78).clamp(-0.85, 0.85),
+            gain,
+        });
+    }
+
+    fn queue_cue(&mut self, cue: AudioEvent) {
+        // Keep the nearest shot per weapon class. Otherwise a distant fight can
+        // consume the frame's audio budget before the camera's battle is heard.
+        if matches!(cue.kind, "weapon_fire" | "unit_death")
+            && let Some(old) = self
+                .audio_events
+                .iter_mut()
+                .find(|e| e.kind == cue.kind && e.alliance == cue.alliance && e.heavy == cue.heavy)
+        {
+            if cue.gain > old.gain {
+                *old = cue;
+            }
+            return;
+        }
+        if self.audio_events.len() < 32 {
+            self.audio_events.push(cue);
+        }
     }
 
     /// Emit an order acknowledgement voiced by the leading unit of `ids`
@@ -3009,7 +3473,7 @@ impl GameState {
         let grid_pos = self.world_to_grid(Vec3::new(x, y, 0.0));
         let gx = grid_pos.0;
         let gy = grid_pos.1;
-        if gx >= 0 && gx < MAP_SIZE as i32 && gy >= 0 && gy < MAP_SIZE as i32 {
+        if gx >= 0 && gx < self.map.size() as i32 && gy >= 0 && gy < self.map.size() as i32 {
             self.map.grid[gx as usize][gy as usize] = !is_obstacle;
         }
     }
@@ -3019,19 +3483,20 @@ impl GameState {
         let gx = grid_pos.0;
         let gy = grid_pos.1;
 
-        // The world spans 2 units, so a cell is `2.0 / MAP_SIZE`. This was
-        // `radius * MAP_SIZE`, missing the halving -- every elevation and water
+        // The world spans 2 units, so a cell is `2.0 / self.map.size()`. This was
+        // `radius * self.map.size()`, missing the halving -- every elevation and water
         // brush painted a circle twice the radius it was asked for, at any grid
         // size. At 20x20 that was merely wrong; at 64x64 it made a 0.16-radius
         // pool ten cells across instead of five, and because water is impassable
         // it walled off enough of the map to strand units mid-escort.
-        let r_cells = (radius / (2.0 / MAP_SIZE as f32)).round() as i32;
+        let r_cells = (radius / (2.0 / self.map.size() as f32)).round() as i32;
 
         for dx in -r_cells..=r_cells {
             for dy in -r_cells..=r_cells {
                 let nx = gx + dx;
                 let ny = gy + dy;
-                if nx >= 0 && nx < MAP_SIZE as i32 && ny >= 0 && ny < MAP_SIZE as i32 {
+                if nx >= 0 && nx < self.map.size() as i32 && ny >= 0 && ny < self.map.size() as i32
+                {
                     let dist = ((dx * dx + dy * dy) as f32).sqrt();
                     let max_dist = r_cells as f32;
                     let factor = if max_dist > 0.0 {
@@ -3056,15 +3521,16 @@ impl GameState {
     pub fn paint_water(&mut self, x: f32, y: f32, radius: f32, is_water: bool) {
         let (gx, gy) = self.world_to_grid(Vec3::new(x, y, 0.0));
         // See `paint_elevation`: the world spans 2 units, so cells per world unit
-        // is MAP_SIZE / 2, not MAP_SIZE.
-        let r_cells = (radius / (2.0 / MAP_SIZE as f32)).round() as i32;
+        // is self.map.size() / 2, not self.map.size().
+        let r_cells = (radius / (2.0 / self.map.size() as f32)).round() as i32;
         let max_dist = r_cells as f32;
 
         for dy in -r_cells..=r_cells {
             for dx in -r_cells..=r_cells {
                 let nx = gx + dx;
                 let ny = gy + dy;
-                if nx < 0 || ny < 0 || nx >= MAP_SIZE as i32 || ny >= MAP_SIZE as i32 {
+                if nx < 0 || ny < 0 || nx >= self.map.size() as i32 || ny >= self.map.size() as i32
+                {
                     continue;
                 }
                 let factor = if max_dist > 0.0 {
@@ -3097,7 +3563,7 @@ impl GameState {
         let grid_pos = self.world_to_grid(Vec3::new(x, y, 0.0));
         let gx = grid_pos.0 as usize;
         let gy = grid_pos.1 as usize;
-        if gx < MAP_SIZE && gy < MAP_SIZE {
+        if gx < self.map.size() && gy < self.map.size() {
             self.map.elevation[gx][gy]
         } else {
             0.0
@@ -3106,18 +3572,18 @@ impl GameState {
 
     /// Serializes walkability and elevation in canonical row-major order.
     pub fn save_map(&self) -> String {
-        let mut s = String::with_capacity(MAP_SIZE * MAP_SIZE * 2 + 128);
+        let mut s = String::with_capacity(self.map.size() * self.map.size() * 2 + 128);
         s.push_str(MAP_FORMAT_HEADER);
         s.push('\n');
-        for y in 0..MAP_SIZE {
-            for x in 0..MAP_SIZE {
+        for y in 0..self.map.size() {
+            for x in 0..self.map.size() {
                 s.push(if self.map.grid[x][y] { '1' } else { '0' });
             }
         }
         s.push('\n');
-        let mut elevs = Vec::with_capacity(MAP_SIZE * MAP_SIZE);
-        for y in 0..MAP_SIZE {
-            for x in 0..MAP_SIZE {
+        let mut elevs = Vec::with_capacity(self.map.size() * self.map.size());
+        for y in 0..self.map.size() {
+            for x in 0..self.map.size() {
                 elevs.push(format!("{:.3}", self.map.elevation[x][y]));
             }
         }
@@ -3126,8 +3592,8 @@ impl GameState {
         // Water last, so the format grew by appending rather than by inserting.
         // Any reader that already handles v1 reads the first three lines and
         // ignores the rest, which is the property worth paying for.
-        for y in 0..MAP_SIZE {
-            for x in 0..MAP_SIZE {
+        for y in 0..self.map.size() {
+            for x in 0..self.map.size() {
                 s.push(if self.map.water[x][y] { '1' } else { '0' });
             }
         }
@@ -3188,35 +3654,54 @@ impl GameState {
         };
 
         let grid_part = lines[1];
+        let Some(n) = layer_size(grid_part.len()) else {
+            return false;
+        };
+        if lines[2].split(',').count() != grid_part.len()
+            || !lines[2]
+                .split(',')
+                .all(|v| v.trim().parse::<f32>().is_ok_and(f32::is_finite))
+            || !grid_part.bytes().all(|b| matches!(b, b'0' | b'1'))
+            || lines.get(3).is_some_and(|w| {
+                w.len() != grid_part.len() || !w.bytes().all(|b| matches!(b, b'0' | b'1'))
+            })
+        {
+            return false;
+        }
+        self.resize_map(n);
         let elev_part = lines[2];
-        if grid_part.len() != MAP_SIZE * MAP_SIZE {
+        if !grid_part.bytes().all(|c| matches!(c, b'0' | b'1'))
+            || (grid_part.len() != self.map.size() * self.map.size() && grid_part.len() != 4096)
+        {
             log::error!(
                 "load_map: grid must be {} cells, got {}",
-                MAP_SIZE * MAP_SIZE,
+                self.map.size() * self.map.size(),
                 grid_part.len()
             );
             return false;
         }
 
-        let chars: Vec<char> = grid_part.chars().collect();
-        for y in 0..MAP_SIZE {
-            for x in 0..MAP_SIZE {
-                self.map.grid[x][y] = chars[y * MAP_SIZE + x] == '1';
+        let mut chars: Vec<char> = grid_part.chars().collect();
+        upgrade_grid(&mut chars);
+        for y in 0..self.map.size() {
+            for x in 0..self.map.size() {
+                self.map.grid[x][y] = chars[y * self.map.size() + x] == '1';
             }
         }
 
-        let elev_vals: Vec<&str> = elev_part.split(',').collect();
-        if elev_vals.len() != MAP_SIZE * MAP_SIZE {
+        let mut elev_vals: Vec<&str> = elev_part.split(',').collect();
+        upgrade_grid(&mut elev_vals);
+        if elev_vals.len() != self.map.size() * self.map.size() {
             log::error!(
                 "load_map: elevation must have {} values, got {}",
-                MAP_SIZE * MAP_SIZE,
+                self.map.size() * self.map.size(),
                 elev_vals.len()
             );
             return false;
         }
-        for y in 0..MAP_SIZE {
-            for x in 0..MAP_SIZE {
-                let idx = y * MAP_SIZE + x;
+        for y in 0..self.map.size() {
+            for x in 0..self.map.size() {
+                let idx = y * self.map.size() + x;
                 match elev_vals[idx].trim().parse::<f32>() {
                     Ok(v) => self.map.elevation[x][y] = v,
                     Err(_) => {
@@ -3234,20 +3719,21 @@ impl GameState {
         // Water is cleared before it is set, so loading a `RTSMAP1` map over one
         // that had water leaves none behind. Parsing straight into the field
         // without clearing would let an old file inherit a previous map's water.
-        self.map.water = [[false; MAP_SIZE]; MAP_SIZE];
+        self.map.water = vec![vec![false; self.map.size()]; self.map.size()];
         if let Some(part) = water_part {
-            if part.len() != MAP_SIZE * MAP_SIZE {
+            if part.len() != grid_part.len() || !part.is_ascii() {
                 log::error!(
                     "load_map: water must be {} cells, got {}",
-                    MAP_SIZE * MAP_SIZE,
+                    self.map.size() * self.map.size(),
                     part.len()
                 );
                 return false;
             }
-            let water_chars: Vec<char> = part.chars().collect();
-            for y in 0..MAP_SIZE {
-                for x in 0..MAP_SIZE {
-                    let c = water_chars[y * MAP_SIZE + x];
+            let mut water_chars: Vec<char> = part.chars().collect();
+            upgrade_grid(&mut water_chars);
+            for y in 0..self.map.size() {
+                for x in 0..self.map.size() {
+                    let c = water_chars[y * self.map.size() + x];
                     if c != '0' && c != '1' {
                         log::error!(
                             "load_map: water cell ({x},{y}) is {:?}, expected '0' or '1'",
@@ -3372,7 +3858,8 @@ impl GameState {
 
         // Same failure mode as `save_scene`: an empty byte slice is not a
         // valid snapshot, so it must not be mistaken for one.
-        match bincode::serialize(&snapshot) {
+        // Append the scale after the original payload so pre-scale saves still load.
+        match bincode::serialize(&(snapshot, self.field_scale)) {
             Ok(bytes) => bytes,
             Err(e) => {
                 diagnostics::error("io", format!("save_snapshot: serialisation failed: {e}"));
@@ -3434,15 +3921,31 @@ impl GameState {
             units: Vec<UnitSnapshot>,
         }
 
-        let snapshot: GameSnapshot = match bincode::deserialize(data) {
+        let mut reader = std::io::Cursor::new(data);
+        let mut snapshot: GameSnapshot = match bincode::deserialize_from(&mut reader) {
             Ok(s) => s,
             Err(_) => return false,
         };
 
+        upgrade_grid(&mut snapshot.grid);
+        upgrade_grid(&mut snapshot.water);
+        upgrade_grid(&mut snapshot.elevation);
+        let scale = if reader.position() == data.len() as u64 {
+            1.0
+        } else {
+            match bincode::deserialize_from::<_, f32>(&mut reader) {
+                Ok(value) if (1.0..=6.0).contains(&value) => value,
+                _ => return false,
+            }
+        };
         self.clear_units();
+        self.field_scale = scale;
         // Checked before applying: a short slice would leave part of the map
         // stale, and a mismatched snapshot is better refused than half-applied.
-        let cells = MAP_SIZE * MAP_SIZE;
+        if let Some(n) = layer_size(snapshot.grid.len()) {
+            self.resize_map(n);
+        }
+        let cells = self.map.size() * self.map.size();
         if snapshot.grid.len() != cells || snapshot.elevation.len() != cells {
             diagnostics::error(
                 "io",
@@ -3455,18 +3958,18 @@ impl GameState {
             );
             return false;
         }
-        for y in 0..MAP_SIZE {
-            for x in 0..MAP_SIZE {
-                self.map.grid[x][y] = snapshot.grid[y * MAP_SIZE + x];
-                self.map.elevation[x][y] = snapshot.elevation[y * MAP_SIZE + x];
+        for y in 0..self.map.size() {
+            for x in 0..self.map.size() {
+                self.map.grid[x][y] = snapshot.grid[y * self.map.size() + x];
+                self.map.elevation[x][y] = snapshot.elevation[y * self.map.size() + x];
             }
         }
         // Cleared before parsing, so a map with no water cannot inherit any.
-        self.map.water = [[false; MAP_SIZE]; MAP_SIZE];
+        self.map.water = vec![vec![false; self.map.size()]; self.map.size()];
         if snapshot.water.len() == cells {
-            for y in 0..MAP_SIZE {
-                for x in 0..MAP_SIZE {
-                    self.map.water[x][y] = snapshot.water[y * MAP_SIZE + x];
+            for y in 0..self.map.size() {
+                for x in 0..self.map.size() {
+                    self.map.water[x][y] = snapshot.water[y * self.map.size() + x];
                 }
             }
         }
@@ -3481,14 +3984,16 @@ impl GameState {
 
         for u in snapshot.units {
             let default_facing = match u.combat_stats.as_ref().map(|c| c.alliance) {
-                Some(1 | 2) if u.speed > 0.0 => std::f32::consts::PI,
-                _ => 0.0,
+                Some(1 | 2) if u.speed > 0.0 => -std::f32::consts::PI + IDLE_TURN,
+                _ => -IDLE_TURN,
             };
             let entity = self.world.spawn((Unit {
                 position: Vec3::new(u.position[0], u.position[1], u.position[2]),
                 color: u.color,
                 speed: u.speed,
                 facing: default_facing,
+                stride_distance: 0.0,
+                moved_at: 0,
             },));
 
             if u.is_selected {
@@ -3577,6 +4082,24 @@ mod tests {
     }
 
     #[test]
+    fn combat_sound_follows_camera_and_respects_shroud() {
+        let mut game = GameState::new();
+        game.clear_units();
+        game.set_camera(0.0, 0.0, 4.0);
+        game.push_combat_audio("weapon_fire", 1, false, Vec3::new(-0.70, 0.0, 0.0));
+        let far = game.audio_events[0].gain;
+        assert!(game.audio_events[0].pan < 0.0);
+        game.push_combat_audio("weapon_fire", 1, false, Vec3::new(0.12, 0.0, 0.0));
+        assert_eq!(game.audio_events.len(), 1);
+        assert!(game.audio_events[0].gain > far && game.audio_events[0].pan > 0.0);
+        game.set_fog_of_war(true);
+        game.push_combat_audio("unit_death", 2, true, Vec3::ZERO);
+        assert_eq!(game.audio_events.len(), 1);
+        game.push_combat_audio("unit_death", 0, true, Vec3::ZERO);
+        assert_eq!(game.audio_events.len(), 2);
+    }
+
+    #[test]
     fn test_save_and_restore_snapshot() {
         let mut game = GameState::new();
         game.spawn_unit(-0.5, -0.5, 0);
@@ -3593,8 +4116,12 @@ mod tests {
             .map(|(_, u)| u.position)
             .collect();
 
+        game.field_scale = 1.65;
         let snapshot = game.save_snapshot();
-        assert!(!snapshot.is_empty());
+        let mut legacy = GameState::new();
+        assert!(legacy.restore_snapshot(&snapshot[..snapshot.len() - 4]));
+        assert_eq!(legacy.field_scale, 1.0);
+        game.field_scale = 1.0;
 
         // Mutate game state significantly
         game.spawn_unit(0.8, 0.8, 0);
@@ -3607,6 +4134,7 @@ mod tests {
         // Restore snapshot
         let restored = game.restore_snapshot(&snapshot);
         assert!(restored);
+        assert_eq!(game.field_scale, 1.65);
 
         assert_eq!(game.compute_state_checksum(), initial_checksum);
 
@@ -4128,10 +4656,10 @@ mod authority_tests {
     fn scene() -> GameState {
         let mut g = GameState::new();
         g.clear_units();
-        g.map.grid = [[true; MAP_SIZE]; MAP_SIZE];
-        g.map.water = [[false; MAP_SIZE]; MAP_SIZE];
-        g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
-        g.map.elevation = [[0.0; MAP_SIZE]; MAP_SIZE];
+        g.map.grid = vec![vec![true; MAP_SIZE]; MAP_SIZE];
+        g.map.water = vec![vec![false; MAP_SIZE]; MAP_SIZE];
+        g.map.occupied = vec![vec![false; MAP_SIZE]; MAP_SIZE];
+        g.map.elevation = vec![vec![0.0; MAP_SIZE]; MAP_SIZE];
         g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.6, 0.0);
         g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Refinery, -0.4, 0.0);
         g.spawn_unit_archetype(Faction::ObsidianOrder, UnitKind::ObsidianSentinel, 0.6, 0.0);
@@ -4255,10 +4783,10 @@ mod order_tests {
     fn scene() -> GameState {
         let mut g = GameState::new();
         g.clear_units();
-        g.map.grid = [[true; MAP_SIZE]; MAP_SIZE];
-        g.map.water = [[false; MAP_SIZE]; MAP_SIZE];
-        g.map.occupied = [[false; MAP_SIZE]; MAP_SIZE];
-        g.map.elevation = [[0.0; MAP_SIZE]; MAP_SIZE];
+        g.map.grid = vec![vec![true; MAP_SIZE]; MAP_SIZE];
+        g.map.water = vec![vec![false; MAP_SIZE]; MAP_SIZE];
+        g.map.occupied = vec![vec![false; MAP_SIZE]; MAP_SIZE];
+        g.map.elevation = vec![vec![0.0; MAP_SIZE]; MAP_SIZE];
         g
     }
 

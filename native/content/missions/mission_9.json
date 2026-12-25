@@ -1,9 +1,11 @@
 {
   "format": "RTSMISSION1",
+  "field_scale": 3.1,
   "id": "mission_9_citadel_of_glass",
   "name": "Mission 9: Citadel of Glass",
-  "summary": "Act III · Frostspire Glacier — Ascend the frozen alpine terraces and dismantle the Obsidian Citadel.",
-  "briefing": "CHAPTER 9 — FROSTSPIRE GLACIER\n\nDriven from the delta, High Archon Kael retreated up the frozen slopes of Mount Frostspire into the crystalline Citadel of Glass.\n\nDeep sapphire glacier lakes carve freezing chasms along the flanks, leaving a single stepped snow-ramp climbing toward the Outer Gate Sanctuary and the summit obelisk. Assemble a combined-arms siege armada of Tanks, Tech Weapons, and Solar Paladins and break Kael's stronghold.",
+  "summary": "Act III · Frostspire Glacier — Turn the batteries on the Citadel and breach the inner keep.",
+  "briefing": "The Citadel walls are clear enough to see through. Behind them stand thousands of empty suits of armor, each wired to the same bell. Only two Colossi move.\n\nSpend 1,000 gold and secure the outer gate. The west battery and south battery are yours to take in either order. Each captured battery sends armor. Teams rescued in the basin bring extra guns.\n\nOpen the two inner breaches. Take four troops into the throne room and clear the defenders.",
+  "debriefing": "The suits are receivers. Kael has spent a lifetime listening for an invasion. Rowan pulls one wire free and hears a child on the Iron Pass frequency asking when the trucks will return.",
   "player": {
     "gold": 900,
     "aether": 350
@@ -12,39 +14,204 @@
     "theme": "frost",
     "obstacles": [],
     "elevation_paint": [
-      { "x": 0.62, "y": 0.62, "radius": 0.50, "amount": 1.70 },
-      { "x": 0.20, "y": 0.20, "radius": 0.34, "amount": 0.90 },
-      { "x": -0.68, "y": 0.58, "radius": 0.34, "amount": 1.35 },
-      { "x": 0.62, "y": -0.62, "radius": 0.34, "amount": 1.30 }
+      {
+        "x": 0.62,
+        "y": 0.62,
+        "radius": 0.5,
+        "amount": 1.7
+      },
+      {
+        "x": 0.2,
+        "y": 0.2,
+        "radius": 0.34,
+        "amount": 0.9
+      },
+      {
+        "x": -0.68,
+        "y": 0.58,
+        "radius": 0.34,
+        "amount": 1.35
+      },
+      {
+        "x": 0.62,
+        "y": -0.62,
+        "radius": 0.34,
+        "amount": 1.3
+      }
     ],
     "water_paint": [
-      { "x": -0.22, "y": 0.62, "radius": 0.20, "amount": 1.0 },
-      { "x": -0.04, "y": 0.46, "radius": 0.15, "amount": 1.0 },
-      { "x": 0.62, "y": -0.22, "radius": 0.20, "amount": 1.0 },
-      { "x": 0.46, "y": -0.04, "radius": 0.15, "amount": 1.0 }
+      {
+        "x": -0.22,
+        "y": 0.62,
+        "radius": 0.2,
+        "amount": 1.0
+      },
+      {
+        "x": -0.04,
+        "y": 0.46,
+        "radius": 0.15,
+        "amount": 1.0
+      },
+      {
+        "x": 0.62,
+        "y": -0.22,
+        "radius": 0.2,
+        "amount": 1.0
+      },
+      {
+        "x": 0.46,
+        "y": -0.04,
+        "radius": 0.15,
+        "amount": 1.0
+      },
+      {
+        "x": 0.44,
+        "y": 0.72,
+        "radius": 0.12,
+        "amount": 1
+      },
+      {
+        "x": 0.72,
+        "y": 0.44,
+        "radius": 0.12,
+        "amount": 1
+      }
     ]
   },
   "spawns": [
-    { "def_id": "vanguard_headquarters", "x": -0.74, "y": -0.60 },
-    { "def_id": "vanguard_barracks", "x": -0.42, "y": -0.78 },
-    { "def_id": "vanguard_refinery", "x": -0.78, "y": -0.26 },
-    { "def_id": "vanguard_supply_depot", "x": -0.82, "y": -0.84 },
-    { "def_id": "vanguard_paladin", "x": -0.52, "y": -0.42 },
-    { "def_id": "vanguard_tank", "x": -0.44, "y": -0.52, "count": 2, "spread": 0.09 },
-    { "def_id": "vanguard_tech_weapon", "x": -0.56, "y": -0.54, "count": 2, "spread": 0.08 },
-    { "def_id": "vanguard_infantry", "x": -0.36, "y": -0.34, "count": 4, "spread": 0.09 },
-    { "def_id": "vanguard_worker", "x": -0.64, "y": -0.40, "count": 4, "spread": 0.08 },
-    { "def_id": "obsidian_obelisk", "x": 0.72, "y": 0.72 },
-    { "def_id": "obsidian_tower", "x": 0.46, "y": 0.72 },
-    { "def_id": "obsidian_tower", "x": 0.72, "y": 0.46 },
-    { "def_id": "obsidian_colossus", "x": 0.56, "y": 0.56, "count": 2, "spread": 0.12 },
-    { "def_id": "obsidian_warden", "x": 0.38, "y": 0.40, "count": 3, "spread": 0.10 },
-    { "def_id": "obsidian_sentinel", "x": 0.26, "y": 0.26, "count": 4, "spread": 0.11 }
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.74,
+      "y": -0.6
+    },
+    {
+      "def_id": "vanguard_barracks",
+      "x": -0.42,
+      "y": -0.78
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.78,
+      "y": -0.26
+    },
+    {
+      "def_id": "vanguard_supply_depot",
+      "x": -0.82,
+      "y": -0.84
+    },
+    {
+      "def_id": "vanguard_paladin",
+      "x": -0.52,
+      "y": -0.42
+    },
+    {
+      "def_id": "vanguard_tank",
+      "x": -0.44,
+      "y": -0.52,
+      "count": 2,
+      "spread": 0.09
+    },
+    {
+      "def_id": "vanguard_tech_weapon",
+      "x": -0.56,
+      "y": -0.54,
+      "count": 2,
+      "spread": 0.08
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.36,
+      "y": -0.34,
+      "count": 4,
+      "spread": 0.09
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.64,
+      "y": -0.4,
+      "count": 4,
+      "spread": 0.08
+    },
+    {
+      "def_id": "obsidian_obelisk",
+      "x": 0.72,
+      "y": 0.72
+    },
+    {
+      "def_id": "obsidian_tower",
+      "x": 0.46,
+      "y": 0.72
+    },
+    {
+      "def_id": "obsidian_tower",
+      "x": 0.72,
+      "y": 0.46
+    },
+    {
+      "def_id": "obsidian_colossus",
+      "x": 0.56,
+      "y": 0.56,
+      "count": 2,
+      "spread": 0.12
+    },
+    {
+      "def_id": "obsidian_warden",
+      "x": 0.38,
+      "y": 0.4,
+      "count": 3,
+      "spread": 0.1
+    },
+    {
+      "def_id": "obsidian_sentinel",
+      "x": 0.26,
+      "y": 0.26,
+      "count": 4,
+      "spread": 0.11
+    }
   ],
   "resources": [
-    { "def_id": "gold_mine", "x": -0.50, "y": -0.10, "amount": 2200 },
-    { "def_id": "gold_mine", "x": -0.12, "y": -0.62, "amount": 1800 },
-    { "def_id": "aether_rift", "x": -0.82, "y": -0.04, "amount": 600 }
+    {
+      "def_id": "gold_mine",
+      "x": -0.64,
+      "y": -0.15,
+      "amount": 24000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.12,
+      "y": -0.62,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.82,
+      "y": -0.04,
+      "amount": 4800
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.6,
+      "y": 0.48,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.75,
+      "y": 0.68,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.53,
+      "y": -0.64,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": 0.68,
+      "y": -0.66,
+      "amount": 4800
+    }
   ],
   "objectives": [
     {
@@ -58,12 +225,94 @@
       "x": 0.22,
       "y": 0.22,
       "required": 4,
-      "capture_seconds": 15.0
+      "capture_seconds": 15.0,
+      "landmark": "gate"
     },
     {
       "type": "eliminate",
       "label": "Dismantle the Obsidian Citadel & Colossi",
-      "alliances": [2]
+      "alliances": [
+        2
+      ]
+    },
+    {
+      "type": "reach",
+      "label": "Capture the west battery",
+      "x": -0.57,
+      "y": 0.68,
+      "required": 3,
+      "capture_seconds": 90,
+      "after": "Breach the Outer Gate Sanctuary",
+      "operation": {
+        "squad": "vanguard_tank",
+        "count": 2,
+        "raid": "obsidian_sentinel",
+        "interval": 38,
+        "veteran": "guns",
+        "veteran_unit": "vanguard_tank",
+        "veteran_radio": "[Chief Rowan] The guns from the basin are here. They have been thoroughly washed."
+      },
+      "landmark": "battery"
+    },
+    {
+      "type": "reach",
+      "label": "Capture the south battery",
+      "x": 0.75,
+      "y": -0.56,
+      "required": 3,
+      "capture_seconds": 90,
+      "after": "Breach the Outer Gate Sanctuary",
+      "operation": {
+        "squad": "vanguard_tank",
+        "count": 2,
+        "raid": "obsidian_warden",
+        "interval": 47
+      },
+      "landmark": "battery"
+    },
+    {
+      "type": "reach",
+      "label": "Blast the western breach",
+      "x": 0.3,
+      "y": 0.73,
+      "required": 3,
+      "capture_seconds": 100,
+      "after": "Capture the west battery",
+      "operation": {
+        "passage": true,
+        "raid": "obsidian_sentinel",
+        "interval": 42
+      },
+      "landmark": "breach"
+    },
+    {
+      "type": "reach",
+      "label": "Blast the southern breach",
+      "x": 0.73,
+      "y": 0.3,
+      "required": 3,
+      "capture_seconds": 100,
+      "after": "Capture the south battery",
+      "operation": {
+        "passage": true,
+        "raid": "obsidian_sentinel",
+        "interval": 42
+      },
+      "landmark": "breach"
+    },
+    {
+      "type": "reach",
+      "label": "Secure the throne room",
+      "x": 0.76,
+      "y": 0.76,
+      "required": 4,
+      "capture_seconds": 110,
+      "after": "Blast the southern breach",
+      "operation": {
+        "raid": "obsidian_warden",
+        "interval": 48
+      },
+      "landmark": "throne"
     }
   ],
   "triggers": [
@@ -83,8 +332,20 @@
       "label": "Citadel Sortie",
       "wave": {
         "spawns": [
-          { "def_id": "obsidian_sentinel", "x": 0.45, "y": 0.45, "count": 5, "spread": 0.14 },
-          { "def_id": "obsidian_warden", "x": 0.50, "y": 0.48, "count": 4, "spread": 0.11 }
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.45,
+            "y": 0.45,
+            "count": 5,
+            "spread": 0.14
+          },
+          {
+            "def_id": "obsidian_warden",
+            "x": 0.5,
+            "y": 0.48,
+            "count": 4,
+            "spread": 0.11
+          }
         ]
       }
     },
@@ -99,13 +360,376 @@
       "label": "Inner Sanctum Guard",
       "wave": {
         "spawns": [
-          { "def_id": "obsidian_colossus", "x": 0.60, "y": 0.60, "count": 3, "spread": 0.14 },
-          { "def_id": "obsidian_sentinel", "x": 0.55, "y": 0.55, "count": 6, "spread": 0.16 }
+          {
+            "def_id": "obsidian_colossus",
+            "x": 0.6,
+            "y": 0.6,
+            "count": 3,
+            "spread": 0.14
+          },
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.55,
+            "y": 0.55,
+            "count": 6,
+            "spread": 0.16
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 133,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": -0.4,
+            "y": 0.78,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 226,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.78,
+            "y": -0.38,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 315,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.4,
+            "y": 0.75,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 405,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.73,
+            "y": 0.29,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 477,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.74,
+            "y": 0.78,
+            "count": 5,
+            "spread": 0.11
+          }
         ]
       }
     }
   ],
   "requires": [
     "mission_8_valley_of_three_banners"
-  ]
+  ],
+  "world": {
+    "recon": "The glass batteries cover separate approaches. Right-click crumbling masonry with combat troops to clear a route. Protect your artillery while it fires.",
+    "size": 384,
+    "features": [
+      {
+        "kind": "ridge",
+        "a": [
+          0.19,
+          0.92
+        ],
+        "b": [
+          0.15,
+          0.38
+        ],
+        "width": 0.041
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.38,
+          0.15
+        ],
+        "b": [
+          0.95,
+          0.19
+        ],
+        "width": 0.041
+      },
+      {
+        "kind": "bridge",
+        "a": [
+          0.02,
+          0.73
+        ],
+        "b": [
+          0.62,
+          0.73
+        ],
+        "width": 0.088
+      },
+      {
+        "kind": "bridge",
+        "a": [
+          0.73,
+          0.02
+        ],
+        "b": [
+          0.73,
+          0.62
+        ],
+        "width": 0.088
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.74,
+          -0.6
+        ],
+        "b": [
+          0.22,
+          0.22
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.22,
+          0.22
+        ],
+        "b": [
+          0.72,
+          0.72
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.74,
+          -0.6
+        ],
+        "b": [
+          -0.57,
+          0.68
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.57,
+          0.68
+        ],
+        "b": [
+          -0.53,
+          0.91
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.53,
+          0.91
+        ],
+        "b": [
+          0.3,
+          0.91
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.3,
+          0.91
+        ],
+        "b": [
+          0.3,
+          0.73
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.3,
+          0.73
+        ],
+        "b": [
+          0.72,
+          0.72
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.74,
+          -0.6
+        ],
+        "b": [
+          0.75,
+          -0.56
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.75,
+          -0.56
+        ],
+        "b": [
+          0.94,
+          -0.45
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.94,
+          -0.45
+        ],
+        "b": [
+          0.94,
+          0.3
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.94,
+          0.3
+        ],
+        "b": [
+          0.73,
+          0.3
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.23,
+          -0.36
+        ],
+        "b": [
+          0.06,
+          -0.41
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ruins",
+        "a": [
+          0.31,
+          0.48
+        ],
+        "b": [
+          0.32,
+          0.65
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ramp",
+        "a": [
+          0.46,
+          0.06
+        ],
+        "b": [
+          0.5,
+          0.29
+        ],
+        "width": 0.073
+      }
+    ],
+    "bases": [
+      {
+        "alliance": 2,
+        "home": [
+          0.72,
+          0.72
+        ],
+        "mine": [
+          0.91,
+          0.85
+        ],
+        "patrol": [
+          [
+            0.22,
+            0.22
+          ],
+          [
+            -0.45,
+            -0.39
+          ],
+          [
+            0.58,
+            0.58
+          ]
+        ],
+        "interval": 24,
+        "expansion": null
+      }
+    ],
+    "stakes": {
+      "Assemble the siege armada (1000 gold)": "The Citadel has weathered three sieges. We need a reserve for the fourth.",
+      "Breach the Outer Gate Sanctuary": "The outer gate controls the locks on both artillery galleries.",
+      "Dismantle the Obsidian Citadel & Colossi": "The walkers can still shell the valley even if the throne falls.",
+      "Capture the west battery": "The western battery has the refugee road in its sights.",
+      "Capture the south battery": "The south guns cover the sappers carrying our breach charges.",
+      "Blast the western breach": "The west wall hides a service tunnel into the royal quarter.",
+      "Blast the southern breach": "A second opening will give the wounded a way out.",
+      "Secure the throne room": "Kael has fled. His throne still holds the command key to the Crown."
+    },
+    "reactions": {
+      "Assemble the siege armada (1000 gold)": "[Chief Rowan] Armada assembled. If this does not open the door, I am out of doors to knock with.",
+      "Breach the Outer Gate Sanctuary": "[Commander Vance] Outer gate is open. Nobody has stood here in three sieges. Keep moving.",
+      "Dismantle the Obsidian Citadel & Colossi": "[Commander Vance] The last walker has fallen. The Citadel has nothing left that can reach the valley.",
+      "Capture the west battery": "[Chief Rowan] West battery turned around. The refugee road is out of anyone's sights but ours.",
+      "Capture the south battery": "[Chief Rowan] South guns are ours. Sappers, you may stop crawling.",
+      "Blast the western breach": "[Scout Lyric] West wall is down. There is a tunnel, and there are scratch marks on this side of it.",
+      "Blast the southern breach": "[Chief Rowan] Southern breach is open. Get the wounded out through it first.",
+      "Secure the throne room": "[Archon Kael] Keep the chair. The Crown is already awake, and it is singing for you."
+    }
+  }
 }

@@ -81,7 +81,9 @@ class _TutorialOverlayState extends State<TutorialOverlay> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    if (!_coach.active || c.missionComplete) return const SizedBox.shrink();
+    if (!_coach.active || c.missionComplete || c.gameStatus != 'PLAYING') {
+      return const SizedBox.shrink();
+    }
     final step = _coach.current;
     final total = _coach.steps.length;
     return Positioned(

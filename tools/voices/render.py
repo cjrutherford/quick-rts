@@ -1,55 +1,85 @@
-"""Render original campaign and order lines. Run from the repo root with Piper and FFmpeg."""
+"""Render Quick-RTS campaign and order lines with Kokoro v1.0 and FFmpeg."""
 import hashlib
 import json
 import re
 import subprocess
 import sys
-import tempfile
-import wave
 from pathlib import Path
 
-from piper import PiperVoice, SynthesisConfig
+import numpy as np
+import onnxruntime as ort
+from kokoro_onnx import Kokoro
 
-cast = PiperVoice.load(sys.argv[1])
+models = Path(sys.argv[1])
+options = ort.SessionOptions()
+options.intra_op_num_threads = 4
+session = ort.InferenceSession(str(models / 'kokoro-v1.0.onnx'), options,
+                               providers=['CPUExecutionProvider'])
+cast = Kokoro.from_session(session, str(models / 'voices-v1.0.bin'))
 folder = Path('app/assets/voices')
 folder.mkdir(exist_ok=True)
 clips = {}
-actors = {'Scout Lyric': 1, 'Commander Vance': 3, 'Chief Rowan': 16,
-          'Archon Kael': 6, 'Brood-Seer': 5, 'Convoy Lead': 17}
-crew = {'commander': 3, 'worker': 19, 'infantry': 7, 'scout': 1,
-        'tech_weapon': 17, 'tank': 22, 'paladin': 13}
+actors = {'Scout Lyric': 'af_nova', 'Commander Vance': 'am_michael',
+          'Chief Rowan': 'bf_emma', 'Archon Kael': 'bm_george',
+          'Brood-Seer': 'af_kore', 'Convoy Lead': 'am_eric'}
+crew = {'commander': actors['Commander Vance'], 'worker': 'am_puck',
+        'infantry': 'am_fenrir', 'scout': actors['Scout Lyric'],
+        'tech_weapon': 'af_bella', 'tank': 'am_onyx', 'paladin': 'bm_daniel',
+        'howitzer': 'am_michael'}
 
 
 def normalize(line):
     return re.sub(r'(\d+)s\b', r'\1 seconds', line).replace('&', 'and')
 
 
-def record(line, speaker=0, unit='', pitch=1):
+def record(line, speaker='af_heart', unit='', pitch=1):
     key = unit + '|' + line if unit else normalize(line)
-    name = hashlib.sha256(f'{key}/{speaker}/{pitch}'.encode()).hexdigest()[:14]
+    text = normalize(line).replace('—', ', ').replace('Aether', 'Ether')
+    text = re.sub(r'\(([^)]+)\)', r', \1', text)
+    # Dispatch stays clear. Handsets have a tighter band and short, brisk reads.
+    speed = 1.09 if unit else 0.96 if pitch < 1 else 1.01
+    band = 'highpass=f=210,lowpass=f=5100' if unit else 'highpass=f=85,lowpass=f=9800'
+    filters = (f'asetrate={round(24000*pitch)},aresample=24000,{band},'
+               'acompressor=threshold=0.12:ratio=3:attack=6:release=80,'
+               'loudnorm=I=-18:TP=-2:LRA=7,apad=pad_dur=0.07')
+    signature = f'kokoro-1/{key}/{text}/{speaker}/{speed}/{filters}'
+    name = hashlib.sha256(signature.encode()).hexdigest()[:14]
     clips[key] = name
     path = folder / (name + '.mp3')
     if path.exists():
         return
-    text = normalize(line).replace('—', ', ').replace('Aether', 'Ether')
-    text = re.sub(r'\(([^)]+)\)', r', \1', text)
-    with tempfile.NamedTemporaryFile(suffix='.wav') as tmp:
-        with wave.open(tmp.name, 'wb') as out:
-            cast.synthesize_wav(text, out, SynthesisConfig(
-                speaker_id=speaker, length_scale=0.96, noise_scale=0.45, noise_w_scale=0.37))
-        filters = (f'asetrate={round(22050*pitch)},aresample=22050,highpass=f=105,'
-                   'lowpass=f=8200,acompressor=threshold=0.12:ratio=3:attack=8:release=85,'
-                   'loudnorm=I=-17:TP=-2:LRA=7')
-        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', tmp.name,
-                        '-af', filters, '-ar', '22050', '-b:a', '64k', str(path)], check=True)
+    audio, rate = cast.create(text, voice=speaker, speed=speed,
+                              lang='en-gb' if speaker.startswith('b') else 'en-us')
+    tmp = path.with_suffix('.tmp.mp3')
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'f32le',
+                    '-ar', str(rate), '-ac', '1', '-i', 'pipe:0', '-af', filters,
+                    '-ar', '24000', '-b:a', '80k', str(tmp)],
+                   input=np.asarray(audio, dtype='<f4').tobytes(), check=True)
+    tmp.replace(path)
     print(name, line, flush=True)
 
 
 for path in sorted(Path('native/content/missions').glob('mission_*.json')):
     mission = json.loads(path.read_text())
+    # Each paragraph is a separate radio take, including the field orders.
+    speakers = ['Scout Lyric', 'Commander Vance', 'Chief Rowan']
+    for i, paragraph in enumerate(mission['briefing'].split('\n\n')):
+        record(paragraph.strip(), actors[speakers[i % len(speakers)]])
     initial = []
     for obj in mission['objectives']:
         label = obj['label']
+        reason = mission.get('world', {}).get('stakes', {}).get(label)
+        if reason:
+            record(reason, actors['Commander Vance'])
+        reaction = mission.get('world', {}).get('reactions', {}).get(label)
+        if reaction:
+            who, line = reaction[1:].split('] ', 1)
+            record(line, actors[who], pitch={'Brood-Seer': 0.84, 'Archon Kael': 0.93}.get(who, 1))
+        for key in ('radio', 'veteran_radio'):
+            radio = obj.get('operation', {}).get(key)
+            if radio:
+                who, line = radio[1:].split('] ', 1)
+                record(line, actors[who], pitch={'Archon Kael': 0.93}.get(who, 1))
         if obj.get('after'):
             record('New objective. ' + label + '.')
         else:
@@ -62,7 +92,7 @@ for path in sorted(Path('native/content/missions').glob('mission_*.json')):
             record(line, actors[who], pitch={'Brood-Seer': 0.84, 'Archon Kael': 0.93}.get(who, 1))
         elif event.get('label'):
             record(event['label'])
-for line in ['Victory. All objectives complete.', 'Convoy lost. Mission failed.',
+for line in ['Victory.', 'Victory. All objectives complete.', 'Convoy lost. Mission failed.',
              'Defeat. Mission failed.']:
     record(line)
 for unit in json.loads(Path('native/content/units.json').read_text())['units']:

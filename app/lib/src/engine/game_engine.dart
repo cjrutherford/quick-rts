@@ -23,10 +23,14 @@ class MissionBrief {
     required this.name,
     required this.summary,
     required this.briefing,
+    this.debriefing = '',
+    this.recon = '',
     required this.objectives,
     required this.seconds,
     required this.requires,
     this.theme = 'temperate',
+    this.operations = const {},
+    this.fieldScale = 1.0,
     this.region = 'Alpine Valley',
   });
 
@@ -35,6 +39,8 @@ class MissionBrief {
   final String name;
   final String summary;
   final String briefing;
+  final String debriefing;
+  final String recon;
   final List<String> objectives;
   final double seconds;
 
@@ -47,6 +53,21 @@ class MissionBrief {
 
   /// Human-readable biome label shown in the briefing header.
   final String region;
+  final double fieldScale;
+  final Map<String, dynamic> operations;
+
+  bool hasReturningCrew(Set<String> flags) =>
+      operations.values.any((op) => flags.contains(op['veteran']));
+
+  /// Only the runtime copy receives the player's earned reinforcements.
+  void applyVeterans(Map<String, dynamic> doc, Set<String> flags) {
+    for (final obj in doc['objectives'] as List) {
+      final op = obj['operation'];
+      if (op is Map && flags.contains(op['veteran'])) {
+        op['veteran_present'] = true;
+      }
+    }
+  }
 }
 
 /// One objective's live progress.
@@ -56,12 +77,20 @@ class ObjectiveView {
     required this.complete,
     required this.fraction,
     required this.detail,
+    this.stakes = '',
+    this.reaction = '',
   });
 
   final String label;
   final bool complete;
   final double fraction;
   final String detail;
+  final String stakes;
+
+  /// `[Speaker] line`, said once when the objective is done.
+  final String reaction;
+
+  bool get convoyLost => detail == 'convoy lost' || detail.startsWith('Convoy destroyed');
 }
 
 /// The engine's confirmed camera, mirrored for painting.
@@ -320,7 +349,14 @@ class GameEngine {
 
   String saveScene() => bridge.saveScene();
 
-  bool loadScene(String json) => bridge.loadScene(jsonStr: json);
+  double loadedSceneScale = 1.0;
+
+  bool loadScene(String json) {
+    if (!bridge.loadScene(jsonStr: json)) return false;
+    loadedSceneScale =
+        (jsonDecode(json)['field_scale'] as num?)?.toDouble().clamp(1, 6) ?? 1.0;
+    return true;
+  }
 
   Future<String> saveMap() => bridge.saveMap();
 
@@ -437,6 +473,8 @@ class GameEngine {
         name: m['name'] as String,
         summary: m['summary'] as String? ?? '',
         briefing: m['briefing'] as String? ?? '',
+        debriefing: m['debriefing'] as String? ?? '',
+        recon: m['recon'] as String? ?? '',
         objectives: (m['objectives'] as List<dynamic>? ?? const [])
             .map((o) => o.toString())
             .toList(),
@@ -445,6 +483,8 @@ class GameEngine {
             .map((o) => o.toString())
             .toList(),
         theme: m['theme'] as String? ?? 'temperate',
+        operations: m['operations'] as Map<String, dynamic>? ?? const {},
+        fieldScale: (m['fieldScale'] as num?)?.toDouble() ?? 1.0,
         region: m['region'] as String? ?? 'Alpine Valley',
       );
     }).toList();
@@ -471,6 +511,8 @@ class GameEngine {
         complete: m['complete'] as bool,
         fraction: (m['fraction'] as num?)?.toDouble() ?? 0,
         detail: m['detail'] as String? ?? '',
+        stakes: m['stakes'] as String? ?? '',
+        reaction: m['reaction'] as String? ?? '',
       );
     }).toList();
   }
@@ -523,6 +565,18 @@ class GameEngine {
 
   Future<String> drainAudioEventsJson() async =>
       await _maybe(bridge.drainAudioEventsJson());
+
+  /// Army skins: `{"book": [...], "worn": [one per side]}`.
+  String liveriesJson() => bridge.getLiveriesJson();
+
+  /// Returns why the livery was refused, or an empty string.
+  String setLivery(int side, String json) {
+    try {
+      return bridge.setLivery(side: side, liveryJson: json);
+    } catch (e) {
+      return '$e';
+    }
+  }
 
   void setFogOfWar(bool enabled) {
     try {

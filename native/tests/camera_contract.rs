@@ -235,16 +235,41 @@ fn attack_move_engages_an_enemy_in_range_and_stops() {
 
     let friendly = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.5, 0.0);
     // Inside infantry attack range (0.30), so the order should halt immediately.
-    let _enemy = g.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, -0.3, 0.0);
+    let enemy = g.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, -0.3, 0.0);
 
     g.select_at(-0.5, 0.0);
     g.order_attack_move(0.8, 0.0);
 
-    g.tick();
-
+    let start = g
+        .world
+        .get::<&native::game::Unit>(friendly)
+        .unwrap()
+        .position;
+    for _ in 0..30 {
+        g.tick();
+    }
+    let fighting = g
+        .world
+        .get::<&native::game::Unit>(friendly)
+        .unwrap()
+        .position;
     assert!(
-        g.world.get::<&FlowTarget>(friendly).is_err(),
+        fighting.distance(start) < 0.01,
         "an attack-moving unit with a target in range should stop walking"
+    );
+    // The order survives the fight: once the way is clear, it carries on.
+    g.world.despawn(enemy).unwrap();
+    for _ in 0..60 {
+        g.tick();
+    }
+    assert!(
+        g.world
+            .get::<&native::game::Unit>(friendly)
+            .unwrap()
+            .position
+            .x
+            > fighting.x + 0.02,
+        "an attack-move resumes once the enemy is gone"
     );
 }
 
@@ -398,4 +423,57 @@ fn marquee_add_never_selects_enemies() {
         0,
         "a marquee that happens to cover an enemy must not select it"
     );
+}
+
+#[test]
+fn idle_soldiers_cover_a_neighbour_then_return_but_holding_ones_stay() {
+    for hold in [false, true] {
+        let mut g = GameState::new();
+        g.clear_units();
+        let soldier = g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.5, 0.0);
+        let range = g
+            .world
+            .get::<&native::game::CombatStats>(soldier)
+            .unwrap()
+            .attack_range;
+        // Just out of reach, and never close enough to fight back.
+        let foe = g.spawn_unit_archetype(
+            Faction::CrimsonSwarm,
+            UnitKind::SwarmInfantry,
+            -0.5 + range * 1.4,
+            0.0,
+        );
+        g.world
+            .get::<&mut native::game::CombatStats>(foe)
+            .unwrap()
+            .damage = 0.0;
+        g.world.get::<&mut native::game::Unit>(foe).unwrap().speed = 0.001;
+        if hold {
+            g.select_at(-0.5, 0.0);
+            g.order_hold();
+        }
+        let hp = |g: &GameState| {
+            g.world
+                .get::<&native::game::CombatStats>(foe)
+                .map_or(0.0, |s| s.hp)
+        };
+        let before = hp(&g);
+        for _ in 0..300 {
+            g.tick();
+        }
+        assert_eq!(hp(&g) < before, !hold, "hold={hold}");
+        let _ = g.world.despawn(foe);
+        for _ in 0..600 {
+            g.tick();
+        }
+        let end = g
+            .world
+            .get::<&native::game::Unit>(soldier)
+            .unwrap()
+            .position;
+        assert!(
+            end.distance(glam::Vec3::new(-0.5, 0.0, end.z)) < 0.05,
+            "{end:?}"
+        );
+    }
 }

@@ -34,8 +34,9 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
   late final TextEditingController _campVersion;
   late final TextEditingController _campDesc;
 
-  String _syncedMissionId = '';
+  late MissionDraft _syncedDraft;
   String? _statusError;
+  bool _copying = false;
 
   StudioController get c => widget.controller;
 
@@ -57,7 +58,7 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
 
   void _pullDraftIntoControllers() {
     final d = c.missionDraft;
-    _syncedMissionId = '${d.id}|${d.name}';
+    _syncedDraft = d;
     _missionId.text = d.id;
     _missionName.text = d.name;
     _missionSummary.text = d.summary;
@@ -90,7 +91,6 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
     c.missionDraft.name = _missionName.text;
     c.missionDraft.summary = _missionSummary.text;
     c.missionDraft.briefing = _missionBriefing.text;
-    _syncedMissionId = '${c.missionDraft.id}|${c.missionDraft.name}';
   }
 
   void _commitCampaignTextFields() {
@@ -105,8 +105,7 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
 
   @override
   Widget build(BuildContext context) {
-    final keyNow = '${c.missionDraft.id}|${c.missionDraft.name}';
-    if (keyNow != _syncedMissionId) {
+    if (!identical(c.missionDraft, _syncedDraft)) {
       _pullDraftIntoControllers();
     }
 
@@ -144,7 +143,9 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
 
   Widget _buildMissionDesigner(BuildContext context) {
     final draft = c.missionDraft;
+    final editing = c.campaignDraft.missions.any((m) => m['id'] == draft.id);
     return ListView(
+      key: ObjectKey(draft),
       padding: const EdgeInsets.all(12),
       children: [
         Row(
@@ -174,7 +175,10 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
                   if (mounted) setState(() => _statusError = err);
                 },
                 icon: const Icon(Icons.playlist_add, size: 15),
-                label: const Text('Add to Campaign', style: TextStyle(fontSize: 10.5)),
+                label: Text(
+                  editing ? 'Update chapter' : 'Add to Campaign',
+                  style: const TextStyle(fontSize: 10.5),
+                ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: StudioColors.violet,
                   foregroundColor: Colors.white,
@@ -185,9 +189,54 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
           ],
         ),
         const SizedBox(height: 12),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.library_books_outlined, size: 16),
+          label: const Text('Remix existing mission'),
+          onPressed: () async {
+            await c.refreshCampaign();
+            if (!context.mounted) return;
+            final index = await showDialog<int>(
+              context: context,
+              builder: (dialog) => SimpleDialog(
+                title: Text(c.activeCampaignMeta.title),
+                children: [
+                  for (final m in c.campaignMissions)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(dialog, m.index),
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(m.name),
+                        subtitle: Text(m.summary),
+                      ),
+                    ),
+                ],
+              ),
+            );
+            if (index == null || !mounted) return;
+            final error = await c.remixCatalogueMission(index);
+            if (!mounted) return;
+            setState(() {
+              _statusError = error;
+              if (error == null) _pullDraftIntoControllers();
+            });
+          },
+        ),
+        const SizedBox(height: 8),
+        if (draft.objectives.any(
+          (o) => (o.operation['veteran'] as String? ?? '').isNotEmpty,
+        ))
+          SwitchListTile(
+            title: const Text('Playtest with returning crews'),
+            value: c.previewVeterans,
+            onChanged: (value) => c.updateMissionDraft(() => c.previewVeterans = value),
+          ),
         const SectionHeader('Story & Chapter Briefing'),
         const SizedBox(height: 6),
-        _input('Mission ID', _missionId, onChanged: (_) => _commitMissionTextFields()),
+        _input(
+          'Mission ID',
+          _missionId,
+          onChanged: (_) => setState(_commitMissionTextFields),
+        ),
         _input(
           'Chapter Title',
           _missionName,
@@ -198,12 +247,48 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
           _missionSummary,
           onChanged: (_) => _commitMissionTextFields(),
         ),
+        Text('Battlefield scale  ${draft.fieldScale.toStringAsFixed(2)}×'),
+        Slider(
+          min: 1,
+          max: 6,
+          divisions: 100,
+          value: draft.fieldScale.clamp(1, 6),
+          onChanged: (value) => c.updateMissionDraft(() => draft.fieldScale = value),
+        ),
+        _WorldEditor(c, draft.world),
         _input(
-          'Story Briefing (shown before mission starts)',
+          'Briefing • blank line before field orders',
           _missionBriefing,
           maxLines: 4,
           onChanged: (_) => _commitMissionTextFields(),
         ),
+        TextFormField(
+          key: ObjectKey(draft.world),
+          initialValue: draft.world['recon'] as String? ?? '',
+          maxLines: 3,
+          style: const TextStyle(fontSize: 11),
+          decoration: const InputDecoration(
+            labelText: 'Recon • field notes',
+            hintText: 'Routes, resources or a tactical tip',
+            isDense: true,
+            border: OutlineInputBorder(),
+          ),
+          onChanged: (v) => draft.world['recon'] = v.trim(),
+        ),
+        const SizedBox(height: 8),
+        TextFormField(
+          key: ObjectKey(draft),
+          initialValue: draft.debriefing,
+          maxLines: 3,
+          style: const TextStyle(fontSize: 11),
+          decoration: const InputDecoration(
+            labelText: 'Victory dispatch',
+            isDense: true,
+            border: OutlineInputBorder(),
+          ),
+          onChanged: (v) => draft.debriefing = v,
+        ),
+        const SizedBox(height: 8),
         Row(
           children: [
             Expanded(
@@ -229,10 +314,10 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
             ),
           ],
         ),
-        if (c.campaignDraft.missions.isNotEmpty) ...[
+        if (c.campaignDraft.missions.isNotEmpty || draft.requires.isNotEmpty) ...[
           const SizedBox(height: 6),
           const Text(
-            'Requires Completed (Unlock DAG):',
+            'Complete these chapters first',
             style: TextStyle(fontSize: 10, color: StudioColors.textMuted),
           ),
           const SizedBox(height: 4),
@@ -240,6 +325,14 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
             spacing: 4,
             runSpacing: 4,
             children: [
+              for (final id in draft.requires)
+                if (!c.campaignDraft.missions.any((m) => m['id'] == id))
+                  InputChip(
+                    label: Text('Missing chapter • $id', overflow: TextOverflow.ellipsis),
+                    deleteButtonTooltipMessage: 'Remove prerequisite',
+                    onDeleted: () =>
+                        c.updateMissionDraft(() => draft.requires.remove(id)),
+                  ),
               for (final m in c.campaignDraft.missions)
                 if ((m['id'] as String?) != draft.id)
                   FilterChip(
@@ -252,7 +345,9 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
                       c.updateMissionDraft(() {
                         final id = m['id'] as String;
                         if (sel) {
-                          if (!draft.requires.contains(id)) draft.requires.add(id);
+                          if (!draft.requires.contains(id)) {
+                            draft.requires.add(id);
+                          }
                         } else {
                           draft.requires.remove(id);
                         }
@@ -274,7 +369,14 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
               color: StudioColors.surface,
               onSelected: (type) {
                 c.updateMissionDraft(() {
-                  draft.objectives.add(_defaultObjective(type));
+                  final added = _defaultObjective(type);
+                  final base = added.label;
+                  var number = 2;
+                  while (draft.objectives.any((o) => o.label == added.label)) {
+                    added.label = '$base ${number++}';
+                  }
+                  draft.objectives.add(added);
+                  if (type == 'escort') draft.escortEnabled = true;
                 });
               },
               itemBuilder: (_) => const [
@@ -303,10 +405,22 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
         const SizedBox(height: 6),
         for (var i = 0; i < draft.objectives.length; i++)
           _ObjectiveCard(
+            key: ObjectKey(draft.objectives[i]),
             controller: c,
             objective: draft.objectives[i],
             onDelete: draft.objectives.length > 1
-                ? () => c.updateMissionDraft(() => draft.objectives.removeAt(i))
+                ? () => c.updateMissionDraft(() {
+                    final removed = draft.objectives.removeAt(i);
+                    draft.world['stakes']?.remove(removed.label);
+                    draft.world['reactions']?.remove(removed.label);
+                    if (removed.type == 'escort' &&
+                        !draft.objectives.any((o) => o.type == 'escort')) {
+                      draft.escortEnabled = false;
+                    }
+                    for (final o in draft.objectives) {
+                      if (o.after == removed.label) o.after = '';
+                    }
+                  })
                 : null,
           ),
         const SizedBox(height: 12),
@@ -332,10 +446,7 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
                         action: 'spawn_wave',
                         atSecond: 30,
                         label: 'Enemy Assault Wave',
-                        defId: 'swarm_spawnling',
-                        x: 0.65,
-                        y: 0.65,
-                        count: 5,
+                        groups: [WaveGroup(x: 0.65, y: 0.65, count: 5)],
                       ),
                     );
                   }
@@ -369,37 +480,12 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
         const SizedBox(height: 6),
         for (var i = 0; i < draft.triggers.length; i++)
           _TriggerCard(
+            key: ObjectKey(draft.triggers[i]),
             controller: c,
             trigger: draft.triggers[i],
             onDelete: () => c.updateMissionDraft(() => draft.triggers.removeAt(i)),
           ),
         const SizedBox(height: 12),
-        const SectionHeader('Remix Existing Mission'),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 5,
-          runSpacing: 5,
-          children: [
-            for (var i = 0; i < 5; i++)
-              OutlinedButton(
-                onPressed: () async {
-                  final err = await c.remixCatalogueMission(i);
-                  if (mounted) {
-                    setState(() {
-                      _statusError = err;
-                      _pullDraftIntoControllers();
-                    });
-                  }
-                },
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: Text('M${i + 1}', style: const TextStyle(fontSize: 10)),
-              ),
-          ],
-        ),
       ],
     );
   }
@@ -480,13 +566,33 @@ class _MissionCampaignTabState extends State<MissionCampaignTab> {
         const SizedBox(height: 14),
         SectionHeader('Chapters (${camp.missions.length})'),
         const SizedBox(height: 6),
-        if (camp.missions.isEmpty)
+        if (camp.missions.isEmpty) ...[
+          OutlinedButton.icon(
+            onPressed: _copying
+                ? null
+                : () async {
+                    setState(() => _copying = true);
+                    try {
+                      final error = await c.copyCampaignChapters();
+                      if (mounted) setState(() => _statusError = error);
+                    } finally {
+                      if (mounted) setState(() => _copying = false);
+                    }
+                  },
+            icon: const Icon(Icons.library_add_outlined, size: 16),
+            label: Text(
+              _copying
+                  ? 'Copying…'
+                  : 'Copy ${c.activeCampaignMeta.missionCount} chapters from ${c.activeCampaignMeta.title}',
+            ),
+          ),
+          const SizedBox(height: 6),
           const Text(
-            'No chapters added yet. Design your map & story in the Mission tab, '
+            'Or design your map and story in the Mission tab, '
             'then click "Add to Campaign".',
             style: TextStyle(fontSize: 11, color: StudioColors.textMuted),
-          )
-        else
+          ),
+        ] else
           for (var i = 0; i < camp.missions.length; i++)
             _ChapterCard(
               index: i,
@@ -747,6 +853,7 @@ class _ModeBar extends StatelessWidget {
 
 class _ObjectiveCard extends StatelessWidget {
   const _ObjectiveCard({
+    super.key,
     required this.controller,
     required this.objective,
     this.onDelete,
@@ -756,8 +863,32 @@ class _ObjectiveCard extends StatelessWidget {
   final MissionObjectiveDraft objective;
   final VoidCallback? onDelete;
 
+  /// One line of story kept in `world[key]`, by objective label.
+  Widget _storyLine(String key, {required String label, required String hint}) {
+    final world = controller.missionDraft.world;
+    return TextFormField(
+      key: ValueKey('${key}_${objective.hashCode}'),
+      initialValue: world[key]?[objective.label] as String? ?? '',
+      minLines: 1,
+      maxLines: 3,
+      style: const TextStyle(fontSize: 12),
+      decoration: InputDecoration(labelText: label, hintText: hint),
+      onChanged: (v) => controller.updateMissionDraft(() {
+        final lines =
+            controller.missionDraft.world.putIfAbsent(key, () => <String, dynamic>{})
+                as Map;
+        if (v.trim().isEmpty) {
+          lines.remove(objective.label);
+        } else {
+          lines[objective.label] = v.trim();
+        }
+      }),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final draft = controller.missionDraft;
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.all(8),
@@ -786,14 +917,17 @@ class _ObjectiveCard extends StatelessWidget {
               Expanded(
                 child: TextFormField(
                   key: ValueKey('obj_lbl_${objective.hashCode}'),
-                  initialValue: objective.label,
+                  initialValue: objective.pendingLabel ?? objective.label,
                   style: const TextStyle(fontSize: 11),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
                     border: InputBorder.none,
                     hintText: 'Objective label',
+                    errorText: objective.labelError,
                   ),
-                  onChanged: (v) => objective.label = v,
+                  onChanged: (v) => controller.updateMissionDraft(
+                    () => draft.renameObjective(objective, v),
+                  ),
                 ),
               ),
               if (onDelete != null)
@@ -805,11 +939,23 @@ class _ObjectiveCard extends StatelessWidget {
                 ),
             ],
           ),
+          _storyLine(
+            'stakes',
+            label: 'Why this order matters',
+            hint: 'Who is counting on us?',
+          ),
+          _storyLine(
+            'reactions',
+            label: 'Who speaks when it is done',
+            hint: '[Scout Lyric] They made it across.',
+          ),
           if (objective.type == 'hold_zone' || objective.type == 'survive')
             _numRow('Duration (s)', objective.seconds, (v) {
               controller.updateMissionDraft(() => objective.seconds = v.clamp(1, 3600));
             }),
-          if (objective.type == 'hold_zone' || objective.type == 'reach')
+          if (objective.type == 'hold_zone' ||
+              objective.type == 'reach' ||
+              objective.type == 'escort')
             _numRow('Units required', objective.requiredCount.toDouble(), (v) {
               controller.updateMissionDraft(
                 () => objective.requiredCount = v.round().clamp(1, 200),
@@ -863,6 +1009,143 @@ class _ObjectiveCard extends StatelessWidget {
                 ),
               ],
             ),
+          if (objective.type == 'reach' || objective.type == 'escort')
+            _numRow(
+              'Capture time (s, 0 for instant)',
+              objective.captureSeconds ?? 0,
+              (v) => objective.captureSeconds = v.clamp(0, 3600),
+            ),
+          if (const {'reach', 'hold_zone', 'escort'}.contains(objective.type))
+            DropdownButtonFormField<String>(
+              decoration: const InputDecoration(labelText: 'Battlefield landmark'),
+              initialValue: objective.landmark,
+              isExpanded: true,
+              items: [
+                const DropdownMenuItem(value: '', child: Text('None')),
+                for (final site in {
+                  objective.landmark,
+                  'archive',
+                  'armor',
+                  'artillery',
+                  'banner',
+                  'barricade',
+                  'basin',
+                  'battery',
+                  'beacon',
+                  'breach',
+                  'bridge',
+                  'bridgehead',
+                  'clinic',
+                  'coupler',
+                  'crown',
+                  'dock',
+                  'farm',
+                  'gate',
+                  'generator',
+                  'landing',
+                  'lift',
+                  'lighthouse',
+                  'nexus',
+                  'outpost',
+                  'patrol',
+                  'pilots',
+                  'pool',
+                  'pylons',
+                  'rail',
+                  'reactor',
+                  'receiver',
+                  'reeds',
+                  'relay',
+                  'road',
+                  'signals',
+                  'station',
+                  'throne',
+                  'truck',
+                  'tunnel',
+                }..remove(''))
+                  DropdownMenuItem(
+                    value: site,
+                    child: Text(site[0].toUpperCase() + site.substring(1)),
+                  ),
+              ],
+              onChanged: (v) =>
+                  controller.updateMissionDraft(() => objective.landmark = v ?? ''),
+            ),
+          if (objective.type == 'reach')
+            _OperationEditor(controller: controller, objective: objective),
+          if (objective.type == 'escort') ...[
+            _definitionField(
+              controller,
+              'Required escort unit',
+              objective.escortDef,
+              (v) => objective.escortDef = v,
+            ),
+            _definitionField(
+              controller,
+              'Convoy stats',
+              draft.escortDefId,
+              (v) => draft.escortDefId = v,
+            ),
+            TextFormField(
+              initialValue: draft.escortLabel,
+              decoration: const InputDecoration(labelText: 'Convoy name'),
+              onChanged: (v) => draft.escortLabel = v,
+            ),
+            _numRow(
+              'Convoy start X',
+              draft.escortX,
+              (v) => draft.escortX = v.clamp(-1, 1),
+            ),
+            _numRow(
+              'Convoy start Y',
+              draft.escortY,
+              (v) => draft.escortY = v.clamp(-1, 1),
+            ),
+            _numRow(
+              'Speed multiplier (0.1–1)',
+              draft.escortSpeed,
+              (v) => draft.escortSpeed = v.clamp(0.1, 1),
+            ),
+          ],
+          if (objective.type == 'survive' || objective.type == 'reach')
+            DropdownButtonFormField<String>(
+              key: ValueKey(objective.after),
+              isExpanded: true,
+              initialValue: objective.after,
+              decoration: const InputDecoration(labelText: 'Start timer after'),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('Mission start')),
+                for (final label in {
+                  objective.after,
+                  for (final o in draft.objectives)
+                    if (o != objective) o.label,
+                }..remove(''))
+                  DropdownMenuItem(
+                    value: label,
+                    child: Text(label, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) =>
+                  controller.updateMissionDraft(() => objective.after = v ?? ''),
+            ),
+          if (objective.type == 'eliminate')
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final entry in const {1: 'Swarm', 2: 'Obsidian'}.entries)
+                  FilterChip(
+                    label: Text(entry.value),
+                    selected: objective.alliances.contains(entry.key),
+                    onSelected: (selected) => controller.updateMissionDraft(() {
+                      final targets = objective.alliances.toSet();
+                      selected ? targets.add(entry.key) : targets.remove(entry.key);
+                      if (targets.isNotEmpty) {
+                        objective.alliances = targets.toList()..sort();
+                      }
+                    }),
+                  ),
+              ],
+            ),
           if (objective.type == 'spend')
             _numRow('Gold Target', objective.gold.toDouble(), (v) {
               controller.updateMissionDraft(
@@ -873,31 +1156,151 @@ class _ObjectiveCard extends StatelessWidget {
       ),
     );
   }
+}
 
-  Widget _numRow(String label, double val, ValueChanged<double> onChanged) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 4),
-      child: TextFormField(
-        initialValue: val.toStringAsFixed(val == val.roundToDouble() ? 0 : 2),
-        style: const TextStyle(fontSize: 10.5),
-        decoration: InputDecoration(
-          labelText: label,
-          labelStyle: const TextStyle(fontSize: 9.5, color: StudioColors.textMuted),
-          isDense: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(3)),
-        ),
-        onChanged: (s) {
-          final parsed = double.tryParse(s);
-          if (parsed != null) onChanged(parsed);
-        },
+Widget _numRow(String label, double val, ValueChanged<double> onChanged) {
+  return Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: TextFormField(
+      initialValue: val.toStringAsFixed(val == val.roundToDouble() ? 0 : 2),
+      style: const TextStyle(fontSize: 10.5),
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: const TextStyle(fontSize: 9.5, color: StudioColors.textMuted),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(3)),
       ),
+      onChanged: (s) {
+        final parsed = double.tryParse(s);
+        if (parsed != null && parsed.isFinite) onChanged(parsed);
+      },
+    ),
+  );
+}
+
+/// Configure the conditions and one-time effects of a location in the same
+/// objective card used for both new missions and catalogue remixes.
+class _OperationEditor extends StatelessWidget {
+  const _OperationEditor({required this.controller, required this.objective});
+
+  final StudioController controller;
+  final MissionObjectiveDraft objective;
+
+  @override
+  Widget build(BuildContext context) {
+    final data = objective.operation;
+    void set(String key, Object? value) {
+      controller.updateMissionDraft(() {
+        if (value == null || value == '' || value == false) {
+          data.remove(key);
+        } else {
+          data[key] = value;
+        }
+      });
+    }
+
+    Widget toggle(String key, String label) => FilterChip(
+      label: Text(label),
+      selected: data[key] == true,
+      onSelected: (value) => set(key, value),
+    );
+
+    Widget text(String key, String label) => TextFormField(
+      initialValue: data[key] as String? ?? '',
+      decoration: InputDecoration(labelText: label, isDense: true),
+      onChanged: (s) => set(key, s.trim()),
+    );
+
+    Widget unit(String key, String label) => _definitionField(
+      controller,
+      '$label (optional)',
+      data[key] as String? ?? '',
+      (id) {
+        set(key, id);
+        if (key == 'raid') set('interval', id.isEmpty ? null : 35);
+        if (key == 'squad') set('count', id.isEmpty ? null : 2);
+      },
+    );
+
+    final destination = data['evacuation'] as List?;
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      title: const Text('Conditions & rewards', style: TextStyle(fontSize: 12)),
+      subtitle: data.isEmpty
+          ? null
+          : Text(
+              [
+                if (data['optional'] == true) 'Optional',
+                if (data['worker'] == true) 'Harvester',
+                if (data['passage'] == true) 'Open route',
+                if (data['raid']?.toString().isNotEmpty == true) 'Raids',
+                if (data['award']?.toString().isNotEmpty == true) 'Campaign reward',
+              ].join(' · '),
+              style: const TextStyle(fontSize: 10),
+            ),
+      children: [
+        Wrap(
+          spacing: 4,
+          children: [
+            toggle('optional', 'Optional'),
+            toggle('worker', 'Harvester only'),
+            toggle('passage', 'Open route'),
+            FilterChip(
+              label: const Text('Evacuate'),
+              selected: destination != null,
+              onSelected: (v) => set('evacuation', v ? [0.0, 0.0] : null),
+            ),
+          ],
+        ),
+        if (destination != null)
+          for (var i = 0; i < 2; i++)
+            _numRow(
+              'Evacuation destination ${i == 0 ? 'X' : 'Y'}',
+              (destination[i] as num).toDouble(),
+              (value) => destination[i] = value.clamp(-.98, .98),
+            ),
+        if (data['passage'] == true)
+          const Text('Clears water and obstacles within 0.22 of the target.'),
+        unit('destroy', 'Destroy target'),
+        if (data['destroy']?.toString().isNotEmpty == true)
+          const Text(
+            'Replaces arrival. Targets nearby buildings or all mobile units of this type.',
+          ),
+        unit('raid', 'Send raiders until complete'),
+        if (data['raid']?.toString().isNotEmpty == true)
+          _numRow(
+            'Raid interval (seconds)',
+            (data['interval'] as num).toDouble(),
+            (v) => set('interval', v.round().clamp(10, 900)),
+          ),
+        const Divider(),
+        _numRow(
+          'Gold on completion',
+          (data['gold'] as num? ?? 0).toDouble(),
+          (v) => set('gold', v.round().clamp(0, 99999)),
+        ),
+        unit('squad', 'Spawn on completion'),
+        if (data['squad']?.toString().isNotEmpty == true)
+          _numRow(
+            'Squad size',
+            (data['count'] as num? ?? 1).toDouble(),
+            (v) => set('count', v.round().clamp(1, 24)),
+          ),
+        text('radio', 'Radio on completion'),
+        const Divider(),
+        text('award', 'Campaign flag earned on victory'),
+        text('veteran', 'Returning crew flag from earlier chapter'),
+        unit('veteran_unit', 'Returning crew'),
+        text('veteran_radio', 'Returning crew radio'),
+      ],
     );
   }
 }
 
 class _TriggerCard extends StatelessWidget {
   const _TriggerCard({
+    super.key,
     required this.controller,
     required this.trigger,
     required this.onDelete,
@@ -910,11 +1313,6 @@ class _TriggerCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isWave = trigger.action == 'spawn_wave';
-    final defs = controller.unitDefinitions;
-    final safeDef = defs.any((d) => d.id == trigger.defId)
-        ? trigger.defId
-        : (defs.isNotEmpty ? defs.first.id : trigger.defId);
-
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.all(8),
@@ -960,7 +1358,11 @@ class _TriggerCard extends StatelessWidget {
                   ),
                   onChanged: (v) {
                     final parsed = double.tryParse(v);
-                    if (parsed != null) trigger.atSecond = parsed.clamp(0, 3600);
+                    if (parsed != null) {
+                      controller.updateMissionDraft(
+                        () => trigger.atSecond = parsed.clamp(0, 3600),
+                      );
+                    }
                   },
                 ),
               ),
@@ -995,95 +1397,114 @@ class _TriggerCard extends StatelessWidget {
                 labelText: 'Announcement',
                 border: OutlineInputBorder(),
               ),
-              onChanged: (v) => trigger.label = v,
+              onChanged: (v) => controller.updateMissionDraft(() => trigger.label = v),
             ),
             const SizedBox(height: 5),
-            if (defs.isNotEmpty)
-              DropdownButtonFormField<String>(
-                initialValue: safeDef,
-                isDense: true,
-                dropdownColor: StudioColors.surface,
-                decoration: const InputDecoration(
-                  isDense: true,
-                  labelText: 'Unit Type',
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  for (final d in defs)
-                    DropdownMenuItem(
-                      value: d.id,
-                      child: Text(d.name, style: const TextStyle(fontSize: 10.5)),
-                    ),
+            for (final group in trigger.groups)
+              Column(
+                key: ObjectKey(group),
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _definitionField(
+                          controller,
+                          'Unit type',
+                          group.defId,
+                          (v) => group.defId = v,
+                        ),
+                      ),
+                      if (trigger.groups.length > 1)
+                        IconButton(
+                          tooltip: 'Remove group',
+                          icon: const Icon(Icons.remove_circle_outline, size: 16),
+                          onPressed: () => controller.updateMissionDraft(
+                            () => trigger.groups.remove(group),
+                          ),
+                        ),
+                    ],
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _numRow(
+                          'Count',
+                          group.count.toDouble(),
+                          (v) => group.count = v.round().clamp(1, 200),
+                        ),
+                      ),
+                      Expanded(
+                        child: _numRow(
+                          'Spread',
+                          group.spread,
+                          (v) => group.spread = v.clamp(0, 2),
+                        ),
+                      ),
+                      Expanded(
+                        child: _numRow(
+                          'X',
+                          group.x,
+                          (v) => controller.updateMissionDraft(
+                            () => group.x = v.clamp(-1, 1),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: _numRow(
+                          'Y',
+                          group.y,
+                          (v) => controller.updateMissionDraft(
+                            () => group.y = v.clamp(-1, 1),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
-                onChanged: (v) {
-                  if (v != null) controller.updateMissionDraft(() => trigger.defId = v);
-                },
               ),
-            const SizedBox(height: 5),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    initialValue: '${trigger.count}',
-                    style: const TextStyle(fontSize: 10.5),
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      labelText: 'Count',
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (v) {
-                      final n = int.tryParse(v);
-                      if (n != null) trigger.count = n.clamp(1, 50);
-                    },
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: TextFormField(
-                    initialValue: trigger.x.toStringAsFixed(2),
-                    style: const TextStyle(fontSize: 10.5),
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      labelText: 'X',
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (v) {
-                      final n = double.tryParse(v);
-                      if (n != null) {
-                        controller.updateMissionDraft(
-                          () => trigger.x = n.clamp(-0.98, 0.98),
-                        );
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: TextFormField(
-                    initialValue: trigger.y.toStringAsFixed(2),
-                    style: const TextStyle(fontSize: 10.5),
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      labelText: 'Y',
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (v) {
-                      final n = double.tryParse(v);
-                      if (n != null) {
-                        controller.updateMissionDraft(
-                          () => trigger.y = n.clamp(-0.98, 0.98),
-                        );
-                      }
-                    },
-                  ),
-                ),
-              ],
+            TextButton.icon(
+              onPressed: () =>
+                  controller.updateMissionDraft(() => trigger.groups.add(WaveGroup())),
+              icon: const Icon(Icons.add, size: 14),
+              label: const Text('Add group to wave'),
             ),
           ],
         ],
       ),
     );
   }
+}
+
+Widget _definitionField(
+  StudioController controller,
+  String label,
+  String id,
+  ValueChanged<String> change,
+) {
+  final names = {
+    if (id.isNotEmpty) id: id,
+    if (id.isEmpty || label.endsWith('(optional)')) '': 'None',
+    for (final d in controller.unitDefinitions) d.id: d.name,
+  };
+  return DropdownButtonFormField<String>(
+    initialValue: id,
+    isExpanded: true,
+    decoration: InputDecoration(labelText: label, isDense: true),
+    items: [
+      for (final d in names.entries)
+        DropdownMenuItem(
+          value: d.key,
+          child: Text(
+            d.value,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11),
+          ),
+        ),
+    ],
+    onChanged: (v) {
+      if (v != null) controller.updateMissionDraft(() => change(v));
+    },
+  );
 }
 
 class _ChapterCard extends StatelessWidget {
@@ -1108,7 +1529,8 @@ class _ChapterCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = mission['name'] as String? ?? 'Mission ${index + 1}';
-    final id = mission['id'] as String? ?? '';
+    final objectives = (mission['objectives'] as List?)?.length ?? 0;
+    final events = (mission['triggers'] as List?)?.length ?? 0;
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -1117,61 +1539,235 @@ class _ChapterCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(5),
         border: Border.all(color: StudioColors.border),
       ),
-      child: Row(
+      child: Column(
         children: [
-          CircleAvatar(
-            radius: 10,
-            backgroundColor: StudioColors.violetWash,
-            child: Text(
-              '${index + 1}',
-              style: const TextStyle(fontSize: 10, color: Colors.white),
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            onTap: onEdit,
+            leading: CircleAvatar(
+              radius: 13,
+              backgroundColor: StudioColors.violetWash,
+              child: Text(
+                '${index + 1}',
+                style: const TextStyle(fontSize: 12, color: Colors.white),
+              ),
             ),
+            title: Text(
+              name.replaceFirst(RegExp(r'^Mission \d+:\s*'), ''),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+            ),
+            subtitle: Text(
+              '$objectives objectives  •  $events events',
+              style: const TextStyle(fontSize: 10),
+            ),
+            trailing: const Icon(Icons.edit_outlined, color: StudioColors.teal, size: 17),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  id,
-                  style: const TextStyle(fontSize: 9.5, color: StudioColors.textMuted),
-                ),
-              ],
-            ),
-          ),
-          if (onMoveUp != null)
-            IconButton(
-              onPressed: onMoveUp,
-              icon: const Icon(Icons.arrow_upward, size: 13),
-              visualDensity: VisualDensity.compact,
-            ),
-          if (onMoveDown != null)
-            IconButton(
-              onPressed: onMoveDown,
-              icon: const Icon(Icons.arrow_downward, size: 13),
-              visualDensity: VisualDensity.compact,
-            ),
-          IconButton(
-            onPressed: onEdit,
-            icon: const Icon(Icons.edit, size: 14),
-            tooltip: 'Edit chapter in Studio',
-            color: StudioColors.teal,
-            visualDensity: VisualDensity.compact,
-          ),
-          IconButton(
-            onPressed: onRemove,
-            icon: const Icon(Icons.close, size: 14),
-            tooltip: 'Remove from campaign',
-            color: StudioColors.crimson,
-            visualDensity: VisualDensity.compact,
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Move chapter up',
+                onPressed: onMoveUp,
+                icon: const Icon(Icons.arrow_upward, size: 16),
+                visualDensity: VisualDensity.compact,
+              ),
+              IconButton(
+                tooltip: 'Move chapter down',
+                onPressed: onMoveDown,
+                icon: const Icon(Icons.arrow_downward, size: 16),
+                visualDensity: VisualDensity.compact,
+              ),
+              Text('${index + 1} / $total', style: const TextStyle(fontSize: 11)),
+              const Spacer(),
+              IconButton(
+                tooltip: 'Remove from campaign',
+                onPressed: onRemove,
+                icon: const Icon(Icons.delete_outline, size: 16),
+                color: StudioColors.crimson,
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
           ),
         ],
       ),
+    );
+  }
+}
+
+class _WorldEditor extends StatelessWidget {
+  const _WorldEditor(this.controller, this.world);
+  final StudioController controller;
+  final Map<String, dynamic> world;
+  void change(VoidCallback fn) => controller.updateMissionDraft(fn);
+  Widget point(String name, List p) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+      for (var axis = 0; axis < 2; axis++)
+        Row(
+          children: [
+            Text('${axis == 0 ? "X" : "Y"} ${(p[axis] as num).toStringAsFixed(2)}'),
+            Expanded(
+              child: Slider(
+                min: -1,
+                max: 1,
+                divisions: 200,
+                value: (p[axis] as num).toDouble(),
+                onChanged: (v) => change(() => p[axis] = v),
+              ),
+            ),
+          ],
+        ),
+    ],
+  );
+  @override
+  Widget build(BuildContext context) {
+    final bases = world['bases'] as List? ?? [];
+    final paths = world['features'] as List? ?? [];
+    final side = (world['size'] as int?) ?? 0;
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      title: const Text('Terrain & opponents'),
+      subtitle: Text(
+        '${side == 0 ? 96 : side} cells per side · ${bases.length} camps · ${paths.length} features',
+      ),
+      children: [
+        DropdownButtonFormField<int>(
+          decoration: const InputDecoration(labelText: 'Grid resolution'),
+          initialValue: side == 0 ? 96 : side,
+          items: [
+            for (final n in {96, 128, 192, 256, 320, 384, 512, if (side > 0) side})
+              DropdownMenuItem(value: n, child: Text('$n × $n')),
+          ],
+          onChanged: (v) => change(() => world['size'] = v),
+        ),
+        const Text(
+          'Set patrol points in travel order. Each camp trains from gold its prospectors deliver.',
+        ),
+        for (final b in bases)
+          ExpansionTile(
+            key: ObjectKey(b),
+            title: Text(
+              'Camp ${bases.indexOf(b) + 1} · ${b["alliance"] == 1 ? "Swarm" : "Obsidian"}',
+            ),
+            children: [
+              SwitchListTile(
+                title: const Text('Obsidian Order'),
+                value: b['alliance'] == 2,
+                onChanged: (v) => change(() => b['alliance'] = v ? 2 : 1),
+              ),
+              point('Depot', b['home']),
+              point('Gold seam', b['mine']),
+              Text('Patrol training every ${b["interval"]}s'),
+              Slider(
+                min: 12,
+                max: 120,
+                divisions: 108,
+                value: (b['interval'] as num).toDouble().clamp(12, 120),
+                onChanged: (v) => change(() => b['interval'] = v.round()),
+              ),
+              SwitchListTile(
+                title: const Text('Fund an expansion'),
+                value: b['expansion'] != null,
+                onChanged: (v) => change(() => b['expansion'] = v ? [0.4, 0.4] : null),
+              ),
+              if (b['expansion'] != null) point('Outpost', b['expansion']),
+              for (final p in b['patrol'])
+                Row(
+                  children: [
+                    Expanded(child: point('Stop ${b["patrol"].indexOf(p) + 1}', p)),
+                    IconButton(
+                      icon: const Icon(Icons.remove_circle_outline),
+                      onPressed: () => change(() => b['patrol'].remove(p)),
+                    ),
+                  ],
+                ),
+              TextButton(
+                onPressed: b['patrol'].length >= 32
+                    ? null
+                    : () => change(() => b['patrol'].add([0.0, 0.0])),
+                child: const Text('Append patrol stop'),
+              ),
+              TextButton(
+                onPressed: () => change(() => bases.remove(b)),
+                child: const Text('Remove camp'),
+              ),
+            ],
+          ),
+        TextButton.icon(
+          icon: const Icon(Icons.add),
+          label: const Text('Add enemy camp'),
+          onPressed: bases.length >= 12
+              ? null
+              : () => change(() {
+                  world['bases'] = bases;
+                  bases.add({
+                    'home': [0.65, 0.65],
+                    'mine': [0.85, 0.65],
+                    'alliance': 1,
+                    'interval': 30,
+                    'patrol': <dynamic>[
+                      [0.0, 0.0],
+                    ],
+                  });
+                }),
+        ),
+        const Text('Features apply in order. Place crossings after rivers or ridges.'),
+        for (final f in paths)
+          ExpansionTile(
+            key: ObjectKey(f),
+            title: Text('${paths.indexOf(f) + 1} · ${f["kind"]}'),
+            children: [
+              DropdownButton<String>(
+                value: f['kind'],
+                items: [
+                  for (final k in [
+                    'road',
+                    'river',
+                    'ridge',
+                    'bridge',
+                    'ford',
+                    'ramp',
+                    'forest',
+                    'ruins',
+                  ])
+                    DropdownMenuItem(value: k, child: Text(k)),
+                ],
+                onChanged: (v) => change(() => f['kind'] = v),
+              ),
+              point('Start', f['a']),
+              point('End', f['b']),
+              if (!['forest', 'ruins'].contains(f['kind'])) ...[
+                Text('Radius ${(f["width"] as num).toStringAsFixed(3)}'),
+                Slider(
+                  min: 0.003,
+                  max: 0.25,
+                  value: (f['width'] as num).toDouble(),
+                  onChanged: (v) => change(() => f['width'] = v),
+                ),
+              ],
+              TextButton(
+                onPressed: () => change(() => paths.remove(f)),
+                child: const Text('Remove feature'),
+              ),
+            ],
+          ),
+        TextButton.icon(
+          icon: const Icon(Icons.add_road),
+          label: const Text('Add terrain feature'),
+          onPressed: paths.length >= 256
+              ? null
+              : () => change(() {
+                  world['features'] = paths;
+                  paths.add({
+                    'kind': 'road',
+                    'a': [-0.4, 0.0],
+                    'b': [0.4, 0.0],
+                    'width': 0.04,
+                  });
+                }),
+        ),
+      ],
     );
   }
 }

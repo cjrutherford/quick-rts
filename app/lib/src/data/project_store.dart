@@ -173,6 +173,9 @@ class ProjectStore extends ChangeNotifier {
   /// Persist the tutorial-done flag.
   Future<void> persistTutorial() => _persistSave();
 
+  /// Persist player preferences such as army skins.
+  Future<void> persistSettings() => _persistSave();
+
   // --- player save -------------------------------------------------------
 
   /// Loads the player save once (idempotent). Never throws.

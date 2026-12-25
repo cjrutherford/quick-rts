@@ -41,12 +41,19 @@ class ProductionPanel extends StatelessWidget {
         trainers.add(building);
       }
     }
+    if (controller.isGameMode) {
+      return _GameProduction(
+        key: ValueKey(focus?.entityBits),
+        controller: controller,
+        buildings: [?focus, ...trainers, ...others],
+      );
+    }
     return ListView(
       // Bring a newly selected producer into view even after scrolling to Build.
       key: ValueKey(focus?.entityBits),
       padding: const EdgeInsets.all(10),
       children: [
-        _SupplyRow(controller: controller),
+        ProductionSupply(controller: controller),
         for (final option in controller.buildableStructures)
           if (_economyShortcut(option))
             _StructureButton(controller: controller, option: option),
@@ -93,8 +100,279 @@ class ProductionPanel extends StatelessWidget {
   }
 }
 
-class _SupplyRow extends StatelessWidget {
-  const _SupplyRow({required this.controller});
+class _GameProduction extends StatefulWidget {
+  const _GameProduction({super.key, required this.controller, required this.buildings});
+  final StudioController controller;
+  final List<BuildingState> buildings;
+
+  @override
+  State<_GameProduction> createState() => _GameProductionState();
+}
+
+class _GameProductionState extends State<_GameProduction> {
+  BigInt? active;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final buildings = widget.buildings;
+    final b =
+        buildings.where((item) => item.entityBits == active).firstOrNull ??
+        buildings.firstOrNull;
+    final options = b == null
+        ? const <ProductionOption>[]
+        : c.productionOptionsForDef(b.defId);
+    final placing = c.pendingStructure;
+    return Row(
+      children: [
+        Expanded(
+          flex: 6,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (b != null)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<BigInt>(
+                            isExpanded: true,
+                            isDense: true,
+                            value: b.entityBits,
+                            dropdownColor: StudioColors.panel,
+                            style: _S.value,
+                            iconEnabledColor: StudioColors.teal,
+                            items: [
+                              for (final (index, item) in buildings.indexed)
+                                DropdownMenuItem(
+                                  value: item.entityBits,
+                                  child: Insignia.label(
+                                    item.defId,
+                                    Text(
+                                      '${index + 1}   ${item.name}${item.queued.isEmpty ? "" : "  •  ${item.queued.length} queued"}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                            onChanged: (id) => setState(() => active = id),
+                          ),
+                        ),
+                      ),
+                      Text('${b.hp.round()}/${b.maxHp.round()}', style: _S.caption),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Demolish ${b.name}',
+                        onPressed: () => c.demolish(b),
+                        icon: const Icon(
+                          Icons.delete_outline,
+                          size: 16,
+                          color: StudioColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                Expanded(
+                  child: b == null || options.isEmpty
+                      ? Center(
+                          child: Text(
+                            b == null
+                                ? 'Build a production structure to train units.'
+                                : 'No recruitment at this structure.',
+                            style: _S.caption,
+                          ),
+                        )
+                      : _OptionGrid(options: options, producer: b, controller: c),
+                ),
+                SizedBox(
+                  height: 40,
+                  child: b != null && b.queued.isNotEmpty
+                      ? Row(
+                          children: [
+                            Tooltip(
+                              message: b.queued.map((item) => item.name).join(' → '),
+                              child: Text('×${b.queued.length}  ', style: _S.label),
+                            ),
+                            Expanded(
+                              child: _QueueRow(
+                                controller: c,
+                                building: b,
+                                item: b.queued.first,
+                              ),
+                            ),
+                          ],
+                        )
+                      : Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            options.isEmpty
+                                ? ''
+                                : c.selectedUnits.any((u) => u.id == b?.entityBits)
+                                ? 'Right-click terrain to set a rally point'
+                                : 'Queue empty  ·  Select the building on the map to set a rally point',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: _S.caption,
+                          ),
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const VerticalDivider(width: 1),
+        Expanded(
+          flex: 5,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SectionHeader('Build structures'),
+                const SizedBox(height: 6),
+                Expanded(
+                  child: _OptionGrid(options: c.buildableStructures, controller: c),
+                ),
+                Text(
+                  placing != null
+                      ? placing.defId == 'vanguard_refinery'
+                            ? 'Place on a cyan rift to extract Aether · Esc cancels'
+                            : 'Choose open ground · Esc cancels'
+                      : c.selectedUnits.any((u) => u.defId == 'vanguard_worker')
+                      ? 'Right-click gold · Repairs nearby allies automatically'
+                      : 'Aether · Build a Refinery on a cyan rift',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: _S.caption,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _OptionGrid extends StatelessWidget {
+  const _OptionGrid({required this.options, required this.controller, this.producer});
+  final List<ProductionOption> options;
+  final StudioController controller;
+  final BuildingState? producer;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final c = controller;
+      final b = producer;
+      final columns = options.length <= 4
+          ? (bounds.maxWidth >= 232 ? 2 : 1)
+          : (bounds.maxWidth / 128).floor().clamp(1, 3);
+      return GridView.count(
+        key: ValueKey(b?.entityBits),
+        padding: EdgeInsets.zero,
+        crossAxisCount: columns,
+        mainAxisExtent: b == null ? 43 : 51,
+        mainAxisSpacing: 4,
+        crossAxisSpacing: 4,
+        children: [
+          for (final o in options)
+            Builder(
+              builder: (_) {
+                final active = b == null && c.pendingStructure?.defId == o.defId;
+                final funds =
+                    c.playerGold >= o.costGold && c.playerAether >= o.costAether;
+                final supply =
+                    b == null || o.supply <= c.supply.remaining || o.supply == 0;
+                final enabled = b == null || (funds && supply);
+                final action = b?.defId == 'vanguard_lab' ? 'Research' : 'Train';
+                final name = o.defId == 'vanguard_refinery'
+                    ? 'Refinery · Aether'
+                    : o.name.replaceFirst('Vanguard ', '');
+                final cost =
+                    '${o.costGold}g${o.costAether > 0 ? "  ·  ${o.costAether}a" : ""}${o.supply > 0 ? "  ·  ${b == null ? "+" : ""}${o.supply} supply" : ""}';
+                return Tooltip(
+                  message:
+                      '${b == null ? "Build" : action} $name  ·  $cost  ·  ${o.buildTime.round()}s${!funds
+                          ? "  ·  Insufficient resources"
+                          : !supply
+                          ? "  ·  Supply cap"
+                          : ""}',
+                  child: Material(
+                    color: active ? StudioColors.violetWash : StudioColors.surface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(5),
+                      side: BorderSide(
+                        color: active ? StudioColors.teal : StudioColors.border,
+                      ),
+                    ),
+                    child: InkWell(
+                      onTap: !enabled
+                          ? null
+                          : () {
+                              if (b != null) {
+                                c.queueUnit(b, o);
+                              } else if (active) {
+                                c.cancelPlacingStructure();
+                              } else {
+                                c.beginPlacingStructure(o);
+                              }
+                            },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Insignia.label(
+                            o.defId,
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  b == null ? name : '$action $name',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: enabled
+                                        ? Colors.white
+                                        : StudioColors.textMuted,
+                                  ),
+                                ),
+                                Text(
+                                  cost,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: funds && supply
+                                        ? StudioColors.teal
+                                        : StudioColors.amber,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            enabled: enabled,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      );
+    },
+  );
+}
+
+class ProductionSupply extends StatelessWidget {
+  const ProductionSupply({required this.controller, super.key});
 
   final StudioController controller;
 

@@ -1,9 +1,11 @@
 {
   "format": "RTSMISSION1",
+  "field_scale": 2.2,
   "id": "mission_4_obsidian_spire",
   "name": "Mission 4: Obsidian Spire",
-  "summary": "Act I · Basalt Wastes — Cross the amethyst chasm moat and dismantle the awakened Obsidian Spire.",
-  "briefing": "CHAPTER 4 — AMETHYST BASALT WASTES\n\nTelemetry from Redrock Canyon traced the Obsidian signal straight into the volcanic Basalt Wastes. Towering atop a stepped northeast plateau, an ancient Obsidian Spire is pulsing with Aether resonance, waking dormant sentinels across the province.\n\nA crescent moat of glowing arcane chasm-water shields the Spire, leaving only a central basalt bridge open. Seize the staging plateau, build up your strike force, and shatter the Spire.",
+  "summary": "Act I · Basalt Wastes — Cut the twin generators and breach the Guardian’s archive.",
+  "briefing": "Kael calls the Spire a warning bell. Every time it rings, another Swarm pack crosses our border. Lyric has found a single bridge over the moat.\n\nStage at the plateau and invest 400 gold. Follow the shield cables west, then south. Each active generator sends guards. Keep three troops on its controls to shut it down.\n\nThe second shutdown releases the Guardian. Defeat it and seize the Spire archive. The northern listening post can give you sight and a defensive tower.",
+  "debriefing": "The bell falls silent. For six seconds there is peace. Then every relay on the frontier begins to ring at once.",
   "player": {
     "gold": 600,
     "aether": 250
@@ -12,32 +14,157 @@
     "theme": "obsidian",
     "obstacles": [],
     "elevation_paint": [
-      { "x": 0.62, "y": 0.62, "radius": 0.46, "amount": 1.65 },
-      { "x": 0.05, "y": 0.05, "radius": 0.28, "amount": 0.80 },
-      { "x": -0.68, "y": 0.62, "radius": 0.32, "amount": 1.35 },
-      { "x": 0.64, "y": -0.64, "radius": 0.32, "amount": 1.30 }
+      {
+        "x": 0.62,
+        "y": 0.62,
+        "radius": 0.46,
+        "amount": 1.65
+      },
+      {
+        "x": 0.05,
+        "y": 0.05,
+        "radius": 0.28,
+        "amount": 0.8
+      },
+      {
+        "x": -0.68,
+        "y": 0.62,
+        "radius": 0.32,
+        "amount": 1.35
+      },
+      {
+        "x": 0.64,
+        "y": -0.64,
+        "radius": 0.32,
+        "amount": 1.3
+      }
     ],
     "water_paint": [
-      { "x": -0.05, "y": 0.62, "radius": 0.18, "amount": 1.0 },
-      { "x": 0.14, "y": 0.44, "radius": 0.15, "amount": 1.0 },
-      { "x": 0.44, "y": 0.14, "radius": 0.15, "amount": 1.0 },
-      { "x": 0.62, "y": -0.05, "radius": 0.18, "amount": 1.0 }
+      {
+        "x": -0.05,
+        "y": 0.62,
+        "radius": 0.18,
+        "amount": 1.0
+      },
+      {
+        "x": 0.14,
+        "y": 0.44,
+        "radius": 0.15,
+        "amount": 1.0
+      },
+      {
+        "x": 0.44,
+        "y": 0.14,
+        "radius": 0.15,
+        "amount": 1.0
+      },
+      {
+        "x": 0.62,
+        "y": -0.05,
+        "radius": 0.18,
+        "amount": 1.0
+      }
     ]
   },
   "spawns": [
-    { "def_id": "vanguard_headquarters", "x": -0.74, "y": -0.58 },
-    { "def_id": "vanguard_barracks", "x": -0.76, "y": -0.28 },
-    { "def_id": "vanguard_refinery", "x": -0.44, "y": -0.80 },
-    { "def_id": "vanguard_commander", "x": -0.56, "y": -0.48 },
-    { "def_id": "vanguard_infantry", "x": -0.44, "y": -0.40, "count": 5, "spread": 0.09 },
-    { "def_id": "vanguard_worker", "x": -0.60, "y": -0.72, "count": 2, "spread": 0.07 },
-    { "def_id": "obsidian_tower", "x": 0.72, "y": 0.70, "count": 2, "spread": 0.16 },
-    { "def_id": "obsidian_sentinel", "x": 0.56, "y": 0.48, "count": 4, "spread": 0.11 }
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.74,
+      "y": -0.58
+    },
+    {
+      "def_id": "vanguard_barracks",
+      "x": -0.76,
+      "y": -0.28
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.44,
+      "y": -0.8
+    },
+    {
+      "def_id": "vanguard_commander",
+      "x": -0.56,
+      "y": -0.48
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.44,
+      "y": -0.4,
+      "count": 5,
+      "spread": 0.09
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.6,
+      "y": -0.72,
+      "count": 2,
+      "spread": 0.07
+    },
+    {
+      "def_id": "obsidian_tower",
+      "x": 0.72,
+      "y": 0.7,
+      "count": 2,
+      "spread": 0.16
+    },
+    {
+      "def_id": "obsidian_sentinel",
+      "x": 0.56,
+      "y": 0.48,
+      "count": 4,
+      "spread": 0.11
+    },
+    {
+      "def_id": "vanguard_paladin",
+      "x": -0.46,
+      "y": -0.45,
+      "count": 2,
+      "spread": 0.09
+    },
+    {
+      "def_id": "vanguard_tower",
+      "x": -0.49,
+      "y": -0.28
+    }
   ],
   "resources": [
-    { "def_id": "gold_mine", "x": -0.30, "y": -0.18, "amount": 1400 },
-    { "def_id": "gold_mine", "x": 0.15, "y": -0.55, "amount": 1200 },
-    { "def_id": "aether_rift", "x": -0.78, "y": -0.82, "amount": 400 }
+    {
+      "def_id": "gold_mine",
+      "x": -0.3,
+      "y": -0.69,
+      "amount": 24000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.15,
+      "y": -0.55,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.78,
+      "y": -0.82,
+      "amount": 4800
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.5,
+      "y": 0.81,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.81,
+      "y": 0.25,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": 0.4,
+      "y": -0.72,
+      "amount": 4800
+    }
   ],
   "objectives": [
     {
@@ -46,7 +173,8 @@
       "x": 0.05,
       "y": 0.05,
       "required": 3,
-      "capture_seconds": 10.0
+      "capture_seconds": 10.0,
+      "landmark": "outpost"
     },
     {
       "type": "spend",
@@ -54,9 +182,80 @@
       "gold": 400
     },
     {
-      "type": "eliminate",
-      "label": "Destroy the Obsidian Guardian",
-      "alliances": [2]
+      "type": "reach",
+      "label": "Defeat the freed Guardian",
+      "after": "Drain the south generator",
+      "x": 0.66,
+      "y": -0.54,
+      "required": 1,
+      "operation": {
+        "destroy": "obsidian_colossus"
+      }
+    },
+    {
+      "type": "reach",
+      "label": "Drain the west generator",
+      "x": -0.68,
+      "y": 0.54,
+      "required": 3,
+      "capture_seconds": 92,
+      "after": "Seize the Plateau Staging Point",
+      "operation": {
+        "raid": "obsidian_sentinel",
+        "interval": 36,
+        "gold": 300,
+        "squad": "vanguard_tank",
+        "count": 3
+      },
+      "landmark": "generator"
+    },
+    {
+      "type": "reach",
+      "label": "Drain the south generator",
+      "x": 0.66,
+      "y": -0.54,
+      "required": 3,
+      "capture_seconds": 88,
+      "after": "Drain the west generator",
+      "operation": {
+        "raid": "obsidian_warden",
+        "interval": 60,
+        "squad": "obsidian_colossus",
+        "count": 1,
+        "radio": "[Archon Kael] You have freed my Guardian. Please remain where it can see you."
+      },
+      "landmark": "generator"
+    },
+    {
+      "type": "reach",
+      "label": "Take the Spire archive",
+      "x": 0.59,
+      "y": 0.57,
+      "required": 4,
+      "capture_seconds": 86,
+      "after": "Drain the south generator",
+      "operation": {
+        "raid": "obsidian_sentinel",
+        "interval": 32
+      },
+      "landmark": "archive"
+    },
+    {
+      "type": "reach",
+      "label": "Optional · Reclaim listening post",
+      "x": 0.25,
+      "y": 0.8,
+      "required": 2,
+      "capture_seconds": 12,
+      "operation": {
+        "optional": true,
+        "gold": 200,
+        "award": "signals",
+        "squad": "vanguard_tower",
+        "count": 1,
+        "radio": "[Scout Lyric] They were broadcasting our position. Now they are broadcasting a recipe for soup."
+      },
+      "landmark": "receiver"
     }
   ],
   "triggers": [
@@ -76,13 +275,323 @@
       "label": "Spire garrison",
       "wave": {
         "spawns": [
-          { "def_id": "obsidian_sentinel", "x": 0.22, "y": 0.12, "count": 3, "spread": 0.13 },
-          { "def_id": "obsidian_warden", "x": 0.42, "y": 0.32 }
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.22,
+            "y": 0.12,
+            "count": 3,
+            "spread": 0.13
+          },
+          {
+            "def_id": "obsidian_warden",
+            "x": 0.42,
+            "y": 0.32
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 130,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.64,
+            "y": -0.7,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 206,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_warden",
+            "x": 0.39,
+            "y": 0.7,
+            "count": 3,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 265,
+      "label": "",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.76,
+            "y": 0.58,
+            "count": 5,
+            "spread": 0.11
+          }
         ]
       }
     }
   ],
   "requires": [
     "mission_3_hold_the_line"
-  ]
+  ],
+  "world": {
+    "recon": "The Guardian is sealed beside the southern generator. Expect it to wake when the grid goes down. A lab can upgrade every squad, including future recruits.",
+    "size": 256,
+    "features": [
+      {
+        "kind": "ridge",
+        "a": [
+          -0.35,
+          0.95
+        ],
+        "b": [
+          -0.26,
+          0.48
+        ],
+        "width": 0.041
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.5,
+          -0.24
+        ],
+        "b": [
+          0.93,
+          -0.33
+        ],
+        "width": 0.041
+      },
+      {
+        "kind": "ramp",
+        "a": [
+          0.65,
+          -0.45
+        ],
+        "b": [
+          0.65,
+          -0.14
+        ],
+        "width": 0.088
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.74,
+          -0.58
+        ],
+        "b": [
+          0.05,
+          0.05
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.05,
+          0.05
+        ],
+        "b": [
+          -0.68,
+          0.54
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.68,
+          0.54
+        ],
+        "b": [
+          -0.64,
+          0.9
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.64,
+          0.9
+        ],
+        "b": [
+          0.25,
+          0.8
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.25,
+          0.8
+        ],
+        "b": [
+          0.59,
+          0.57
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.59,
+          0.57
+        ],
+        "b": [
+          0.84,
+          0.79
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.74,
+          -0.58
+        ],
+        "b": [
+          0.66,
+          -0.54
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.66,
+          -0.54
+        ],
+        "b": [
+          0.92,
+          -0.12
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.92,
+          -0.12
+        ],
+        "b": [
+          0.93,
+          0.39
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.93,
+          0.39
+        ],
+        "b": [
+          0.59,
+          0.57
+        ],
+        "width": 0.028
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.74,
+          -0.16
+        ],
+        "b": [
+          -0.57,
+          0.1
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ruins",
+        "a": [
+          0.19,
+          -0.16
+        ],
+        "b": [
+          0.32,
+          -0.3
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ramp",
+        "a": [
+          -0.45,
+          0.68
+        ],
+        "b": [
+          -0.19,
+          0.7
+        ],
+        "width": 0.073
+      }
+    ],
+    "bases": [
+      {
+        "alliance": 2,
+        "home": [
+          0.84,
+          0.79
+        ],
+        "mine": [
+          0.85,
+          0.58
+        ],
+        "patrol": [
+          [
+            0.25,
+            0.8
+          ],
+          [
+            0.05,
+            0.05
+          ],
+          [
+            -0.51,
+            -0.33
+          ],
+          [
+            0.67,
+            0.63
+          ]
+        ],
+        "interval": 34,
+        "expansion": [
+          -0.57,
+          0.39
+        ]
+      }
+    ],
+    "stakes": {
+      "Seize the Plateau Staging Point": "Our guns need level ground before they can cover the climb.",
+      "Field heavy strike forces (400 gold)": "Light rifles barely scratch the Spire guard. Bring up the heavy weapons.",
+      "Defeat the freed Guardian": "The generators were its chains. Keep it away from the archive team.",
+      "Drain the west generator": "The west coil feeds the shields that turned back our first assault.",
+      "Drain the south generator": "The south coil locks the archive. Something behind that door is breathing.",
+      "Take the Spire archive": "Someone gave the enemy our evacuation routes. Find the original orders.",
+      "Optional · Reclaim listening post": "The listening crew can warn us if the enemy changes frequency."
+    },
+    "reactions": {
+      "Seize the Plateau Staging Point": "[Chief Rowan] Guns are level. I could balance a cup of tea on this plateau.",
+      "Field heavy strike forces (400 gold)": "[Chief Rowan] Heavy weapons on the line. Now we are having a conversation.",
+      "Defeat the freed Guardian": "[Scout Lyric] It is down. It did not look angry, at the end. It looked tired.",
+      "Drain the west generator": "[Chief Rowan] West coil is dead. Their shields just dropped by half.",
+      "Drain the south generator": "[Scout Lyric] South coil is out. The archive door unlocked, and something behind it stood up.",
+      "Take the Spire archive": "[Commander Vance] These orders carry our own seal. Someone at home drew the enemy a map.",
+      "Optional · Reclaim listening post": "[Scout Lyric] Listening post is ours. They were still transmitting to an empty room."
+    }
+  }
 }

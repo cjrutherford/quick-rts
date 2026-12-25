@@ -43,6 +43,11 @@ pub const CAMPAIGN_FORMAT: &str = "RTSCAMP1";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MissionFile {
+    /// Linear battlefield size relative to the original normalized map.
+    #[serde(default = "default_field_scale")]
+    pub field_scale: f32,
+    #[serde(default)]
+    pub world: crate::world::WorldPlan,
     pub format: String,
     pub id: String,
     pub name: String,
@@ -50,6 +55,8 @@ pub struct MissionFile {
     /// Shown on the briefing screen. Plain text; no markup.
     #[serde(default)]
     pub briefing: String,
+    #[serde(default)]
+    pub debriefing: String,
     /// One line shown under the name.
     #[serde(default)]
     pub summary: String,
@@ -167,8 +174,36 @@ pub struct ResourcePlacement {
     pub amount: u32,
 }
 
+pub fn default_field_scale() -> f32 {
+    1.0
+}
+
 fn default_mine() -> u32 {
     1000
+}
+
+/// Effects attached to a location. Rewards fire on the first successful capture.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Operation {
+    pub optional: bool,
+    pub worker: bool,
+    pub destroy: String,
+    pub gold: u32,
+    pub squad: String,
+    pub count: u32,
+    pub raid: String,
+    pub interval: u32,
+    pub passage: bool,
+    pub evacuation: Option<[f32; 2]>,
+    pub radio: String,
+    pub award: String,
+    pub veteran: String,
+    pub veteran_unit: String,
+    pub veteran_radio: String,
+    /// Applied only to the running copy by the player profile.
+    #[serde(skip_serializing)]
+    pub veteran_present: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -183,6 +218,8 @@ pub enum Objective {
     /// Keep a fixed number of living mobile allies inside the rectangle.
     HoldZone {
         label: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        landmark: String,
         zone: Zone,
         #[serde(default = "one_u32")]
         required: u32,
@@ -205,6 +242,12 @@ pub enum Objective {
     /// Get a unit to a point.
     Reach {
         label: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        landmark: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        operation: Option<Box<Operation>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
         x: f32,
         y: f32,
         #[serde(default = "one_u32")]
@@ -221,6 +264,8 @@ pub enum Objective {
     /// the far end with `required` escorts alongside.
     Escort {
         label: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        landmark: String,
         x: f32,
         y: f32,
         /// Allied unit type that counts as the escort.
@@ -284,6 +329,32 @@ fn advance_clock(
 }
 
 impl Objective {
+    pub fn landmark(&self) -> Option<(&str, f32, f32)> {
+        match self {
+            Self::Reach { landmark, x, y, .. } | Self::Escort { landmark, x, y, .. } => {
+                Some((landmark.as_str(), *x, *y))
+            }
+            Self::HoldZone { landmark, zone, .. } => Some((
+                landmark.as_str(),
+                (zone.x0 + zone.x1) * 0.5,
+                (zone.y0 + zone.y1) * 0.5,
+            )),
+            _ => None,
+        }
+        .filter(|(kind, _, _)| !kind.is_empty())
+    }
+
+    pub fn operation(&self) -> Option<&Operation> {
+        match self {
+            Self::Reach { operation, .. } => operation.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn optional(&self) -> bool {
+        self.operation().is_some_and(|op| op.optional)
+    }
+
     /// How long this objective's point must be held once its requirement is met,
     /// if it is a hold rather than an arrival.
     pub fn capture_seconds(&self) -> Option<f32> {
@@ -295,6 +366,13 @@ impl Objective {
             | Objective::Reach {
                 capture_seconds, ..
             } => *capture_seconds,
+            _ => None,
+        }
+    }
+
+    fn prerequisite(&self) -> Option<&str> {
+        match self {
+            Objective::Reach { after, .. } | Objective::Survive { after, .. } => after.as_deref(),
             _ => None,
         }
     }
@@ -405,12 +483,18 @@ fn default_campaign_version() -> String {
 /// complete `RTSMISSION1` document.
 #[derive(Debug, Clone, Deserialize)]
 pub struct MissionExportMeta {
+    #[serde(default = "default_field_scale")]
+    pub field_scale: f32,
+    #[serde(default)]
+    pub world: crate::world::WorldPlan,
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub summary: String,
     #[serde(default)]
     pub briefing: String,
+    #[serde(default)]
+    pub debriefing: String,
     #[serde(default)]
     pub objectives: Vec<Objective>,
     #[serde(default)]
@@ -687,7 +771,7 @@ impl MissionCatalogue {
             None => serde_json::json!({
                 "custom": false,
                 "id": "vanguard_chronicles",
-                "title": "Vanguard Chronicles (Built-in)",
+                "title": "Vanguard Chronicles • Six Notes",
                 "author": "Quick-RTS",
                 "version": "0.1.0",
                 "description": "Ten-mission showcase campaign featuring the Iron Vanguard, Crimson Swarm, and Obsidian Order.",
@@ -791,9 +875,89 @@ pub fn validate_mission_str(json: &str) -> anyhow::Result<MissionFile> {
     Ok(file)
 }
 
+/// Minimum timed portion of the mission. Parallel objectives overlap, while
+/// a gated capture adds its full duration after its prerequisite.
+pub fn objective_seconds(mission: &MissionFile) -> f32 {
+    mission
+        .objectives
+        .iter()
+        .filter(|objective| !objective.optional())
+        .map(|objective| {
+            let mut total = 0.0;
+            let mut current = objective;
+            for _ in 0..mission.objectives.len() {
+                total += current
+                    .duration_seconds()
+                    .or_else(|| current.capture_seconds())
+                    .unwrap_or(0.0);
+                let Some(dep) = current.prerequisite() else {
+                    break;
+                };
+                let Some(next) = mission
+                    .objectives
+                    .iter()
+                    .find(|o| objective_label(o) == dep)
+                else {
+                    break;
+                };
+                current = next;
+            }
+            total
+        })
+        .fold(0.0, f32::max)
+}
+
 /// Content-level checks that a human author gets for free at load time rather
 /// than as a silent no-op in play.
 pub fn validate(file: &MissionFile) -> anyhow::Result<()> {
+    anyhow::ensure!(file.world.valid(), "Invalid world plan");
+    anyhow::ensure!(
+        (1.0..=6.0).contains(&file.field_scale),
+        "Battlefield scale must be between 1 and 6"
+    );
+    anyhow::ensure!(
+        file.objectives.is_empty() || file.objectives.iter().any(|o| !o.optional()),
+        "A mission needs a required objective"
+    );
+    for objective in &file.objectives {
+        if let Some(op) = objective.operation() {
+            anyhow::ensure!(
+                op.count <= 24 && (op.raid.is_empty() || (10..=900).contains(&op.interval)),
+                "Invalid squad size or raid interval"
+            );
+            if let Some(destination) = op.evacuation {
+                anyhow::ensure!(
+                    destination.iter().all(|v| (-1.0..=1.0).contains(v)),
+                    "Evacuation destination is off the map"
+                );
+            }
+            for id in [&op.squad, &op.raid, &op.destroy, &op.veteran_unit] {
+                anyhow::ensure!(
+                    id.is_empty() || crate::content::content().get(id).is_some(),
+                    "Unknown operation unit {id}"
+                );
+            }
+            anyhow::ensure!(
+                op.veteran.is_empty() == op.veteran_unit.is_empty(),
+                "Veteran flag and unit must be set together"
+            );
+        }
+        let mut current = objective;
+        for depth in 0..=file.objectives.len() {
+            let Some(dep) = current.prerequisite() else {
+                break;
+            };
+            anyhow::ensure!(
+                depth < file.objectives.len(),
+                "Circular objective dependency"
+            );
+            current = file
+                .objectives
+                .iter()
+                .find(|o| objective_label(o) == dep)
+                .ok_or_else(|| anyhow::anyhow!("Missing objective prerequisite: {dep}"))?;
+        }
+    }
     let table = crate::content::content();
 
     for s in file
@@ -892,7 +1056,7 @@ pub struct ObjectiveProgress {
 /// 3 cells is roughly one structure's footprint, which is the smallest window
 /// that still forgives a unit pathing up to the edge of a marker rather than
 /// needing pixel-perfect arrival.
-const MARKER_RADIUS_CELLS: f32 = 3.0;
+const MARKER_RADIUS_CELLS: f32 = 4.5;
 
 /// [MARKER_RADIUS_CELLS] expressed in world units for the current grid.
 fn marker_radius_world() -> f32 {
@@ -914,6 +1078,9 @@ fn is_recruitable(def_id: &str) -> bool {
     crate::content::content().is_recruitable(def_id)
 }
 
+/// Civilian traffic uses the hauler model without joining the escort objective.
+pub struct EvacuationTruck;
+
 /// Marks the unit under escort.
 ///
 /// It carries its own behaviour: it walks toward the nearest ally and never
@@ -932,10 +1099,11 @@ pub struct Escorted {
 #[derive(Debug, Clone, Default)]
 pub struct MissionRuntime {
     pub convoy_lost: bool,
+    next_raid: Vec<Option<u64>>,
     pub mission_id: String,
     /// Snapshot of the loaded mission document so ad-hoc playtested missions
     /// evaluate triggers and objectives identically to catalogue missions.
-    pub active_file: Option<MissionFile>,
+    pub active_file: Option<std::sync::Arc<MissionFile>>,
     /// Indices into `triggers` that have already fired, so a trigger cannot
     /// double-spawn when several ticks pass the same instant.
     pub fired: BTreeSet<usize>,
@@ -989,21 +1157,48 @@ impl GameState {
     /// Used both by the campaign catalogue and by the Studio's instant
     /// Playtest button so authored missions run through the exact same loader.
     pub fn load_mission_file(&mut self, mission: &MissionFile) -> Result<(), String> {
+        if !(1.0..=6.0).contains(&mission.field_scale) {
+            return Err("invalid battlefield scale".into());
+        }
+        if !mission.world.valid() {
+            return Err("invalid world layout".into());
+        }
+        let mut normalized = mission.clone();
+        let n = mission.world.size.clamp(96, 512);
+        fn resample<T: Copy>(v: &mut Vec<T>, n: usize) -> Result<(), String> {
+            if v.is_empty() || v.len() == n * n {
+                return Ok(());
+            }
+            let l = (v.len() as f64).sqrt() as usize;
+            if l * l != v.len() {
+                return Err("invalid layer dimensions".into());
+            }
+            *v = (0..n * n)
+                .map(|i| v[(i / n * l / n) * l + i % n * l / n])
+                .collect();
+            Ok(())
+        }
+        resample(&mut normalized.terrain.obstacles, n)?;
+        resample(&mut normalized.terrain.elevation_grid, n)?;
+        resample(&mut normalized.terrain.water_grid, n)?;
+        let mission = &normalized;
         self.clear_units();
-        self.map.elevation = [[0.0; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
-        self.map.grid = [[true; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
-        self.map.water = [[false; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
+        self.resize_map(mission.world.size.clamp(96, 512));
+        self.field_scale = mission.field_scale;
+        self.map.elevation = vec![vec![0.0; self.map.size()]; self.map.size()];
+        self.map.grid = vec![vec![true; self.map.size()]; self.map.size()];
+        self.map.water = vec![vec![false; self.map.size()]; self.map.size()];
         self.map.theme = mission.terrain.theme;
         // Occupancy belongs to entities, and the entities were just despawned.
         // Leaving it set would seal cells closed with nothing there to unseal
         // them, and the mission would load with phantom walls.
-        self.map.occupied = [[false; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
+        self.map.occupied = vec![vec![false; self.map.size()]; self.map.size()];
 
         if !mission.terrain.elevation_grid.is_empty() {
             for (idx, val) in mission.terrain.elevation_grid.iter().enumerate() {
-                if idx < crate::game::MAP_SIZE * crate::game::MAP_SIZE {
-                    let x = idx % crate::game::MAP_SIZE;
-                    let y = idx / crate::game::MAP_SIZE;
+                if idx < self.map.size() * self.map.size() {
+                    let x = idx % self.map.size();
+                    let y = idx / self.map.size();
                     self.map.elevation[x][y] = *val;
                 }
             }
@@ -1014,9 +1209,9 @@ impl GameState {
         }
         if !mission.terrain.water_grid.is_empty() {
             for (idx, is_water) in mission.terrain.water_grid.iter().enumerate() {
-                if idx < crate::game::MAP_SIZE * crate::game::MAP_SIZE {
-                    let x = idx % crate::game::MAP_SIZE;
-                    let y = idx / crate::game::MAP_SIZE;
+                if idx < self.map.size() * self.map.size() {
+                    let x = idx % self.map.size();
+                    let y = idx / self.map.size();
                     self.map.water[x][y] = *is_water;
                 }
             }
@@ -1029,9 +1224,9 @@ impl GameState {
         }
         // Row-major, matching map_grid_row_major and the Dart MapGrid.
         for (idx, blocked) in mission.terrain.obstacles.iter().enumerate() {
-            if *blocked && idx < crate::game::MAP_SIZE * crate::game::MAP_SIZE {
-                let x = idx % crate::game::MAP_SIZE;
-                let y = idx / crate::game::MAP_SIZE;
+            if *blocked && idx < self.map.size() * self.map.size() {
+                let x = idx % self.map.size();
+                let y = idx / self.map.size();
                 self.map.grid[x][y] = false;
             }
         }
@@ -1053,6 +1248,43 @@ impl GameState {
             self.spawn_escort(escort)?;
         }
 
+        self.install_world(&mission.world);
+        // Bosses already exist on the map. The generator opens their seal.
+        for o in &mission.objectives {
+            if let Objective::Reach { x, y, .. } = o
+                && let Some(op) = o.operation()
+                && !op.squad.is_empty()
+                && mission
+                    .objectives
+                    .iter()
+                    .any(|target| target.operation().is_some_and(|t| t.destroy == op.squad))
+                && crate::content::content()
+                    .get(&op.squad)
+                    .is_some_and(|d| matches!(d.faction.alliance(), 1 | 2))
+            {
+                let spawn = Spawn {
+                    def_id: op.squad.clone(),
+                    x: *x,
+                    y: *y,
+                    count: op.count.clamp(1, 24),
+                    spread: 0.065,
+                    alliance: None,
+                };
+                for e in self.place_spawn(&spawn)? {
+                    let _ = self.world.insert(
+                        e,
+                        (
+                            crate::world::Generated,
+                            crate::world::Dormant {
+                                position: glam::Vec3::new(*x, *y, 0.),
+                            },
+                        ),
+                    );
+                    self.world.get::<&mut CombatStats>(e).unwrap().alliance = 3;
+                    self.world.get::<&mut Unit>(e).unwrap().speed = 0.;
+                }
+            }
+        }
         let progress = mission
             .objectives
             .iter()
@@ -1067,7 +1299,8 @@ impl GameState {
         self.mission = Some(crate::missions::MissionRuntime {
             mission_id: mission.id.clone(),
             convoy_lost: false,
-            active_file: Some(mission.clone()),
+            next_raid: vec![None; mission.objectives.len()],
+            active_file: Some(std::sync::Arc::new(mission.clone())),
             capture_started: vec![None; mission.objectives.len()],
             fired: BTreeSet::new(),
             progress,
@@ -1081,7 +1314,7 @@ impl GameState {
         self.invalidate_flow_fields();
         self.evaluate_objectives();
         if self.fog_of_war_enabled {
-            self.visibility = [[0; crate::game::MAP_SIZE]; crate::game::MAP_SIZE];
+            self.visibility = vec![vec![0; self.map.size()]; self.map.size()];
             self.recompute_visibility();
         }
         Ok(())
@@ -1103,6 +1336,9 @@ impl GameState {
             .query::<(&Unit, &crate::game::DefinitionRef)>()
             .iter()
         {
+            if self.world.get::<&crate::world::Generated>(id).is_ok() {
+                continue;
+            }
             if let Ok(res) = self.world.get::<&crate::game::ResourceNode>(id) {
                 resources.push(ResourcePlacement {
                     def_id: def_ref.0.to_string(),
@@ -1136,10 +1372,13 @@ impl GameState {
         };
 
         MissionFile {
+            field_scale: meta.field_scale,
+            world: meta.world,
             format: MISSION_FORMAT.to_string(),
             id: meta.id,
             name: meta.name,
             briefing: meta.briefing,
+            debriefing: meta.debriefing,
             summary: meta.summary,
             player: PlayerResources {
                 gold: self.player_gold,
@@ -1169,11 +1408,11 @@ impl GameState {
         let Some(rt) = self.mission.as_ref() else {
             return "[]".to_string();
         };
-        let Some(mission) = rt
-            .active_file
-            .clone()
-            .or_else(|| crate::missions::catalogue().get(&rt.mission_id))
-        else {
+        let Some(mission) = rt.active_file.clone().or_else(|| {
+            crate::missions::catalogue()
+                .get(&rt.mission_id)
+                .map(std::sync::Arc::new)
+        }) else {
             return "[]".to_string();
         };
         let mut out = Vec::new();
@@ -1192,6 +1431,7 @@ impl GameState {
                 Objective::Reach { label, x, y, .. } => {
                     out.push(serde_json::json!({
                         "kind": "reach",
+                        "optional": o.optional(),
                         "label": label,
                         "x": x,
                         "y": y,
@@ -1319,11 +1559,11 @@ impl GameState {
         let Some(rt) = self.mission.as_ref() else {
             return;
         };
-        let Some(mission) = rt
-            .active_file
-            .clone()
-            .or_else(|| crate::missions::catalogue().get(&rt.mission_id))
-        else {
+        let Some(mission) = rt.active_file.clone().or_else(|| {
+            crate::missions::catalogue()
+                .get(&rt.mission_id)
+                .map(std::sync::Arc::new)
+        }) else {
             return;
         };
 
@@ -1349,7 +1589,12 @@ impl GameState {
             };
             match trigger {
                 crate::missions::Trigger::SpawnWave { wave, label, .. } => {
+                    let mut queued = false;
                     for spawn in &wave.spawns {
+                        if self.requisition(spawn, if queued { "" } else { &label }) {
+                            queued = true;
+                            continue;
+                        }
                         // A wave that cannot place is a content bug, but it must
                         // not take the simulation down mid-mission.
                         if let Ok(entities) = self.place_spawn(spawn) {
@@ -1366,7 +1611,8 @@ impl GameState {
                             self.record_alert(glam::Vec3::new(spawn.x, spawn.y, 0.0));
                         }
                     }
-                    if !label.is_empty()
+                    if !queued
+                        && !label.is_empty()
                         && let Some(rt) = self.mission.as_mut()
                     {
                         rt.last_message = Some(label);
@@ -1392,11 +1638,11 @@ impl GameState {
         let Some(rt) = self.mission.as_ref() else {
             return;
         };
-        let Some(mission) = rt
-            .active_file
-            .clone()
-            .or_else(|| crate::missions::catalogue().get(&rt.mission_id))
-        else {
+        let Some(mission) = rt.active_file.clone().or_else(|| {
+            crate::missions::catalogue()
+                .get(&rt.mission_id)
+                .map(std::sync::Arc::new)
+        }) else {
             return;
         };
 
@@ -1408,6 +1654,7 @@ impl GameState {
             // A temporary lull between waves cannot permanently clear a faction.
             if let Objective::Eliminate { alliances, .. } = objective
                 && update.complete
+                && !self.theater.managed
                 && mission.triggers.iter().enumerate().any(|(index, trigger)| {
                     let Trigger::SpawnWave { wave, .. } = trigger else {
                         return false;
@@ -1432,6 +1679,76 @@ impl GameState {
             updates.push(update);
         }
 
+        let mut truck_lost = false;
+        for (i, o) in mission.objectives.iter().enumerate() {
+            if let Objective::Reach { landmark, x, y, .. } = o
+                && landmark == "truck"
+                && updates[i].detail != "waiting"
+                && !self.mission.as_ref().unwrap().progress[i].complete
+            {
+                let pos = glam::Vec3::new(
+                    x + (0.095
+                        - 0.275
+                            * self.mission.as_ref().unwrap().progress[i]
+                                .fraction
+                                .unwrap_or_default())
+                        / self.field_scale,
+                    y + 0.057 / self.field_scale,
+                    0.,
+                );
+                let e = if let Some(e) = self.theater.truck {
+                    e
+                } else {
+                    let e = self.spawn_definition("vanguard_supply_truck", pos.x, pos.y, None);
+                    self.theater.truck = Some(e);
+                    let _ = self
+                        .world
+                        .insert(e, (crate::world::Generated, crate::game::FreeUnit));
+                    e
+                };
+                if let Ok(mut u) = self.world.get::<&mut Unit>(e) {
+                    if u.position != pos {
+                        u.moved_at = self.tick_count;
+                        u.stride_distance += u.position.distance(pos);
+                    }
+                    u.position = pos;
+                    u.facing = std::f32::consts::PI;
+                }
+                if let Ok(s) = self.world.get::<&CombatStats>(e) {
+                    truck_lost = s.hp <= 0.;
+                    let blocked =
+                        self.world
+                            .query::<(&Unit, &CombatStats)>()
+                            .iter()
+                            .any(|(_, (u, t))| {
+                                matches!(t.alliance, 1 | 2)
+                                    && t.hp > 0.
+                                    && u.position.distance(pos) < 0.13 / self.field_scale
+                            });
+                    updates[i].complete &= !blocked;
+                    updates[i].detail = format!(
+                        "Truck {:.0}/{:.0} HP · {}",
+                        s.hp.max(0.),
+                        s.max_hp,
+                        if blocked {
+                            "Ambushed"
+                        } else if s.hp < s.max_hp * 0.4 {
+                            "Send a gatherer"
+                        } else if updates[i].complete {
+                            "Rolling"
+                        } else {
+                            "Needs cover"
+                        }
+                    );
+                } else {
+                    truck_lost = true;
+                }
+                if truck_lost {
+                    updates[i].complete = false;
+                    updates[i].detail = "Convoy destroyed".into()
+                }
+            }
+        }
         // Two kinds of clock, both driven from the same per-objective start time
         // so neither can measure from the wrong origin.
         //
@@ -1466,12 +1783,27 @@ impl GameState {
                     continue;
                 }
 
+                if updates[i].detail == "waiting" {
+                    continue;
+                }
                 let Some(seconds) = objective.capture_seconds().filter(|s| *s > 0.0) else {
                     continue;
                 };
                 let met = updates[i].complete;
-                let (complete, fraction) =
-                    advance_clock(&mut rt.capture_started[i], met, now, seconds);
+                // A stopped truck waits for cover at its current position.
+                let (complete, fraction) = if matches!(objective, Objective::Reach { landmark, .. } if landmark == "truck")
+                {
+                    let elapsed = rt.progress[i].fraction.unwrap_or_default() * seconds;
+                    if met {
+                        rt.capture_started[i].get_or_insert(now - elapsed);
+                        advance_clock(&mut rt.capture_started[i], true, now, seconds)
+                    } else {
+                        rt.capture_started[i] = None;
+                        (false, rt.progress[i].fraction.unwrap_or_default())
+                    }
+                } else {
+                    advance_clock(&mut rt.capture_started[i], met, now, seconds)
+                };
                 updates[i].complete = complete;
                 updates[i].fraction = Some(fraction);
                 let timer = format!("{:.0}/{:.0}s", (fraction * seconds).floor(), seconds);
@@ -1505,23 +1837,178 @@ impl GameState {
             // fixed once loaded, so index N is the same objective on every tick;
             // labels are authored text and are not unique by construction.
             for (i, update) in updates.iter_mut().enumerate() {
-                if let Some(previous) = rt.progress.get(i).filter(|p| p.complete) {
+                if !matches!(mission.objectives[i], Objective::Eliminate { .. })
+                    && let Some(previous) = rt.progress.get(i).filter(|p| p.complete)
+                {
                     *update = previous.clone();
                 }
             }
-            rt.convoy_lost = mission
-                .objectives
-                .iter()
-                .zip(&updates)
-                .any(|(o, p)| matches!(o, Objective::Escort { .. }) && !p.complete)
-                && self.world.query::<&Escorted>().iter().next().is_none();
+            rt.convoy_lost = truck_lost
+                || mission
+                    .objectives
+                    .iter()
+                    .zip(&updates)
+                    .any(|(o, p)| matches!(o, Objective::Escort { .. }) && !p.complete)
+                    && self.world.query::<&Escorted>().iter().next().is_none();
+            let mut actions = Vec::new();
+            for (i, objective) in mission.objectives.iter().enumerate() {
+                let Objective::Reach {
+                    x,
+                    y,
+                    operation: Some(op),
+                    ..
+                } = objective
+                else {
+                    continue;
+                };
+                if rt.progress[i].complete || updates[i].detail == "waiting" {
+                    continue;
+                }
+                if updates[i].complete {
+                    actions.push((*x, *y, op.as_ref(), false));
+                } else if !op.raid.is_empty() {
+                    let period = u64::from(op.interval.max(10)) * 60;
+                    let next = rt.next_raid[i].get_or_insert(self.tick_count + period);
+                    if self.tick_count >= *next {
+                        *next = self.tick_count + period;
+                        actions.push((*x, *y, op.as_ref(), true));
+                    }
+                }
+            }
             rt.progress = updates;
+            for (x, y, op, raid) in actions {
+                self.resolve_operation(x, y, op, raid);
+            }
+        }
+    }
+
+    fn resolve_operation(&mut self, x: f32, y: f32, op: &Operation, raid: bool) {
+        if !raid {
+            self.player_gold = self.player_gold.saturating_add(op.gold);
+            if let Some([tx, ty]) = op.evacuation {
+                let convoy = Spawn {
+                    def_id: "vanguard_worker".into(),
+                    x,
+                    y,
+                    count: 3,
+                    spread: 0.06,
+                    alliance: Some(3),
+                };
+                if let Ok(ids) = self.place_spawn(&convoy) {
+                    for id in ids {
+                        let _ = self.world.insert_one(id, EvacuationTruck);
+                        let start = self.world.get::<&Unit>(id).unwrap().position;
+                        if let Some(path) = self.find_path(start, glam::Vec3::new(tx, ty, 0.)) {
+                            let _ = self.world.remove_one::<crate::game::Gatherer>(id);
+                            let _ = self.world.insert_one(id, crate::game::Path(path));
+                        }
+                    }
+                }
+            }
+            if op.passage {
+                self.paint_water(x + 0.14, y, 0.19, false);
+                let (cx, cy) = self.world_to_grid(glam::Vec3::new(x + 0.14, y, 0.));
+                let radius = (0.10 * self.map.size() as f32) as i32;
+                for dx in -radius..=radius {
+                    for dy in -radius..=radius {
+                        let (a, b) = ((cx + dx) as usize, (cy + dy) as usize);
+                        if a < self.map.size()
+                            && b < self.map.size()
+                            && dx * dx + dy * dy <= radius * radius
+                        {
+                            self.map.grid[a][b] = true;
+                            self.map.water[a][b] = false;
+                            if dy.abs() < radius / 4 {
+                                self.theater.surfaces[a][b] = 3;
+                            }
+                            self.map.elevation[a][b] = 0.;
+                        }
+                    }
+                }
+                self.invalidate_flow_fields();
+            }
+            let mut message = &op.radio;
+            if op.veteran_present && !op.veteran_unit.is_empty() {
+                let _ = self.place_spawn(&Spawn {
+                    def_id: op.veteran_unit.clone(),
+                    x,
+                    y,
+                    count: 2,
+                    spread: 0.08,
+                    alliance: None,
+                });
+                message = &op.veteran_radio;
+            }
+            if !message.is_empty()
+                && let Some(rt) = self.mission.as_mut()
+            {
+                rt.last_message = Some(message.clone());
+                self.push_audio("radio_message", 0, false);
+            }
+        }
+        let unit = if raid { &op.raid } else { &op.squad };
+        if unit.is_empty() {
+            return;
+        }
+        let spawn = Spawn {
+            def_id: unit.clone(),
+            x,
+            y,
+            count: if raid { 2 } else { op.count.clamp(1, 24) },
+            spread: 0.065,
+            alliance: None,
+        };
+        if !raid {
+            let sealed: Vec<_> = self
+                .world
+                .query::<(&crate::world::Dormant, &crate::game::DefinitionRef)>()
+                .iter()
+                .filter(|(_, (d, id))| id.0 == unit && d.position == glam::Vec3::new(x, y, 0.))
+                .map(|(e, _)| e)
+                .collect();
+            if !sealed.is_empty() {
+                let table = crate::content::content();
+                let def = table.require(unit);
+                for e in sealed {
+                    let _ = self.world.remove_one::<crate::world::Dormant>(e);
+                    self.world.get::<&mut CombatStats>(e).unwrap().alliance =
+                        def.faction.alliance();
+                    self.world.get::<&mut Unit>(e).unwrap().speed = def.speed / self.field_scale;
+                }
+                return;
+            }
+        }
+        if self.requisition(&spawn, "") {
+            return;
+        }
+        if let Ok(ids) = self.place_spawn(&spawn)
+            && raid
+        {
+            for id in ids {
+                let _ = self.world.insert_one(id, crate::game::WaveRaider);
+            }
+            self.record_alert(glam::Vec3::new(x, y, 0.));
         }
     }
 
     fn evaluate_one(&self, objective: &crate::missions::Objective, now: f32) -> ObjectiveProgress {
         let label = objective_label(objective);
 
+        if let Some(dep) = objective.prerequisite() {
+            let ready = self
+                .mission
+                .as_ref()
+                .map(|rt| rt.progress.iter().any(|p| p.label == dep && p.complete))
+                .unwrap_or(false);
+            if !ready {
+                return ObjectiveProgress {
+                    label,
+                    complete: false,
+                    fraction: Some(0.0),
+                    detail: "waiting".to_string(),
+                };
+            }
+        }
         match objective {
             crate::missions::Objective::Eliminate { alliances, .. } => {
                 let mut hostiles = 0usize;
@@ -1542,7 +2029,7 @@ impl GameState {
                 }
             }
 
-            crate::missions::Objective::Survive { seconds, after, .. } => {
+            crate::missions::Objective::Survive { seconds, .. } => {
                 // The clock starts when the objective it names completes.
                 //
                 // A hold is a defence of something, and without this the two run
@@ -1550,21 +2037,6 @@ impl GameState {
                 // survival from t=0 and 30s of delivery, so the hold was over
                 // before the convoy arrived and the objective was satisfied by
                 // outlasting the clock rather than by holding anything.
-                if let Some(dep) = after {
-                    let ready = self
-                        .mission
-                        .as_ref()
-                        .map(|rt| rt.progress.iter().any(|p| &p.label == dep && p.complete))
-                        .unwrap_or(false);
-                    if !ready {
-                        return ObjectiveProgress {
-                            label,
-                            complete: false,
-                            fraction: Some(0.0),
-                            detail: "waiting".to_string(),
-                        };
-                    }
-                }
                 let fraction = if *seconds > 0.0 {
                     (now / seconds).clamp(0.0, 1.0)
                 } else {
@@ -1707,6 +2179,26 @@ impl GameState {
             }
 
             crate::missions::Objective::Reach { x, y, required, .. } => {
+                let op = objective.operation();
+                if let Some(op) = op.filter(|o| !o.destroy.is_empty()) {
+                    let alive = self
+                        .world
+                        .query::<(&Unit, &crate::game::DefinitionRef, &CombatStats)>()
+                        .iter()
+                        .any(|(_, (u, d, s))| {
+                            d.0 == op.destroy
+                                && s.hp > 0.
+                                && (u.speed > 0.
+                                    || ((u.position.x - x).abs() < 0.14
+                                        && (u.position.y - y).abs() < 0.14))
+                        });
+                    return ObjectiveProgress {
+                        label,
+                        complete: !alive,
+                        fraction: Some(if alive { 0. } else { 1. }),
+                        detail: if alive { "Active" } else { "Destroyed" }.into(),
+                    };
+                }
                 // Buildings do not count as a force arriving at a beacon.
                 let required = (*required).max(1);
                 let reached = self
@@ -1717,6 +2209,11 @@ impl GameState {
                         stats.alliance == PLAYER_ALLIANCE
                             && stats.hp > 0.0
                             && self.is_mobile(*id)
+                            && (!op.is_some_and(|o| o.worker)
+                                || self
+                                    .world
+                                    .get::<&crate::game::DefinitionRef>(*id)
+                                    .is_ok_and(|d| d.0 == "vanguard_worker"))
                             && (unit.position.x - x).abs() < 0.12
                             && (unit.position.y - y).abs() < 0.12
                     })
@@ -1737,7 +2234,15 @@ impl GameState {
         let Some(rt) = self.mission.as_ref() else {
             return false;
         };
-        !rt.progress.is_empty() && rt.progress.iter().all(|p| p.complete)
+        let Some(mission) = &rt.active_file else {
+            return false;
+        };
+        !rt.progress.is_empty()
+            && rt
+                .progress
+                .iter()
+                .zip(&mission.objectives)
+                .all(|(p, o)| p.complete || o.optional())
     }
 }
 

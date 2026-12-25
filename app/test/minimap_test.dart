@@ -17,10 +17,12 @@ void main() {
       ..camHalfExtent = 0.25;
     addTearDown(controller.dispose);
     // Give the southwest a unique colour so flipping fog alone cannot pass.
-    final sw = MapGrid.indexOf(8, 8);
+    final low = MapGrid.size ~/ 8;
+    final high = MapGrid.size - 1 - low;
+    final sw = MapGrid.indexOf(low, low);
     controller.mapAppearance[sw] = (r: 20, g: 230, b: 60);
     controller.visibilityGrid[sw] = 2;
-    controller.visibilityGrid[MapGrid.indexOf(55, 55)] = 1;
+    controller.visibilityGrid[MapGrid.indexOf(high, high)] = 1;
     await tester.pumpWidget(
       MaterialApp(
         home: Center(child: Minimap(controller: controller)),
@@ -43,9 +45,9 @@ void main() {
     });
     picture.dispose();
     int rgba(int x, int y) => data!.getUint32(4 * (256 * y + x));
-    expect(rgba(34, 222), 0x14E63CFF);
+    expect(rgba(33, 222), 0x14E63CFF);
     expect(rgba(34, 34), 0x0A0D14FF);
-    expect(rgba(222, 34), 0x142B64FF);
+    expect(rgba(222, 33), 0x142B64FF);
     expect(
       WorldCoords.mapToWorld(const Offset(34, 222), size),
       const Offset(-0.734375, -0.734375),

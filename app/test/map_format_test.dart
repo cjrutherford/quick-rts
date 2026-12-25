@@ -3,6 +3,28 @@ import 'package:app/src/map_payload.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('a 512 cell map preserves the final row and column', () {
+    const count = 512 * 512;
+    final water = List.filled(count, false)..last = true;
+    final map = MapPayload(
+      grid: List.filled(count, true),
+      elevation: List.filled(count, 0.0),
+      water: water,
+    );
+    final copy = MapPayload.parse(map.serialize())!;
+    expect(copy.grid, hasLength(count));
+    expect(copy.water.last, isTrue);
+  });
+  test('legacy terrain expands to the current grid without shifting shores', () {
+    final row = '0' * 32 + '1' * 32;
+    final heights = List.filled(4096, '0').join(',');
+    final map = MapPayload.parse('RTSMAP2\n${row * 64}\n$heights\n${row * 64}')!;
+    expect(map.water.length, MapGrid.cellCount);
+    expect(map.water[MapGrid.indexOf(47, 60)], isFalse);
+    expect(map.water[MapGrid.indexOf(48, 60)], isTrue);
+    expect(map.grid, map.water);
+  });
+
   group('MapGrid canonical ordering', () {
     test('indexOf is row-major: index == y * size + x', () {
       expect(MapGrid.indexOf(0, 0), 0);

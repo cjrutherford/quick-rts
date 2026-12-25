@@ -238,7 +238,7 @@ fn no_defect_b_collapsed_instances() {
         // z * sin(55 deg), and anything standing there projects off the top of
         // the frame. These tests are about silhouettes, not elevation.
         let flat = |scene: &mut GameState| {
-            scene.map.elevation = [[0.0; native::game::MAP_SIZE]; native::game::MAP_SIZE];
+            scene.map.elevation = vec![vec![0.0; native::game::MAP_SIZE]; native::game::MAP_SIZE];
         };
 
         let mut full = GameState::new();
@@ -276,7 +276,7 @@ fn no_defect_b_collapsed_instances() {
         const COPIES: usize = 24;
 
         let flat = |scene: &mut GameState| {
-            scene.map.elevation = [[0.0; native::game::MAP_SIZE]; native::game::MAP_SIZE];
+            scene.map.elevation = vec![vec![0.0; native::game::MAP_SIZE]; native::game::MAP_SIZE];
         };
 
         // GameState is not Clone -- the world holds entity handles -- so each
@@ -370,7 +370,8 @@ fn selection_ring_is_hollow() {
         // frame. The ring was being drawn correctly, just out of shot, which
         // looks exactly like "render_type is not reaching the fragment shader".
         // This test is about the ring being an annulus, not about elevation.
-        scene.map.elevation = [[0.0; native::game::MAP_SIZE]; native::game::MAP_SIZE];
+        let side = scene.map.size();
+        scene.map.elevation = vec![vec![0.0; side]; side];
         let cmd = scene.spawn_unit_archetype(
             native::game::Faction::Vanguard,
             native::game::UnitKind::Commander,
@@ -421,7 +422,8 @@ fn selection_ring_is_hollow() {
         }
 
         assert!(
-            violet_seen && scan_violet > 100,
+            // Units are drawn smaller on the enlarged maps, so the ring is too.
+            violet_seen && scan_violet > 60,
             "selection ring pixels not found ({scan_violet}); render_type is not \
              reaching the fragment shader"
         );
@@ -457,7 +459,7 @@ fn combat_tracers_render_visible_glow() {
     with_renderer("combat_tracers", |renderer, _harness_state| {
         let mut scene = GameState::new();
         scene.clear_units();
-        scene.map.elevation = [[0.0; native::game::MAP_SIZE]; native::game::MAP_SIZE];
+        scene.map.elevation = vec![vec![0.0; native::game::MAP_SIZE]; native::game::MAP_SIZE];
         scene.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.05, 0.0);
         scene.spawn_unit_archetype(Faction::CrimsonSwarm, UnitKind::SwarmInfantry, 0.08, 0.0);
 
@@ -513,4 +515,343 @@ fn iron_pass_high_density_viewport_captures_the_opening_army() {
             eprintln!("could not write Iron Pass capture: {e}");
         }
     });
+}
+
+#[test]
+fn field_roster_uses_distinct_mobile_models() {
+    with_renderer("field_roster", |renderer, _| {
+        let mut game = GameState::new();
+        game.clear_units();
+        game.fog_of_war_enabled = false;
+        game.map.elevation = vec![vec![0.0; native::game::MAP_SIZE]; native::game::MAP_SIZE];
+        game.set_camera(0.0, 0.0, 4.2);
+        let mut kinds = Vec::new();
+        for (i, id) in [
+            "vanguard_worker",
+            "vanguard_scout",
+            "vanguard_infantry",
+            "vanguard_tech_weapon",
+            "vanguard_tank",
+            "vanguard_commander",
+            "vanguard_paladin",
+            "obsidian_colossus",
+            "swarm_mite",
+            "swarm_spawnling",
+            "swarm_broodling",
+            "swarm_ravager",
+            "obsidian_sentinel",
+            "obsidian_warden",
+            "vanguard_howitzer",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mesh = native::meshes::definition_mesh(id);
+            assert!(!kinds.contains(&mesh), "{id} reuses {mesh:?}");
+            kinds.push(mesh);
+            let x = (i % 4) as f32 * 0.12 - 0.18;
+            let y = 0.165 - (i / 4) as f32 * 0.11;
+            let entity = game.spawn_definition(id, x, y, None);
+            // Three-quarter view exposes both the weapon and shoulder profile.
+            game.world
+                .get::<&mut native::game::Unit>(entity)
+                .unwrap()
+                .facing = -0.72;
+        }
+        let bytes = render_until_ready(renderer, &game);
+        assert_eq!(bytes.len(), (WIDTH * HEIGHT * 4) as usize);
+        write_png("/tmp/quick_rts_roster.png", &bytes, WIDTH, HEIGHT).unwrap();
+    });
+}
+
+#[test]
+fn motion_channels_change_the_pose_without_moving_the_unit() {
+    with_renderer("motion", |renderer, _| {
+        use native::game::{CombatStats, Unit};
+        let mut game = GameState::new();
+        game.clear_units();
+        // Relief would carry the units out of a frame aimed at sea level.
+        game.map.elevation = vec![vec![0.0; native::game::MAP_SIZE]; native::game::MAP_SIZE];
+        game.map.theme = native::terrain::MapTheme::Frost;
+        game.set_camera(0.0, 0.0, 4.2);
+        let soldier = game.spawn_definition("vanguard_infantry", 0.0, 0.0, None);
+        let tank = game.spawn_definition("vanguard_tank", 0.0, 0.12, None);
+        game.tick_count = 1;
+        let idle = render_until_ready(renderer, &game);
+        game.world.get::<&mut Unit>(soldier).unwrap().moved_at = 1;
+        let step = render_until_ready(renderer, &game);
+        assert!(idle != step, "no stride");
+        {
+            let mut stats = game.world.get::<&mut CombatStats>(tank).unwrap();
+            stats.attack_cooldown = stats.attack_interval;
+        }
+        let shot = render_until_ready(renderer, &game);
+        assert!(step != shot, "no weapon recoil");
+        let later = renderer.capture_at(&game, 1.3, std::time::Duration::from_secs(5));
+        assert_eq!(later.len(), shot.len());
+        assert!(later != shot, "static weather");
+        assert!(
+            shot == render_until_ready(renderer, &game),
+            "capture clock drifted"
+        );
+    });
+}
+
+#[test]
+fn harvester_repair_pulse_connects_worker_and_ally() {
+    with_renderer("repair", |renderer, _| {
+        use native::game::CombatStats;
+        let mut game = GameState::new();
+        game.clear_units();
+        game.map.elevation = vec![vec![0.0; native::game::MAP_SIZE]; native::game::MAP_SIZE];
+        game.fog_of_war_enabled = false;
+        game.set_camera(0.0, 0.0, 3.0);
+        let worker = game.spawn_definition("vanguard_worker", -0.09, 0.0, None);
+        let tank = game.spawn_definition("vanguard_tank", 0.09, 0.0, None);
+        game.world.get::<&mut CombatStats>(tank).unwrap().hp -= 5.0;
+        for _ in 0..GameState::REPAIR_TICKS {
+            game.tick();
+        }
+        assert_eq!(game.repair_links, [(worker, tank)]);
+        let start = render_until_ready(renderer, &game);
+        for _ in 0..GameState::REPAIR_TICKS / 2 {
+            game.tick();
+        }
+        let mid = render_until_ready(renderer, &game);
+        write_png("/tmp/quick-rts-repair.png", &mid, WIDTH, HEIGHT).unwrap();
+        let links = std::mem::take(&mut game.repair_links);
+        let idle = render_until_ready(renderer, &game);
+        game.repair_links = links;
+        let changed = |other: &[u8], from: usize, to: usize| {
+            mid.as_chunks::<4>()
+                .0
+                .iter()
+                .zip(other.as_chunks::<4>().0.iter())
+                .enumerate()
+                .filter(|(i, (a, b))| (from..to).contains(&(i % WIDTH as usize)) && a != b)
+                .count()
+        };
+        assert_eq!(
+            changed(&idle, 0, 220) + changed(&idle, 550, 768),
+            0,
+            "repair beam overshot its endpoints"
+        );
+        assert!(changed(&idle, 340, 428) > 80, "missing repair beam");
+        assert!(changed(&start, 340, 428) > 20, "pulse did not travel");
+        assert!(changed(&idle, 460, 515) > 35, "missing recipient marker");
+        for i in 0..GameState::REPAIR_TICKS * 2 {
+            if let Ok(dir) = std::env::var("QUICK_RTS_REPAIR_FRAMES") {
+                let frame = render_until_ready(renderer, &game);
+                write_png(&format!("{dir}/{i:03}.png"), &frame, WIDTH, HEIGHT).unwrap();
+            }
+            game.tick();
+        }
+        assert!(game.repair_links.is_empty());
+    });
+}
+
+#[test]
+fn iron_pass_truck_moves_only_with_cover() {
+    with_renderer("truck", |renderer, _| {
+        let mut g = GameState::new();
+        assert!(g.load_campaign_mission(0));
+        g.set_camera(0.27, 0.66, 4.2);
+        g.mission.as_mut().unwrap().progress[1].complete = true;
+        g.evaluate_objectives();
+        let parked = render_until_ready(renderer, &g);
+        let mut cover = Vec::new();
+        for _ in 0..3 {
+            cover.push(g.spawn_definition("vanguard_infantry", 0.27, 0.58, None));
+        }
+        g.evaluate_objectives();
+        g.tick_count += 30 * 60;
+        g.evaluate_objectives();
+        for id in cover {
+            g.world.despawn(id).unwrap();
+        }
+        g.evaluate_objectives();
+        let position = g.mission.as_ref().unwrap().progress[3].fraction.unwrap();
+        assert!((position - 30. / 65.).abs() < 0.001);
+        g.tick_count += 15 * 60;
+        g.evaluate_objectives();
+        assert_eq!(
+            g.mission.as_ref().unwrap().progress[3].fraction,
+            Some(position)
+        );
+        let crossing = render_until_ready(renderer, &g);
+        write_png("/tmp/qr-truck.png", &crossing, WIDTH, HEIGHT).unwrap();
+        let changes = parked
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(crossing.as_chunks::<4>().0.iter())
+            .filter(|(a, b)| a[0].abs_diff(b[0]) > 50)
+            .count();
+        assert!(
+            changes > 400,
+            "truck movement changed only {changes} pixels"
+        );
+    });
+}
+
+#[test]
+fn finale_and_opening_share_a_renderer_across_resolution_changes() {
+    with_renderer("campaign_scale", |renderer, _| {
+        let mut game = GameState::new();
+        game.set_fog_of_war(true);
+        for (index, x, y, zoom) in [(9, -0.04, -0.78, 9.66), (0, -0.72, -0.52, 5.56)] {
+            assert!(game.load_campaign_mission(index));
+            game.set_camera(x, y, zoom);
+            let frame = render_until_ready(renderer, &game);
+            let allies = frame
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[2] > 120 && p[2].saturating_sub(p[0]) > 60)
+                .count();
+            assert!(allies > 200, "missing army on mission {}", index + 1);
+        }
+    });
+}
+
+/// Art-review captures at the aspect ratio and opening zoom players really see.
+///
+/// The other captures in this file are close to square, which is how a camera
+/// that stretched every unit to the window's aspect ratio went unnoticed. Run
+/// with `QUICK_RTS_GALLERY=<dir> cargo test --test render_golden -- --ignored`.
+#[test]
+#[ignore = "writes review images; needs QUICK_RTS_GALLERY"]
+fn gallery() {
+    let Ok(dir) = std::env::var("QUICK_RTS_GALLERY") else {
+        return;
+    };
+    let only = std::env::var("QUICK_RTS_GALLERY_ONLY").unwrap_or_default();
+    let wanted = |name: &str| only.is_empty() || only.split(',').any(|o| o == name);
+    let (w, h) = (1920, 960);
+    with_renderer("gallery", |renderer, _| {
+        assert!(renderer.resize(w, h));
+        for (index, mission) in native::missions::catalogue().all().iter().enumerate() {
+            let name = format!("m{}", index + 1);
+            if !wanted(&name) {
+                continue;
+            }
+            let mut game = GameState::new();
+            assert!(game.load_campaign_mission(index));
+            game.set_fog_of_war(true);
+            for _ in 0..90 {
+                game.tick();
+            }
+            let home = &mission.spawns[0];
+            let zoom = 3.15 * (1.0 + game.field_scale) / 2.0;
+            game.set_camera(home.x + 0.05, home.y + 0.03, zoom);
+            let frame = render_until_ready(renderer, &game);
+            write_png(&format!("{dir}/{name}.png"), &frame, w, h).unwrap();
+        }
+        // The lie of the land, without fog: where relief has to read or not at all.
+        for index in 0..native::missions::catalogue().all().len() {
+            let name = format!("w{}", index + 1);
+            if !wanted(&name) {
+                continue;
+            }
+            let mut game = GameState::new();
+            assert!(game.load_campaign_mission(index));
+            game.fog_of_war_enabled = false;
+            game.set_camera(0.0, 0.0, 1.5);
+            let frame = render_until_ready(renderer, &game);
+            write_png(&format!("{dir}/{name}.png"), &frame, w, h).unwrap();
+        }
+        // Two armies face to face with no fog: the figure/ground and team test.
+        for skin in 0..8 {
+            let name = ["clash", "s1", "s2", "s3", "s4", "s5", "s6", "s7"][skin];
+            if !wanted(name) {
+                continue;
+            }
+            let mut game = GameState::new();
+            assert!(game.load_campaign_mission(0));
+            for side in 0..native::livery::SIDES {
+                let worn: Vec<_> = native::livery::built_in()
+                    .iter()
+                    .filter(|l| l.side as usize == side)
+                    .collect();
+                game.liveries[side] = worn[skin % worn.len()].clone();
+            }
+            game.fog_of_war_enabled = false;
+            game.clear_units();
+            game.set_camera(-0.45, -0.45, 4.2);
+            let vanguard = [
+                "vanguard_infantry",
+                "vanguard_infantry",
+                "vanguard_tech_weapon",
+                "vanguard_scout",
+                "vanguard_tank",
+                "vanguard_howitzer",
+                "vanguard_paladin",
+                "vanguard_commander",
+                "vanguard_worker",
+            ];
+            let hostile = [
+                "swarm_spawnling",
+                "swarm_mite",
+                "swarm_ravager",
+                "swarm_broodling",
+                "obsidian_sentinel",
+                "obsidian_warden",
+                "obsidian_colossus",
+                "swarm_hauler",
+                "obsidian_sentinel",
+            ];
+            for (i, id) in vanguard.iter().enumerate() {
+                let (c, r) = ((i % 5) as f32, (i / 5) as f32);
+                game.spawn_definition(id, -0.63 + c * 0.075, -0.56 + r * 0.075, None);
+            }
+            for (i, id) in hostile.iter().enumerate() {
+                if native::content::content().get(id).is_none() {
+                    eprintln!("no definition {id}");
+                    continue;
+                }
+                let (c, r) = ((i % 5) as f32, (i / 5) as f32);
+                game.spawn_definition(id, -0.63 + c * 0.075, -0.36 + r * 0.075, None);
+            }
+            let frame = render_until_ready(renderer, &game);
+            write_png(&format!("{dir}/{name}.png"), &frame, w, h).unwrap();
+        }
+    });
+}
+
+#[test]
+fn studio_playtest_resize_cannot_split_a_native_frame() {
+    use native::api;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    if let Err(error) = runtime.block_on(api::create_renderer(704, 600)) {
+        assert!(!gpu_required(), "renderer unavailable: {error}");
+        return;
+    }
+    assert!(api::load_mission(5).contains("mission_6_brood_basin"));
+    let barrier = std::sync::Barrier::new(2);
+    // The viewport callback runs synchronously while Flutter's previous
+    // request for pixels can still be on the bridge worker.
+    std::thread::scope(|workers| {
+        workers.spawn(|| {
+            barrier.wait();
+            for _ in 0..24 {
+                let len = api::render_frame_to_bytes().len();
+                assert!(len == 0 || len == 704 * 600 * 4 || len == 1280 * 464 * 4);
+            }
+        });
+        barrier.wait();
+        for _ in 0..6 {
+            assert!(api::resize_renderer(1280, 464));
+            assert!(api::resize_renderer(704, 600));
+        }
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while api::render_frame_to_bytes().len() != 704 * 600 * 4 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Studio did not repaint"
+        );
+    }
 }

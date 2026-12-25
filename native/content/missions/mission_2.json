@@ -1,9 +1,11 @@
 {
   "format": "RTSMISSION1",
+  "field_scale": 3.25,
   "id": "mission_2_the_long_road",
   "name": "Mission 2: The Long Road",
-  "summary": "Act I · Redrock Badlands — Escort the Aether supply convoy east through the mesa canyon.",
-  "briefing": "CHAPTER 2 — REDROCK CANYON HIGHWAY\n\nWith Iron Pass holding, High Command dispatched an armored Aether supply convoy east across the sun-baked mesas of Redrock Canyon. Halfway across the desert, seismic tremors cracked the eastern cliffs—awakening violet crystalline constructs of the long-dormant Obsidian Order.\n\nThe convoy moves slower than your infantry and cannot defend itself. Escort it along the desert highway between the twin mesa walls to the eastern relay, then hold the canyon exit against their counter-picket.",
+  "summary": "Act I · Redrock Badlands — Choose a convoy route and triangulate the signal across Redrock.",
+  "briefing": "The crate holds an Aether receiver. Every few seconds it taps out the same six notes. The driver swears he heard them coming back from the canyon walls.\n\nBring the convoy and two infantry east. The canyon is short and guarded. Swing south to recover two tanks and 350 gold instead, then approach along the rim. Defend the delivery for 30 seconds.\n\nTwo troops can tune the north mesa while you drive. Once it locks, trace the echo west, then return to the relay to transmit both bearings.",
+  "debriefing": "The relay answers in a human voice. “Stop transmitting.” Lyric traces it to Greycrest, just as the river watch goes silent.",
   "player": {
     "gold": 500,
     "aether": 150
@@ -12,33 +14,162 @@
     "theme": "badlands",
     "obstacles": [],
     "elevation_paint": [
-      { "x": -0.58, "y": 0.66, "radius": 0.34, "amount": 1.55 },
-      { "x": -0.05, "y": 0.68, "radius": 0.36, "amount": 1.65 },
-      { "x": 0.45, "y": 0.66, "radius": 0.34, "amount": 1.50 },
-      { "x": 0.25, "y": -0.68, "radius": 0.36, "amount": 1.55 },
-      { "x": 0.72, "y": -0.66, "radius": 0.32, "amount": 1.45 },
-      { "x": 0.05, "y": 0.28, "radius": 0.18, "amount": 0.65 }
+      {
+        "x": -0.58,
+        "y": 0.66,
+        "radius": 0.34,
+        "amount": 1.55
+      },
+      {
+        "x": -0.05,
+        "y": 0.68,
+        "radius": 0.36,
+        "amount": 1.65
+      },
+      {
+        "x": 0.45,
+        "y": 0.66,
+        "radius": 0.34,
+        "amount": 1.5
+      },
+      {
+        "x": 0.25,
+        "y": -0.68,
+        "radius": 0.36,
+        "amount": 1.55
+      },
+      {
+        "x": 0.72,
+        "y": -0.66,
+        "radius": 0.32,
+        "amount": 1.45
+      },
+      {
+        "x": 0.05,
+        "y": 0.28,
+        "radius": 0.18,
+        "amount": 0.65
+      }
     ],
     "water_paint": [
-      { "x": -0.18, "y": 0.42, "radius": 0.13, "amount": 1.0 },
-      { "x": 0.42, "y": -0.36, "radius": 0.15, "amount": 1.0 }
+      {
+        "x": -0.18,
+        "y": 0.42,
+        "radius": 0.13,
+        "amount": 1.0
+      },
+      {
+        "x": 0.42,
+        "y": -0.36,
+        "radius": 0.15,
+        "amount": 1.0
+      },
+      {
+        "x": 0.02,
+        "y": 0.03,
+        "radius": 0.15,
+        "amount": 1
+      }
     ]
   },
   "spawns": [
-    { "def_id": "vanguard_headquarters", "x": -0.74, "y": -0.52 },
-    { "def_id": "vanguard_refinery", "x": -0.44, "y": -0.78 },
-    { "def_id": "vanguard_commander", "x": -0.56, "y": -0.40 },
-    { "def_id": "vanguard_tech_weapon", "x": -0.52, "y": -0.32 },
-    { "def_id": "vanguard_infantry", "x": -0.48, "y": -0.24, "count": 4, "spread": 0.08 },
-    { "def_id": "vanguard_worker", "x": -0.60, "y": -0.68, "count": 2, "spread": 0.07 },
-    { "def_id": "vanguard_worker", "x": -0.48, "y": -0.58, "count": 2, "spread": 0.08 },
-    { "def_id": "obsidian_sentinel", "x": 0.68, "y": 0.36, "count": 3, "spread": 0.11 },
-    { "def_id": "obsidian_tower", "x": 0.80, "y": 0.18 }
+    {
+      "def_id": "vanguard_headquarters",
+      "x": -0.74,
+      "y": -0.52
+    },
+    {
+      "def_id": "vanguard_refinery",
+      "x": -0.546,
+      "y": -0.688
+    },
+    {
+      "def_id": "vanguard_commander",
+      "x": -0.624,
+      "y": -0.442
+    },
+    {
+      "def_id": "vanguard_tech_weapon",
+      "x": -0.598,
+      "y": -0.391
+    },
+    {
+      "def_id": "vanguard_infantry",
+      "x": -0.572,
+      "y": -0.339,
+      "count": 4,
+      "spread": 0.052
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.65,
+      "y": -0.623,
+      "count": 2,
+      "spread": 0.045
+    },
+    {
+      "def_id": "vanguard_worker",
+      "x": -0.572,
+      "y": -0.559,
+      "count": 2,
+      "spread": 0.052
+    },
+    {
+      "def_id": "obsidian_sentinel",
+      "x": 0.68,
+      "y": 0.36,
+      "count": 3,
+      "spread": 0.11
+    },
+    {
+      "def_id": "obsidian_tower",
+      "x": 0.8,
+      "y": 0.18
+    }
   ],
   "resources": [
-    { "def_id": "gold_mine", "x": -0.15, "y": -0.3, "amount": 1000 },
-    { "def_id": "gold_mine", "x": 0.18, "y": -0.12, "amount": 900 },
-    { "def_id": "aether_rift", "x": -0.76, "y": -0.80, "amount": 350 }
+    {
+      "def_id": "gold_mine",
+      "x": -0.456,
+      "y": -0.617,
+      "amount": 24000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.28,
+      "y": -0.05,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.753,
+      "y": -0.701,
+      "amount": 4800
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.7,
+      "y": 0.35,
+      "amount": 16000
+    },
+    {
+      "def_id": "gold_mine",
+      "x": 0.76,
+      "y": -0.37,
+      "amount": 16000
+    },
+    {
+      "def_id": "aether_rift",
+      "x": -0.54,
+      "y": 0.32,
+      "amount": 4800
+    },
+    {
+      "def_id": "gold_mine",
+      "x": -0.12,
+      "y": -0.46,
+      "amount": 16000
+    }
   ],
   "objectives": [
     {
@@ -47,13 +178,70 @@
       "x": 0.85,
       "y": 0.1,
       "escort_def": "vanguard_infantry",
-      "required": 2
+      "required": 2,
+      "landmark": "relay"
     },
     {
       "type": "survive",
       "label": "Hold the position",
       "seconds": 30.0,
       "after": "Escort the supply convoy east"
+    },
+    {
+      "type": "reach",
+      "label": "Tune the north mesa receiver",
+      "x": 0.23,
+      "y": 0.71,
+      "required": 2,
+      "capture_seconds": 18,
+      "landmark": "relay"
+    },
+    {
+      "type": "reach",
+      "label": "Optional · Salvage tank crews",
+      "x": 0.05,
+      "y": -0.75,
+      "required": 2,
+      "capture_seconds": 12,
+      "operation": {
+        "optional": true,
+        "gold": 350,
+        "award": "tank_crew",
+        "squad": "vanguard_tank",
+        "count": 2,
+        "radio": "[Convoy Lead] Two tanks, one functional radio, and a glove box full of gravy. We are back in business."
+      },
+      "landmark": "armor"
+    },
+    {
+      "type": "reach",
+      "label": "Triangulate the west echo",
+      "x": -0.58,
+      "y": 0.62,
+      "required": 2,
+      "capture_seconds": 68,
+      "after": "Tune the north mesa receiver",
+      "operation": {
+        "raid": "obsidian_sentinel",
+        "interval": 31,
+        "gold": 300,
+        "radio": "[Chief Rowan] That echo is a voice. Get the recording back to the east relay."
+      },
+      "landmark": "relay"
+    },
+    {
+      "type": "reach",
+      "label": "Transmit the bearings",
+      "x": 0.68,
+      "y": -0.14,
+      "required": 3,
+      "capture_seconds": 75,
+      "after": "Triangulate the west echo",
+      "operation": {
+        "raid": "swarm_spawnling",
+        "interval": 24
+      },
+      "landmark": "relay"
     }
   ],
   "triggers": [
@@ -61,6 +249,27 @@
       "action": "message",
       "at_second": 2,
       "text": "[Convoy Lead] Rolling east through Redrock Canyon. Watch the sandstone mesas—strange readings ahead!"
+    },
+    {
+      "action": "message",
+      "at_second": 12,
+      "text": "[Chief Rowan] We need a second bearing. Put two people on the north mesa. One to tune the receiver, one to stop it biting."
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 17,
+      "label": "Canyon roadblock",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.26,
+            "y": 0.06,
+            "count": 4,
+            "spread": 0.11
+          }
+        ]
+      }
     },
     {
       "action": "message",
@@ -78,7 +287,61 @@
       "label": "Obsidian picket",
       "wave": {
         "spawns": [
-          { "def_id": "obsidian_sentinel", "x": 0.50, "y": -0.02, "count": 3, "spread": 0.14 }
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.5,
+            "y": -0.02,
+            "count": 3,
+            "spread": 0.14
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 65,
+      "label": "Mesa patrol",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.51,
+            "y": 0.76,
+            "count": 2,
+            "spread": 0.13
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 108,
+      "label": "Mesa interception",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "swarm_spawnling",
+            "x": -0.35,
+            "y": 0.76,
+            "count": 5,
+            "spread": 0.11
+          }
+        ]
+      }
+    },
+    {
+      "action": "spawn_wave",
+      "at_second": 166,
+      "label": "Relay counterattack",
+      "wave": {
+        "spawns": [
+          {
+            "def_id": "obsidian_sentinel",
+            "x": 0.8,
+            "y": -0.32,
+            "count": 4,
+            "spread": 0.11
+          }
         ]
       }
     }
@@ -92,5 +355,527 @@
     "y": 0.05,
     "label": "supply convoy",
     "speed_scale": 0.75
+  },
+  "world": {
+    "recon": "The central bridge is the shortest crossing. Scouts can flank through the northern ford. Ambush gold carriers to slow the next patrol.",
+    "size": 384,
+    "features": [
+      {
+        "kind": "river",
+        "a": [
+          -0.11,
+          0.99
+        ],
+        "b": [
+          -0.18,
+          0.42
+        ],
+        "width": 0.046
+      },
+      {
+        "kind": "river",
+        "a": [
+          -0.18,
+          0.42
+        ],
+        "b": [
+          0.02,
+          0.03
+        ],
+        "width": 0.046
+      },
+      {
+        "kind": "river",
+        "a": [
+          0.02,
+          0.03
+        ],
+        "b": [
+          0.42,
+          -0.36
+        ],
+        "width": 0.046
+      },
+      {
+        "kind": "river",
+        "a": [
+          0.42,
+          -0.36
+        ],
+        "b": [
+          0.67,
+          -0.98
+        ],
+        "width": 0.046
+      },
+      {
+        "kind": "ford",
+        "a": [
+          -0.36,
+          0.71
+        ],
+        "b": [
+          0.11,
+          0.71
+        ],
+        "width": 0.055
+      },
+      {
+        "kind": "bridge",
+        "a": [
+          -0.24,
+          0.1
+        ],
+        "b": [
+          0.28,
+          0.1
+        ],
+        "width": 0.055
+      },
+      {
+        "kind": "ford",
+        "a": [
+          0.25,
+          -0.71
+        ],
+        "b": [
+          0.77,
+          -0.71
+        ],
+        "width": 0.055
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.74,
+          -0.52
+        ],
+        "b": [
+          -0.52,
+          0.1
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.52,
+          0.1
+        ],
+        "b": [
+          0.85,
+          0.1
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.85,
+          0.1
+        ],
+        "b": [
+          0.76,
+          0.63
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.76,
+          0.63
+        ],
+        "b": [
+          0.23,
+          0.71
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.23,
+          0.71
+        ],
+        "b": [
+          -0.58,
+          0.71
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.74,
+          -0.52
+        ],
+        "b": [
+          0.05,
+          -0.75
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.05,
+          -0.75
+        ],
+        "b": [
+          0.76,
+          -0.71
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.76,
+          -0.71
+        ],
+        "b": [
+          0.85,
+          0.1
+        ],
+        "width": 0.018
+      },
+      {
+        "kind": "forest",
+        "a": [
+          -0.46,
+          0.36
+        ],
+        "b": [
+          -0.41,
+          0.56
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ruins",
+        "a": [
+          0.53,
+          0.42
+        ],
+        "b": [
+          0.56,
+          0.23
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "ford",
+        "a": [
+          0.06,
+          -0.32
+        ],
+        "b": [
+          0.36,
+          -0.06
+        ],
+        "width": 0.055
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.97,
+          -0.16
+        ],
+        "b": [
+          -0.78,
+          -0.1
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.78,
+          -0.1
+        ],
+        "b": [
+          -0.68,
+          0.08
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.36,
+          -0.41
+        ],
+        "b": [
+          -0.25,
+          -0.32
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.25,
+          -0.32
+        ],
+        "b": [
+          -0.27,
+          -0.13
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          -0.27,
+          -0.13
+        ],
+        "b": [
+          -0.18,
+          -0.065
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.23,
+          0.24
+        ],
+        "b": [
+          0.32,
+          0.4
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.32,
+          0.4
+        ],
+        "b": [
+          0.29,
+          0.54
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ridge",
+        "a": [
+          0.91,
+          -0.56
+        ],
+        "b": [
+          0.96,
+          -0.29
+        ],
+        "width": 0.038
+      },
+      {
+        "kind": "ruins",
+        "a": [
+          -0.17,
+          -0.9
+        ],
+        "b": [
+          0.02,
+          -0.86
+        ],
+        "width": 0.035
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.52,
+          0.1
+        ],
+        "b": [
+          -0.61,
+          0.27
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.61,
+          0.27
+        ],
+        "b": [
+          -0.58,
+          0.62
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.74,
+          -0.52
+        ],
+        "b": [
+          -0.45,
+          -0.36
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.45,
+          -0.36
+        ],
+        "b": [
+          -0.43,
+          -0.04
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.43,
+          -0.04
+        ],
+        "b": [
+          -0.52,
+          0.1
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.28,
+          0.1
+        ],
+        "b": [
+          0.28,
+          -0.05
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.28,
+          -0.05
+        ],
+        "b": [
+          0.47,
+          -0.15
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          0.47,
+          -0.15
+        ],
+        "b": [
+          0.76,
+          -0.37
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "road",
+        "a": [
+          -0.12,
+          -0.46
+        ],
+        "b": [
+          0.05,
+          -0.75
+        ],
+        "width": 0.012
+      },
+      {
+        "kind": "forest",
+        "a": [
+          0.49,
+          0.84
+        ],
+        "b": [
+          0.65,
+          0.91
+        ],
+        "width": 0.035
+      }
+    ],
+    "bases": [
+      {
+        "alliance": 2,
+        "home": [
+          0.76,
+          0.63
+        ],
+        "mine": [
+          0.88,
+          0.44
+        ],
+        "patrol": [
+          [
+            0.68,
+            -0.14
+          ],
+          [
+            0.24,
+            0.68
+          ],
+          [
+            0.61,
+            0.5
+          ]
+        ],
+        "interval": 38,
+        "expansion": null
+      },
+      {
+        "alliance": 1,
+        "home": [
+          -0.78,
+          0.81
+        ],
+        "mine": [
+          -0.55,
+          0.85
+        ],
+        "patrol": [
+          [
+            -0.58,
+            0.62
+          ],
+          [
+            -0.55,
+            -0.16
+          ],
+          [
+            -0.62,
+            0.65
+          ]
+        ],
+        "interval": 38,
+        "expansion": null
+      }
+    ],
+    "stakes": {
+      "Escort the supply convoy east": "The eastern garrison has ammunition for one more volley. Those crates are theirs.",
+      "Hold the position": "The drivers need time to unload before the next attack.",
+      "Tune the north mesa receiver": "Someone is calling through the static. The mesa antenna can isolate the voice.",
+      "Optional · Salvage tank crews": "Those crews know the road to the Spire. Their tanks still run.",
+      "Triangulate the west echo": "A second bearing will tell us where the distress call came from.",
+      "Transmit the bearings": "Greycrest is the source. Get those coordinates to the relief column."
+    },
+    "reactions": {
+      "Escort the supply convoy east": "[Convoy Lead] Crates are off. The eastern garrison is loading as fast as we can pry the lids up.",
+      "Hold the position": "[Chief Rowan] Drivers are back in their cabs. Not one of them stopped to count the holes.",
+      "Tune the north mesa receiver": "[Scout Lyric] There, under the static. That is a voice. That is a person counting.",
+      "Optional · Salvage tank crews": "[Chief Rowan] Tank crews recovered. They have opinions about how long you took.",
+      "Triangulate the west echo": "[Scout Lyric] Two bearings, one crossing. Oh. Commander, that is Greycrest. That is home.",
+      "Transmit the bearings": "[Commander Vance] Coordinates sent. Turn the column around. We are going to Greycrest."
+    }
   }
 }
