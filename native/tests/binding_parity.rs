@@ -129,11 +129,18 @@ fn dart_invocations() -> BTreeSet<String> {
     // `_callAsync<Uint8List>` ends in `dartify() as Uint8List`, and `dartify` on a
     // JS typed array yields the interop `JSUint8Array`, not a `Uint8List`, so frame
     // reads convert explicitly instead.
-    while let Some(rel) = ["_call<", "_callAsync<", "_invoke(", "_bytesCall("]
-        .iter()
-        .filter_map(|p| src[cursor..].find(p).map(|i| (i, p)))
-        .min_by_key(|(i, _)| *i)
-        .map(|(i, _)| i)
+    // DOM canvas handles go straight to the JS Promise without dartify().
+    while let Some(rel) = [
+        "_call<",
+        "_callAsync<",
+        "_invoke(",
+        "_bytesCall(",
+        ".callMethod<JSPromise<",
+    ]
+    .iter()
+    .filter_map(|p| src[cursor..].find(p).map(|i| (i, p)))
+    .min_by_key(|(i, _)| *i)
+    .map(|(i, _)| i)
     {
         let start = cursor + rel;
         // A hit with no following quote is the helper's own declaration rather

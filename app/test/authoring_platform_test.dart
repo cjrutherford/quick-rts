@@ -318,7 +318,9 @@ void main() {
     expect(find.text('TACTICAL MAP'), findsOneWidget);
     expect(find.text('COMMAND & PRODUCTION'), findsOneWidget);
     expect(find.text('Supply'), findsOneWidget);
-    expect(find.text('CAMPAIGNS'), findsOneWidget);
+    // A custom playtest returns to its source document, outside the campaign.
+    expect(find.byTooltip('Return to the Studio editor'), findsOneWidget);
+    expect(find.text('CAMPAIGNS'), findsNothing);
     tester.view.physicalSize = const Size(1280, 720);
     await tester.pump();
     final c = tester.widget<CanvasView>(find.byType(CanvasView)).controller;

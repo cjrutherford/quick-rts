@@ -235,7 +235,11 @@ jobs:
             google-chrome-stable fonts-liberation libgl1-mesa-dri mesa-vulkan-drivers \
             clang cmake ninja-build pkg-config libgtk-3-dev
 
+      # Hosted Linux runners have no physical GPU. Use Chrome's software
+      # adapter in this isolated test browser only.
       - name: Verify (WebGPU)
+        env:
+          SPIKE_SOFTWARE_GL: '1'
         run: ./rts verify web
 
       - name: Verify (unflagged Chrome WebGL2 fallback)
