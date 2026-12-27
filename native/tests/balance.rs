@@ -318,44 +318,19 @@ fn scripted_mission_wave_marches_toward_player_forces() {
     g.load_mission("mission_1_siege_of_iron_pass")
         .expect("mission 1 loads");
 
-    // The enemy base trains this wave from gold its own haulers delivered, so
-    // it arrives after the t=30s call-up rather than exactly on it.
-    let hostiles = |g: &GameState| -> std::collections::HashSet<hecs::Entity> {
-        g.world
-            .query::<(&Unit, &CombatStats)>()
-            .iter()
-            .filter(|(_, (u, s))| s.alliance == 1 && s.damage > 0.0 && u.speed > 0.0)
-            .map(|(id, _)| id)
-            .collect()
-    };
-    let spent = |g: &GameState| -> u32 {
-        g.world
-            .query::<&native::world::Base>()
-            .iter()
-            .map(|(_, b)| b.spent)
-            .sum()
-    };
+    // The scripted scouts arrive at the callout, independent of camp income.
     step_seconds(&mut g, 29.9);
-    let (garrison, spent_before) = (hostiles(&g), spent(&g));
-    let mut wave = std::collections::HashSet::new();
-    for _ in 0..30 {
-        step_seconds(&mut g, 1.0);
-        wave = hostiles(&g).difference(&garrison).copied().collect();
-        if !wave.is_empty() {
-            break;
-        }
-    }
-    assert!(
-        spent(&g) > spent_before,
-        "the enemy base must pay for its wave"
-    );
-    let wave_units: Vec<(hecs::Entity, glam::Vec3)> = wave
+    step_seconds(&mut g, 0.2);
+    let wave_units: Vec<(hecs::Entity, glam::Vec3)> = g
+        .world
+        .query::<(&native::game::WaveRaider, &Unit)>()
         .iter()
-        .map(|id| (*id, g.world.get::<&Unit>(*id).unwrap().position))
+        .map(|(id, (_, unit))| (id, unit.position))
         .collect();
-    assert!(
-        !wave_units.is_empty(),
-        "Mission 1 Wave 1 should be fielded within 30s of its call-up"
+    assert_eq!(
+        wave_units.len(),
+        4,
+        "the first callout should deliver four scouts"
     );
 
     // Find the centroid of the player's starting camp.

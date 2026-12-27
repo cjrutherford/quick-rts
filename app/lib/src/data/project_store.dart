@@ -42,6 +42,7 @@ class ProjectStore extends ChangeNotifier {
   PlayerSave save = PlayerSave();
   Future<bool>? _saveLoaded;
   bool _legacyMigrated = false;
+  bool lastSavePersisted = true;
 
   /// Id of the campaign whose progress [campaignCompleted] reads and writes.
   /// Kept in step with the engine's active campaign by the controller.
@@ -50,7 +51,8 @@ class ProjectStore extends ChangeNotifier {
   /// Mission ids finished in the active campaign. Unlock rules live in the
   /// mission documents; this is only the record of what was beaten.
   List<String> get campaignCompleted => save.completed(activeCampaignId);
-  set campaignCompleted(List<String> ids) => save.setCompleted(activeCampaignId, ids);
+  set campaignCompleted(List<String> ids) =>
+      save.setCompleted(activeCampaignId, ids);
 
   /// Whether the player has finished or skipped the Basic Training tutorial.
   bool get tutorialDone => save.tutorialDone;
@@ -93,7 +95,8 @@ class ProjectStore extends ChangeNotifier {
         log('Created new project: $path');
       }
 
-      final data = jsonDecode(await projectFile.readAsString()) as Map<String, dynamic>;
+      final data =
+          jsonDecode(await projectFile.readAsString()) as Map<String, dynamic>;
       folder = path;
       scenes = List<String>.from(data['scenes'] as List? ?? const []);
       await _migrateLegacy(data);
@@ -116,7 +119,8 @@ class ProjectStore extends ChangeNotifier {
     try {
       final projectFile = File('$folder/project.json');
       if (!await projectFile.exists()) return false;
-      final data = jsonDecode(await projectFile.readAsString()) as Map<String, dynamic>;
+      final data =
+          jsonDecode(await projectFile.readAsString()) as Map<String, dynamic>;
       data['scenes'] = scenes;
       data['assets'] = assets;
       if (_legacyMigrated) {
@@ -170,6 +174,16 @@ class ProjectStore extends ChangeNotifier {
     if (await _persistSave()) log('Saved campaign progress.');
   }
 
+  /// Clear completion and returning crews for one campaign, preserving the rest
+  /// of the player save. Returns whether the change reached storage.
+  Future<bool> resetCampaignProgress(String campaignId) async {
+    await loadSave();
+    save.setCompleted(campaignId, const []);
+    final saved = await _persistSave();
+    notifyListeners();
+    return saved;
+  }
+
   /// Persist the tutorial-done flag.
   Future<void> persistTutorial() => _persistSave();
 
@@ -196,8 +210,12 @@ class ProjectStore extends ChangeNotifier {
     await loadSave();
     save.touch();
     try {
-      if (await saveStore.save(save)) return true;
+      if (await saveStore.save(save)) {
+        lastSavePersisted = true;
+        return true;
+      }
     } catch (_) {}
+    lastSavePersisted = false;
     log(
       'Could not persist progress to ${saveStore.description}; kept for this session only.',
     );
@@ -207,10 +225,12 @@ class ProjectStore extends ChangeNotifier {
   /// Folds pre-SaveStore progress from project.json into the save (union).
   Future<void> _migrateLegacy(Map<String, dynamic> data) async {
     final hasLegacy =
-        data.containsKey('campaignCompleted') || data.containsKey('tutorialDone');
+        data.containsKey('campaignCompleted') ||
+        data.containsKey('tutorialDone');
     if (!hasLegacy) return;
     await loadSave();
-    final legacy = (data['campaignCompleted'] as List? ?? const []).whereType<String>();
+    final legacy = (data['campaignCompleted'] as List? ?? const [])
+        .whereType<String>();
     var changed = save.mergeCompleted(CampaignMeta.builtInFallback.id, legacy);
     if (data['tutorialDone'] == true && !save.tutorialDone) {
       save.tutorialDone = true;
@@ -218,7 +238,9 @@ class ProjectStore extends ChangeNotifier {
     }
     // Only stop carrying the legacy fields once they are safely in the save.
     _legacyMigrated = changed ? await _persistSave() : true;
-    if (changed) log('Migrated progress from project.json into the player save.');
+    if (changed) {
+      log('Migrated progress from project.json into the player save.');
+    }
     notifyListeners();
   }
 
@@ -238,7 +260,11 @@ class ProjectStore extends ChangeNotifier {
     save.replaceWith(incoming);
     final ok = await _persistSave();
     notifyListeners();
-    log(ok ? 'Imported save.' : 'Imported save for this session (storage unavailable).');
+    log(
+      ok
+          ? 'Imported save.'
+          : 'Imported save for this session (storage unavailable).',
+    );
     return null;
   }
 
@@ -449,7 +475,8 @@ class ProjectStore extends ChangeNotifier {
     try {
       final file = File('$folder/campaign_draft.json');
       if (!await file.exists()) return null;
-      final decoded = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      final decoded =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
       return CampaignDraft.fromJson(decoded);
     } catch (e) {
       log('Could not read campaign draft: $e');
@@ -484,9 +511,13 @@ class ProjectStore extends ChangeNotifier {
       if (!await sharedDir.exists()) {
         await sharedDir.create(recursive: true);
       }
-      await File('${sharedDir.path}/$safeId.rtscampaign').writeAsString(bundleJson);
+      await File(
+        '${sharedDir.path}/$safeId.rtscampaign',
+      ).writeAsString(bundleJson);
     }
-    log('Released campaign bundle -> ${outFile.path} (${bundleJson.length} bytes).');
+    log(
+      'Released campaign bundle -> ${outFile.path} (${bundleJson.length} bytes).',
+    );
     return outFile.path;
   }
 
@@ -528,7 +559,8 @@ class ProjectStore extends ChangeNotifier {
         final canonical = entity.absolute.path;
         if (!seenPaths.add(canonical)) continue;
         try {
-          final m = jsonDecode(await entity.readAsString()) as Map<String, dynamic>;
+          final m =
+              jsonDecode(await entity.readAsString()) as Map<String, dynamic>;
           if (m['format'] != 'RTSCAMP1') continue;
           final missions = m['missions'] as List<dynamic>? ?? const [];
           found.add(
