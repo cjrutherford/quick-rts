@@ -475,6 +475,12 @@ fn ground_swell(gp: vec2<f32>) -> f32 {
 @fragment
 fn fs_terrain_gl(in: TerrainVertexOutput) -> @location(0) vec4<f32> {
     let wp = in.world_pos.xy;
+    let visibility = fog_of_war_sample(wp);
+    // Fully unexplored ground has a constant colour. Avoid water, lighting and
+    // distance-fog work there, particularly in the zoomed-out campaign view.
+    if (visibility <= 0.0) {
+        return vec4<f32>(0.014, 0.018, 0.028, 1.0);
+    }
     let light = in.shade.x;
     let grain = in.shade.y;
     var col = in.color * light * (0.93 + 0.14 * grain);
@@ -487,7 +493,7 @@ fn fs_terrain_gl(in: TerrainVertexOutput) -> @location(0) vec4<f32> {
         col = mix(col, water + vec3<f32>(0.22 * shore), mix_water);
     }
     col = mix(col, FOG_COLOR, fog_amount(in.world_pos));
-    return vec4<f32>(apply_fog_of_war(col, fog_of_war_sample(wp)), 1.0);
+    return vec4<f32>(apply_fog_of_war(col, visibility), 1.0);
 }
 
 @fragment
@@ -1127,8 +1133,13 @@ fn vs_compact(model: VertexInput, inst: InstanceInput) -> CompactMesh {
 
 @fragment
 fn fs_compact(in: CompactMesh) -> @location(0) vec4<f32> {
-    let texel = textureSample(skin_atlas, skin_sampler, in.uv);
-    let paint = mix(in.lit * (0.4 + 0.75 * texel.rgb), in.accent.rgb, smoothstep(0.28, 0.64, texel.a));
-    let col = mix(in.lit, paint, in.accent.w);
+    let uv_dx = dpdx(in.uv);
+    let uv_dy = dpdy(in.uv);
+    var col = in.lit;
+    if (in.accent.w > 0.0) {
+        let texel = textureSampleGrad(skin_atlas, skin_sampler, in.uv, uv_dx, uv_dy);
+        let paint = mix(in.lit * (0.4 + 0.75 * texel.rgb), in.accent.rgb, smoothstep(0.28, 0.64, texel.a));
+        col = mix(in.lit, paint, in.accent.w);
+    }
     return vec4<f32>(apply_fog_of_war(col, fog_of_war_sample(in.world_xy)), 1.0);
 }

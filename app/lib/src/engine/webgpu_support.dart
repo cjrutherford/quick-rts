@@ -27,10 +27,8 @@ class WebgpuSupport {
 
   /// Whether the adapter reports itself as a fallback.
   ///
-  /// Read as a tri-state in Rust and collapsed to false when absent, because
-  /// `isFallbackAdapter` is `undefined` in the Chrome build here rather than
-  /// true or false. Nothing may be worded as though we have confirmed a player is
-  /// on a software path.
+  /// Read from adapter info (or the older adapter property). An absent value is
+  /// collapsed to false, so false also means that the browser did not report it.
   final bool fallback;
 
   /// Adapter vendor, when the browser reports one. Often empty.

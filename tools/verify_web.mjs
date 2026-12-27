@@ -236,8 +236,8 @@ async function main() {
       '--no-sandbox',
       '--disable-gpu-sandbox',
       // WebGPU is what wgpu requests first on the web, and Dawn's Linux backend
-      // is Vulkan. Pass `--webgl2` to launch completely unflagged Chrome (no
-      // WebGPU/Vulkan flags) and verify the automatic WebGL2 fallback path.
+      // is Vulkan. Pass `--webgl2` to omit WebGPU/Vulkan flags and verify
+      // the WebGL2 fallback path. SPIKE_SOFTWARE_GL still adds software flags.
       ...(args.webgl2
         ? []
         : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan']),
@@ -1221,13 +1221,23 @@ async function main() {
         'the app gets a full RGBA frame from the engine (' +
           appFrame.bytes + ' bytes)',
       );
+      if (process.env.SPIKE_SOFTWARE_GL && !args.webgl2 && probe.fallback) {
+        const status = JSON.parse(appFrame.status);
+        expect(
+          status.backend === 'webgpu' && status.compact === true,
+          'reported software WebGPU uses compact rendering',
+          () => `software WebGPU did not use compact rendering: ${appFrame.status}`,
+        );
+      }
       if (args.webgl2) {
         let parsedStatus = null;
         try {
           parsedStatus = JSON.parse(appFrame.status);
         } catch {}
         if (parsedStatus?.backend === 'webgl2') {
-          pass('unflagged Chrome automatically fell back to WebGL2 (backend: webgl2)');
+          pass(process.env.SPIKE_SOFTWARE_GL
+            ? 'Chrome fell back to WebGL2 with forced SwiftShader (backend: webgl2)'
+            : 'Chrome fell back to WebGL2 without GPU-selection flags (backend: webgl2)');
         } else {
           fail(
             '--webgl2 mode expected renderer backend "webgl2", got: ' + appFrame.status,

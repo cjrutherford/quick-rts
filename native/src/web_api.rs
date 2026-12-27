@@ -1054,14 +1054,16 @@ async fn run_webgpu_probe() {
         return;
     };
 
-    // Read as a tri-state, not a bool: `isFallbackAdapter` is `undefined` in the
-    // Chrome build here rather than true or false. Claiming to know whether a
-    // player is on a software adapter is not something this can support yet, so
-    // the UI is worded to *offer* the software path rather than to detect it.
-    let fallback = js_sys::Reflect::get(&adapter, &JsValue::from_str("isFallbackAdapter"))
+    // New browsers expose this on GPUAdapterInfo; older ones used the adapter.
+    let fallback = js_sys::Reflect::get(&adapter, &JsValue::from_str("info"))
         .ok()
-        .filter(|v| v.as_bool().is_some())
+        .and_then(|info| js_sys::Reflect::get(&info, &JsValue::from_str("isFallbackAdapter")).ok())
         .and_then(|v| v.as_bool())
+        .or_else(|| {
+            js_sys::Reflect::get(&adapter, &JsValue::from_str("isFallbackAdapter"))
+                .ok()
+                .and_then(|v| v.as_bool())
+        })
         .unwrap_or(false);
     let vendor = js_sys::Reflect::get(&adapter, &JsValue::from_str("info"))
         .ok()
@@ -1157,19 +1159,24 @@ fn store_probe(exposed: bool, adapter: bool, fallback: bool, vendor: &str) {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(js_name = rendererStatus)]
 pub fn renderer_status() -> String {
-    let (ready, backend) = BROWSER_RENDERER.with(|r| {
+    let (ready, backend, compact) = BROWSER_RENDERER.with(|r| {
         let guard = r.borrow();
         match guard.as_ref() {
-            Some(renderer) => (true, renderer.backend_name()),
-            None => (false, ""),
+            Some(renderer) => (
+                true,
+                renderer.backend_name(),
+                renderer.uses_compact_detail(),
+            ),
+            None => (false, "", false),
         }
     });
     let detail = BROWSER_RENDERER_ERROR.with(|e| e.borrow().clone());
     // Hand-rolled JSON, as elsewhere in this file.
     format!(
-        "{{\"ready\":{},\"backend\":\"{}\",\"detail\":\"{}\"}}",
+        "{{\"ready\":{},\"backend\":\"{}\",\"compact\":{},\"detail\":\"{}\"}}",
         ready,
         backend,
+        compact,
         detail.replace('\\', "/").replace('"', "'")
     )
 }

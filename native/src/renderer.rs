@@ -181,7 +181,7 @@ struct RenderDetail {
 
 impl RenderDetail {
     fn new(backend: &str, software: bool, performance: bool) -> Self {
-        let compact = performance || (backend == "webgl2" && software);
+        let compact = performance || (software && (backend == "webgl2" || backend == "webgpu"));
         let coarse = compact || backend == "webgl2";
         Self {
             samples: if coarse { 1 } else { 4 },
@@ -1661,6 +1661,42 @@ fn create_render_targets(
     )
 }
 
+/// WebGPU adapter metadata is not exposed by wgpu's browser AdapterInfo.
+/// Only select the software detail level when the browser explicitly reports it.
+#[cfg(target_arch = "wasm32")]
+async fn browser_webgpu_is_fallback() -> bool {
+    use wasm_bindgen::{JsCast, JsValue};
+
+    async fn probe() -> Option<bool> {
+        let navigator = web_sys::window()?.navigator();
+        let gpu = js_sys::Reflect::get(&navigator, &JsValue::from_str("gpu")).ok()?;
+        let request = js_sys::Reflect::get(&gpu, &JsValue::from_str("requestAdapter"))
+            .ok()?
+            .dyn_into::<js_sys::Function>()
+            .ok()?;
+        let options = js_sys::Object::new();
+        js_sys::Reflect::set(
+            &options,
+            &"powerPreference".into(),
+            &"high-performance".into(),
+        )
+        .ok()?;
+        let promise = request.call1(&gpu, &options).ok()?;
+        let adapter = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&promise))
+            .await
+            .ok()?;
+        let info = js_sys::Reflect::get(&adapter, &"info".into()).ok();
+        info.and_then(|i| js_sys::Reflect::get(&i, &"isFallbackAdapter".into()).ok())
+            .and_then(|v| v.as_bool())
+            .or_else(|| {
+                js_sys::Reflect::get(&adapter, &"isFallbackAdapter".into())
+                    .ok()
+                    .and_then(|v| v.as_bool())
+            })
+    }
+    probe().await == Some(true)
+}
+
 impl Renderer {
     pub async fn new(width: u32, height: u32) -> anyhow::Result<Self> {
         #[cfg(target_arch = "wasm32")]
@@ -1838,6 +1874,9 @@ impl Renderer {
             wgpu::Backend::Dx12 => "dx12",
             wgpu::Backend::Empty => "empty",
         };
+        #[cfg(target_arch = "wasm32")]
+        let is_software_adapter =
+            is_software_adapter || (backend_name == "webgpu" && browser_webgpu_is_fallback().await);
         #[cfg(target_arch = "wasm32")]
         web_sys::console::log_1(&wasm_bindgen::JsValue::from_str(&format!(
             "[rts spike] adapter OK ({backend_name}): {adapter_info:?}"
@@ -2535,6 +2574,12 @@ impl Renderer {
     /// True when the renderer is running on a CPU software rasteriser (e.g. lavapipe).
     pub fn is_software_adapter(&self) -> bool {
         self.is_software_adapter
+    }
+
+    /// Whether the renderer uses the lighter browser detail level.
+    #[cfg(target_arch = "wasm32")]
+    pub fn uses_compact_detail(&self) -> bool {
+        self.detail.compact
     }
 
     /// Current offscreen/surface dimensions in pixels.
@@ -4387,6 +4432,18 @@ impl ReadbackSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_software_adapters_use_compact_detail() {
+        for backend in ["webgpu", "webgl2"] {
+            let software = RenderDetail::new(backend, true, false);
+            assert!(software.compact);
+            assert_eq!(software.samples, 1);
+            assert_eq!(software.terrain_step, 2);
+            assert!(!RenderDetail::new(backend, false, false).compact);
+        }
+        assert!(RenderDetail::new("webgpu", false, true).compact);
+    }
 
     #[test]
     fn teams_get_distinct_accents_and_neutrals_none() {
