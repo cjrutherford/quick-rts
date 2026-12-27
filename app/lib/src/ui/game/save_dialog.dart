@@ -7,10 +7,7 @@ import '../shared.dart';
 
 /// Export / import of the portable player save (JSON, paste-based so it works
 /// on every platform).
-Future<void> showSaveDialog(
-  BuildContext context,
-  StudioController controller,
-) async {
+Future<void> showSaveDialog(BuildContext context, StudioController controller) async {
   final exported = await controller.project.exportSave();
   if (!context.mounted) return;
   await showDialog<void>(
@@ -152,10 +149,7 @@ class _SaveDialogState extends State<_SaveDialog> {
                 const SizedBox(height: 4),
                 Text(
                   'Stored in ${widget.controller.project.saveStore.description}',
-                  style: const TextStyle(
-                    color: StudioColors.textMuted,
-                    fontSize: 11,
-                  ),
+                  style: const TextStyle(color: StudioColors.textMuted, fontSize: 11),
                 ),
                 const SizedBox(height: 12),
                 const Text('EXPORT SAVE', style: label),
@@ -193,18 +187,12 @@ class _SaveDialogState extends State<_SaveDialog> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                const Text(
-                  'IMPORT SAVE (REPLACES CURRENT PROGRESS)',
-                  style: label,
-                ),
+                const Text('IMPORT SAVE (REPLACES CURRENT PROGRESS)', style: label),
                 const SizedBox(height: 6),
                 TextField(
                   controller: _import,
                   maxLines: 4,
-                  style: const TextStyle(
-                    color: StudioColors.textPrimary,
-                    fontSize: 11,
-                  ),
+                  style: const TextStyle(color: StudioColors.textPrimary, fontSize: 11),
                   decoration: const InputDecoration(
                     hintText: 'Paste save JSON here',
                     filled: true,
@@ -224,18 +212,13 @@ class _SaveDialogState extends State<_SaveDialog> {
                 OutlinedButton.icon(
                   onPressed: _resetCampaign,
                   icon: const Icon(Icons.restart_alt, size: 16),
-                  label: Text(
-                    'Reset ${widget.controller.activeCampaignMeta.title}',
-                  ),
+                  label: Text('Reset ${widget.controller.activeCampaignMeta.title}'),
                 ),
                 if (_status != null) ...[
                   const SizedBox(height: 10),
                   Text(
                     _status!,
-                    style: const TextStyle(
-                      color: StudioColors.amber,
-                      fontSize: 12,
-                    ),
+                    style: const TextStyle(color: StudioColors.amber, fontSize: 12),
                   ),
                 ],
                 const SizedBox(height: 8),

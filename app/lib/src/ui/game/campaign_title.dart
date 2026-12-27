@@ -9,11 +9,7 @@ import 'save_dialog.dart';
 
 /// The standalone game's landing screen. Progress is managed by ProjectStore.
 class CampaignTitle extends StatelessWidget {
-  const CampaignTitle({
-    required this.controller,
-    required this.onContinue,
-    super.key,
-  });
+  const CampaignTitle({required this.controller, required this.onContinue, super.key});
 
   final StudioController controller;
   final VoidCallback onContinue;
@@ -33,11 +29,7 @@ class CampaignTitle extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
-                colors: [
-                  Color(0xf8091721),
-                  Color(0xd30a1923),
-                  Color(0x89091822),
-                ],
+                colors: [Color(0xf8091721), Color(0xd30a1923), Color(0x89091822)],
               ),
             ),
           ),
@@ -46,10 +38,7 @@ class CampaignTitle extends StatelessWidget {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 1120),
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 32,
-                    vertical: 32,
-                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 32),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
@@ -127,20 +116,16 @@ class CampaignTitle extends StatelessWidget {
                               onPressed: onContinue,
                               icon: const Icon(Icons.play_arrow),
                               label: Text(
-                                completed == 0
-                                    ? 'Choose mission'
-                                    : 'Continue campaign',
+                                completed == 0 ? 'Choose mission' : 'Continue campaign',
                               ),
                             ),
                             OutlinedButton.icon(
-                              onPressed: () =>
-                                  showSaveDialog(context, controller),
+                              onPressed: () => showSaveDialog(context, controller),
                               icon: const Icon(Icons.save_outlined),
                               label: const Text('Manage saves'),
                             ),
                             OutlinedButton.icon(
-                              onPressed: () =>
-                                  showControlsReference(context, controller),
+                              onPressed: () => showControlsReference(context, controller),
                               icon: const Icon(Icons.keyboard_outlined),
                               label: const Text('Controls'),
                             ),
@@ -149,10 +134,7 @@ class CampaignTitle extends StatelessWidget {
                         const SizedBox(height: 12),
                         const Text(
                           'Progress is saved between missions.',
-                          style: TextStyle(
-                            color: StudioColors.textMuted,
-                            fontSize: 12,
-                          ),
+                          style: TextStyle(color: StudioColors.textMuted, fontSize: 12),
                         ),
                       ],
                     ],

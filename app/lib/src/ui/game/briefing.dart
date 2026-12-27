@@ -16,11 +16,7 @@ import 'save_dialog.dart';
 /// which is the difference between "kill everything" and "hold this for two
 /// minutes" -- the whole reason the objective system exists.
 class BriefingScreen extends StatefulWidget {
-  const BriefingScreen({
-    required this.controller,
-    this.onBackToTitle,
-    super.key,
-  });
+  const BriefingScreen({required this.controller, this.onBackToTitle, super.key});
 
   final StudioController controller;
   final VoidCallback? onBackToTitle;
@@ -102,9 +98,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
           width: 1120,
           constraints: const BoxConstraints(maxHeight: 800),
           margin: const EdgeInsets.all(12),
-          padding: EdgeInsets.all(
-            MediaQuery.sizeOf(context).width < 600 ? 10 : 20,
-          ),
+          padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 600 ? 10 : 20),
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topLeft,
@@ -120,11 +114,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
               stops: const [0, .42, 1],
             ),
             boxShadow: const [
-              BoxShadow(
-                color: Color(0x66000000),
-                blurRadius: 36,
-                offset: Offset(0, 12),
-              ),
+              BoxShadow(color: Color(0x66000000), blurRadius: 36, offset: Offset(0, 12)),
             ],
             borderRadius: BorderRadius.circular(8),
             border: Border.all(color: StudioColors.border),
@@ -230,9 +220,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
                     )
                   : TextButton.icon(
                       onPressed: () => showLiveryPicker(context, c),
-                      style: TextButton.styleFrom(
-                        foregroundColor: StudioColors.teal,
-                      ),
+                      style: TextButton.styleFrom(foregroundColor: StudioColors.teal),
                       icon: const Icon(Icons.format_paint, size: 16),
                       label: const Text('Army skins'),
                     ),
@@ -338,14 +326,10 @@ class _BriefingScreenState extends State<BriefingScreen> {
                     const SizedBox(height: 10),
                     Expanded(
                       child: ListView.separated(
-                        scrollDirection: compact
-                            ? Axis.horizontal
-                            : Axis.vertical,
+                        scrollDirection: compact ? Axis.horizontal : Axis.vertical,
                         itemCount: _missions.length,
-                        separatorBuilder: (_, _) => SizedBox(
-                          width: compact ? 5 : 0,
-                          height: compact ? 0 : 5,
-                        ),
+                        separatorBuilder: (_, _) =>
+                            SizedBox(width: compact ? 5 : 0, height: compact ? 0 : 5),
                         itemBuilder: (context, i) {
                           final m = _missions[i];
                           final active = i == _selected;
@@ -368,9 +352,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
                                 child: Container(
                                   width: compact ? 220 : null,
                                   height: 43,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                  ),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
                                   decoration: BoxDecoration(
                                     border: Border(
                                       left: BorderSide(
@@ -463,10 +445,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      'MISSION  ${_number(_selected)}',
-                                      style: _label,
-                                    ),
+                                    Text('MISSION  ${_number(_selected)}', style: _label),
                                     const SizedBox(height: 4),
                                     Text(
                                       _name(mission),
@@ -477,10 +456,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
                                         height: 1.08,
                                         color: Colors.white,
                                         shadows: [
-                                          Shadow(
-                                            blurRadius: 8,
-                                            color: Colors.black,
-                                          ),
+                                          Shadow(blurRadius: 8, color: Colors.black),
                                         ],
                                       ),
                                     ),
@@ -495,8 +471,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
                             ),
                           ),
                         ),
-                        if (mission.briefing.isNotEmpty &&
-                            c.isUnlocked(mission))
+                        if (mission.briefing.isNotEmpty && c.isUnlocked(mission))
                           Wrap(
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
@@ -512,10 +487,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
                               ),
                               IconButton(
                                 tooltip: 'Stop briefing',
-                                icon: const Icon(
-                                  Icons.stop_circle_outlined,
-                                  size: 19,
-                                ),
+                                icon: const Icon(Icons.stop_circle_outlined, size: 19),
                                 onPressed: c.missionVoice.stopNarration,
                               ),
                               IconButton(
@@ -568,9 +540,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
                                 ],
                               ),
                               if (mission.hasReturningCrew(
-                                c.project.save.veteranFlags(
-                                  c.project.activeCampaignId,
-                                ),
+                                c.project.save.veteranFlags(c.project.activeCampaignId),
                               ))
                                 const Padding(
                                   padding: EdgeInsets.only(top: 8),
@@ -588,8 +558,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
                                   child: Row(
                                     children: [
                                       Icon(
-                                        mission.operations[objective]?['optional'] ==
-                                                true
+                                        mission.operations[objective]?['optional'] == true
                                             ? Icons.explore_outlined
                                             : Icons.gps_fixed,
                                         color:
@@ -622,11 +591,10 @@ class _BriefingScreenState extends State<BriefingScreen> {
                           const SizedBox(height: 12),
                           Text(
                             'RECON  /  FIELD NOTES',
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: StudioColors.teal,
-                                  letterSpacing: 1.4,
-                                ),
+                            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              color: StudioColors.teal,
+                              letterSpacing: 1.4,
+                            ),
                           ),
                           const SizedBox(height: 5),
                           Text(
@@ -679,10 +647,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
                     ),
                 ],
                 child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
                     color: StudioColors.surface,
                     borderRadius: BorderRadius.circular(4),
@@ -721,8 +686,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
               icon: const Icon(Icons.save_outlined, size: 18),
             ),
 
-            if (mission.index == 0 &&
-                widget.controller.isUnlocked(mission)) ...[
+            if (mission.index == 0 && widget.controller.isUnlocked(mission)) ...[
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -730,16 +694,12 @@ class _BriefingScreenState extends State<BriefingScreen> {
                     activeColor: StudioColors.teal,
                     checkColor: StudioColors.sunken,
                     value: widget.controller.guidedTutorial,
-                    onChanged: (v) => setState(
-                      () => widget.controller.guidedTutorial = v ?? false,
-                    ),
+                    onChanged: (v) =>
+                        setState(() => widget.controller.guidedTutorial = v ?? false),
                   ),
                   const Text(
                     'Guided Basic Training',
-                    style: TextStyle(
-                      color: StudioColors.textPrimary,
-                      fontSize: 12,
-                    ),
+                    style: TextStyle(color: StudioColors.textPrimary, fontSize: 12),
                   ),
                 ],
               ),
@@ -749,8 +709,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
                 foregroundColor: StudioColors.teal,
                 side: const BorderSide(color: StudioColors.borderStrong),
               ),
-              onPressed: () =>
-                  showControlsReference(context, widget.controller),
+              onPressed: () => showControlsReference(context, widget.controller),
               icon: const Icon(Icons.keyboard, size: 16),
               label: const Text('Controls'),
             ),
@@ -768,18 +727,13 @@ class _BriefingScreenState extends State<BriefingScreen> {
                 size: 18,
               ),
               label: Text(
-                widget.controller.isUnlocked(mission)
-                    ? 'Start mission'
-                    : 'Locked',
+                widget.controller.isUnlocked(mission) ? 'Start mission' : 'Locked',
               ),
               style: FilledButton.styleFrom(
                 backgroundColor: StudioColors.teal,
                 foregroundColor: StudioColors.sunken,
                 disabledBackgroundColor: StudioColors.surface,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 12,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               ),
             ),
           ],
@@ -795,8 +749,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
     color: StudioColors.teal,
   );
   String _number(int index) => (index + 1).toString().padLeft(2, '0');
-  String _name(MissionBrief m) =>
-      m.name.replaceFirst(RegExp(r'^Mission \d+:\s*'), '');
+  String _name(MissionBrief m) => m.name.replaceFirst(RegExp(r'^Mission \d+:\s*'), '');
 }
 
 /// The first paragraph sets the scene. Further paragraphs carry field orders.
@@ -903,9 +856,7 @@ class MissionCompleteScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final campaign = controller.campaignMissions;
     final index = campaign.indexWhere((m) => m.id == controller.missionId);
-    final next = index >= 0 && index + 1 < campaign.length
-        ? campaign[index + 1]
-        : null;
+    final next = index >= 0 && index + 1 < campaign.length ? campaign[index + 1] : null;
     final unlocked = next != null && controller.isUnlocked(next);
     final dispatch = controller.isPlaytestingCustomMission
         ? controller.missionDraft.debriefing
@@ -915,9 +866,7 @@ class MissionCompleteScreen extends StatelessWidget {
     final finished =
         index >= 0 &&
         !controller.isPlaytestingCustomMission &&
-        campaign.every(
-          (m) => controller.project.campaignCompleted.contains(m.id),
-        );
+        campaign.every((m) => controller.project.campaignCompleted.contains(m.id));
 
     return Positioned.fill(
       child: ColoredBox(
@@ -950,10 +899,7 @@ class MissionCompleteScreen extends StatelessWidget {
                   Text(
                     controller.missionTitle,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: StudioColors.textMuted,
-                    ),
+                    style: const TextStyle(fontSize: 13, color: StudioColors.textMuted),
                   ),
                   const SizedBox(height: 18),
                   if (dispatch.isNotEmpty) ...[
@@ -1056,10 +1002,7 @@ class _Stats extends StatelessWidget {
       }
     }
     final entries = <(String, String)>[
-      (
-        'Mission time',
-        '${elapsed ~/ 60}:${(elapsed % 60).toString().padLeft(2, '0')}',
-      ),
+      ('Mission time', '${elapsed ~/ 60}:${(elapsed % 60).toString().padLeft(2, '0')}'),
       (
         'Objectives',
         '${objectives.where((o) => o.complete).length} of ${objectives.length}',
@@ -1087,10 +1030,7 @@ class _Stats extends StatelessWidget {
                   width: 150,
                   child: Text(
                     label,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: StudioColors.textMuted,
-                    ),
+                    style: const TextStyle(fontSize: 12, color: StudioColors.textMuted),
                   ),
                 ),
                 Text(
@@ -1112,9 +1052,7 @@ class _Stats extends StatelessWidget {
                 Icon(
                   o.complete ? Icons.check_circle : Icons.remove_circle_outline,
                   size: 14,
-                  color: o.complete
-                      ? StudioColors.emerald
-                      : StudioColors.textMuted,
+                  color: o.complete ? StudioColors.emerald : StudioColors.textMuted,
                 ),
                 const SizedBox(width: 6),
                 Expanded(
@@ -1131,10 +1069,7 @@ class _Stats extends StatelessWidget {
                       if (awards[o.label] case final chapter?)
                         Text(
                           'Veteran support available in $chapter',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: StudioColors.teal,
-                          ),
+                          style: const TextStyle(fontSize: 12, color: StudioColors.teal),
                         ),
                     ],
                   ),

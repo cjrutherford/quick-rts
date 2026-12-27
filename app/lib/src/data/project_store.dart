@@ -51,8 +51,7 @@ class ProjectStore extends ChangeNotifier {
   /// Mission ids finished in the active campaign. Unlock rules live in the
   /// mission documents; this is only the record of what was beaten.
   List<String> get campaignCompleted => save.completed(activeCampaignId);
-  set campaignCompleted(List<String> ids) =>
-      save.setCompleted(activeCampaignId, ids);
+  set campaignCompleted(List<String> ids) => save.setCompleted(activeCampaignId, ids);
 
   /// Whether the player has finished or skipped the Basic Training tutorial.
   bool get tutorialDone => save.tutorialDone;
@@ -95,8 +94,7 @@ class ProjectStore extends ChangeNotifier {
         log('Created new project: $path');
       }
 
-      final data =
-          jsonDecode(await projectFile.readAsString()) as Map<String, dynamic>;
+      final data = jsonDecode(await projectFile.readAsString()) as Map<String, dynamic>;
       folder = path;
       scenes = List<String>.from(data['scenes'] as List? ?? const []);
       await _migrateLegacy(data);
@@ -119,8 +117,7 @@ class ProjectStore extends ChangeNotifier {
     try {
       final projectFile = File('$folder/project.json');
       if (!await projectFile.exists()) return false;
-      final data =
-          jsonDecode(await projectFile.readAsString()) as Map<String, dynamic>;
+      final data = jsonDecode(await projectFile.readAsString()) as Map<String, dynamic>;
       data['scenes'] = scenes;
       data['assets'] = assets;
       if (_legacyMigrated) {
@@ -225,12 +222,10 @@ class ProjectStore extends ChangeNotifier {
   /// Folds pre-SaveStore progress from project.json into the save (union).
   Future<void> _migrateLegacy(Map<String, dynamic> data) async {
     final hasLegacy =
-        data.containsKey('campaignCompleted') ||
-        data.containsKey('tutorialDone');
+        data.containsKey('campaignCompleted') || data.containsKey('tutorialDone');
     if (!hasLegacy) return;
     await loadSave();
-    final legacy = (data['campaignCompleted'] as List? ?? const [])
-        .whereType<String>();
+    final legacy = (data['campaignCompleted'] as List? ?? const []).whereType<String>();
     var changed = save.mergeCompleted(CampaignMeta.builtInFallback.id, legacy);
     if (data['tutorialDone'] == true && !save.tutorialDone) {
       save.tutorialDone = true;
@@ -260,11 +255,7 @@ class ProjectStore extends ChangeNotifier {
     save.replaceWith(incoming);
     final ok = await _persistSave();
     notifyListeners();
-    log(
-      ok
-          ? 'Imported save.'
-          : 'Imported save for this session (storage unavailable).',
-    );
+    log(ok ? 'Imported save.' : 'Imported save for this session (storage unavailable).');
     return null;
   }
 
@@ -475,8 +466,7 @@ class ProjectStore extends ChangeNotifier {
     try {
       final file = File('$folder/campaign_draft.json');
       if (!await file.exists()) return null;
-      final decoded =
-          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      final decoded = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
       return CampaignDraft.fromJson(decoded);
     } catch (e) {
       log('Could not read campaign draft: $e');
@@ -511,13 +501,9 @@ class ProjectStore extends ChangeNotifier {
       if (!await sharedDir.exists()) {
         await sharedDir.create(recursive: true);
       }
-      await File(
-        '${sharedDir.path}/$safeId.rtscampaign',
-      ).writeAsString(bundleJson);
+      await File('${sharedDir.path}/$safeId.rtscampaign').writeAsString(bundleJson);
     }
-    log(
-      'Released campaign bundle -> ${outFile.path} (${bundleJson.length} bytes).',
-    );
+    log('Released campaign bundle -> ${outFile.path} (${bundleJson.length} bytes).');
     return outFile.path;
   }
 
@@ -559,8 +545,7 @@ class ProjectStore extends ChangeNotifier {
         final canonical = entity.absolute.path;
         if (!seenPaths.add(canonical)) continue;
         try {
-          final m =
-              jsonDecode(await entity.readAsString()) as Map<String, dynamic>;
+          final m = jsonDecode(await entity.readAsString()) as Map<String, dynamic>;
           if (m['format'] != 'RTSCAMP1') continue;
           final missions = m['missions'] as List<dynamic>? ?? const [];
           found.add(

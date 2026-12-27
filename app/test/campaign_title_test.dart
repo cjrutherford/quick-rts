@@ -6,9 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('title opens the campaign and reset needs confirmation', (
-    tester,
-  ) async {
+  testWidgets('title opens the campaign and reset needs confirmation', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final storage = MemorySaveStore();
@@ -17,9 +15,7 @@ void main() {
       ..demoUnlockAll = true;
     await controller.project.loadSave();
     controller.project.campaignCompleted = ['mission_1'];
-    controller.project.save.rememberCrews(controller.project.activeCampaignId, [
-      'crew',
-    ]);
+    controller.project.save.rememberCrews(controller.project.activeCampaignId, ['crew']);
     controller.project.save.setCompleted('another', ['other']);
     await controller.project.persistCampaign();
     final originalSave = await controller.project.exportSave();
@@ -29,10 +25,8 @@ void main() {
         theme: buildStudioTheme(),
         home: ListenableBuilder(
           listenable: controller,
-          builder: (_, _) => CampaignTitle(
-            controller: controller,
-            onContinue: () => opened = true,
-          ),
+          builder: (_, _) =>
+              CampaignTitle(controller: controller, onContinue: () => opened = true),
         ),
       ),
     );
@@ -85,10 +79,8 @@ void main() {
   testWidgets('title actions fit a compact window', (tester) async {
     await tester.binding.setSurfaceSize(const Size(420, 600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    final controller = StudioController(
-      isWeb: true,
-      saveStore: MemorySaveStore(),
-    )..initialized = true;
+    final controller = StudioController(isWeb: true, saveStore: MemorySaveStore())
+      ..initialized = true;
     await controller.project.loadSave();
     await tester.pumpWidget(
       MaterialApp(

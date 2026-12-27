@@ -1,7 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart'
-    show debugPrint, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'src/rust/bridge.dart/frb_generated.dart' show RustLib;
@@ -69,9 +68,7 @@ Future<void> main() async {
       await BrowserContextMenu.disableContextMenu();
       await initWebEngine().timeout(_engineInitTimeout);
     } else {
-      await RustLib.init(
-        forceSameCodegenVersion: false,
-      ).timeout(_engineInitTimeout);
+      await RustLib.init(forceSameCodegenVersion: false).timeout(_engineInitTimeout);
     }
     debugPrint('Rust engine initialised (${kIsWeb ? "wasm facade" : "ffi"}).');
   } catch (e) {
@@ -108,11 +105,7 @@ class QuickRtsApp extends StatelessWidget {
 
 /// Full-screen explanation shown when the engine is unavailable.
 class EngineUnavailable extends StatelessWidget {
-  const EngineUnavailable({
-    required this.error,
-    required this.isWeb,
-    super.key,
-  });
+  const EngineUnavailable({required this.error, required this.isWeb, super.key});
 
   final String error;
   final bool isWeb;
@@ -132,11 +125,7 @@ class EngineUnavailable extends StatelessWidget {
               children: [
                 const Row(
                   children: [
-                    Icon(
-                      Icons.error_outline,
-                      color: StudioColors.crimson,
-                      size: 28,
-                    ),
+                    Icon(Icons.error_outline, color: StudioColors.crimson, size: 28),
                     SizedBox(width: 12),
                     Text(
                       'Simulation engine unavailable',
@@ -298,31 +287,26 @@ class _StudioViewState extends State<StudioView> {
                 // advertises a shortcut which does nothing is worse than no card.
                 const SingleActivator(LogicalKeyboardKey.f1): _StopIntent(),
                 const SingleActivator(LogicalKeyboardKey.f2): _HoldIntent(),
-                const SingleActivator(LogicalKeyboardKey.f3):
-                    _AttackMoveIntent(),
+                const SingleActivator(LogicalKeyboardKey.f3): _AttackMoveIntent(),
                 const SingleActivator(LogicalKeyboardKey.f4): _CentreIntent(),
                 const SingleActivator(LogicalKeyboardKey.f5): _WholeMapIntent(),
-                const SingleActivator(
-                  LogicalKeyboardKey.keyO,
-                  includeRepeats: false,
-                ): _ObjectivesIntent(),
+                const SingleActivator(LogicalKeyboardKey.keyO, includeRepeats: false):
+                    _ObjectivesIntent(),
                 const SingleActivator(LogicalKeyboardKey.keyZ, shift: true):
                     _ZoomOutIntent(),
                 const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
                     _UndoIntent(),
                 const SingleActivator(LogicalKeyboardKey.keyY, control: true):
                     _RedoIntent(),
-                const SingleActivator(LogicalKeyboardKey.delete):
-                    _DeleteSelectedIntent(),
-                const SingleActivator(
-                  LogicalKeyboardKey.space,
-                  includeRepeats: false,
-                ): _AlertJumpIntent(),
+                const SingleActivator(LogicalKeyboardKey.delete): _DeleteSelectedIntent(),
+                const SingleActivator(LogicalKeyboardKey.space, includeRepeats: false):
+                    _AlertJumpIntent(),
                 // Classic RTS Control Groups: Ctrl+1..9 assigns, 1..9 recalls
                 // (double-tap centers camera on the squad).
                 for (var i = 0; i < 9; i++) ...{
-                  SingleActivator(_digitKeys[i], control: true):
-                      _AssignGroupIntent(i + 1),
+                  SingleActivator(_digitKeys[i], control: true): _AssignGroupIntent(
+                    i + 1,
+                  ),
                   SingleActivator(_digitKeys[i]): _RecallGroupIntent(i + 1),
                 },
               },
@@ -342,8 +326,7 @@ class _StudioViewState extends State<StudioView> {
                 ),
                 _DeleteSelectedIntent: CallbackAction<_DeleteSelectedIntent>(
                   onInvoke: (_) {
-                    if (!_controller.isGameMode &&
-                        _controller.selectedUnits.isNotEmpty) {
+                    if (!_controller.isGameMode && _controller.selectedUnits.isNotEmpty) {
                       _controller.despawnSelected();
                     }
                     return null;
@@ -401,8 +384,7 @@ class _StudioViewState extends State<StudioView> {
                 ),
                 _AlertJumpIntent: CallbackAction<_AlertJumpIntent>(
                   onInvoke: (_) {
-                    if (_controller.isGameMode &&
-                        _controller.lastAlert != null) {
+                    if (_controller.isGameMode && _controller.lastAlert != null) {
                       _controller.alertJumpPending = true;
                     }
                     return null;
@@ -426,11 +408,7 @@ class _StudioViewState extends State<StudioView> {
                 ),
                 _ZoomOutIntent: CallbackAction<_ZoomOutIntent>(
                   onInvoke: (_) {
-                    _controller.zoomCamera(
-                      0.8,
-                      _controller.camX,
-                      _controller.camY,
-                    );
+                    _controller.zoomCamera(0.8, _controller.camX, _controller.camY);
                     return null;
                   },
                 ),
@@ -463,15 +441,9 @@ class _StudioViewState extends State<StudioView> {
                                         children: [
                                           CanvasView(controller: _controller),
                                           if (_controller.isGameMode)
-                                            MissionOverlay(
-                                              controller: _controller,
-                                            ),
-                                          OutcomeOverlay(
-                                            controller: _controller,
-                                          ),
-                                          TutorialOverlay(
-                                            controller: _controller,
-                                          ),
+                                            MissionOverlay(controller: _controller),
+                                          OutcomeOverlay(controller: _controller),
+                                          TutorialOverlay(controller: _controller),
                                           if (_controller.missionComplete)
                                             MissionCompleteScreen(
                                               controller: _controller,
@@ -582,10 +554,7 @@ class _TacticalMap extends StatelessWidget {
                     onTap: controller.jumpToLastAlert,
                     borderRadius: BorderRadius.circular(4),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       margin: const EdgeInsets.only(right: 6),
                       decoration: BoxDecoration(
                         color: StudioColors.crimson.withValues(alpha: 0.22),
@@ -611,10 +580,7 @@ class _TacticalMap extends StatelessWidget {
                   onTap: controller.toggleFogOfWar,
                   borderRadius: BorderRadius.circular(4),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     decoration: BoxDecoration(
                       color: controller.fogOfWarEnabled
                           ? StudioColors.violetWash
@@ -659,8 +625,7 @@ class _TypingAwareShortcuts extends ShortcutManager {
     final typing = focus?.findAncestorWidgetOfExactType<EditableText>() != null;
     if (typing) {
       final key = event.logicalKey;
-      final printable =
-          key.keyLabel.length == 1 || key == LogicalKeyboardKey.space;
+      final printable = key.keyLabel.length == 1 || key == LogicalKeyboardKey.space;
       final command = HardwareKeyboard.instance.isControlPressed;
       if ((printable && !command) || _editingKeys.contains(key)) {
         return KeyEventResult.ignored;
