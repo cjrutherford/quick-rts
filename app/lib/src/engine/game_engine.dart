@@ -79,6 +79,7 @@ class ObjectiveView {
     required this.detail,
     this.stakes = '',
     this.reaction = '',
+    this.headquartersLost = false,
   });
 
   final String label;
@@ -89,6 +90,7 @@ class ObjectiveView {
 
   /// `[Speaker] line`, said once when the objective is done.
   final String reaction;
+  final bool headquartersLost;
 
   bool get convoyLost => detail == 'convoy lost' || detail.startsWith('Convoy destroyed');
 }
@@ -512,6 +514,7 @@ class GameEngine {
         detail: m['detail'] as String? ?? '',
         stakes: m['stakes'] as String? ?? '',
         reaction: m['reaction'] as String? ?? '',
+        headquartersLost: m['headquartersLost'] == true,
       );
     }).toList();
   }

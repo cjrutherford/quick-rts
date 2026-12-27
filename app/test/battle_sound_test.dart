@@ -31,6 +31,7 @@ void main() {
   test('new tactical sounds have headroom, audible energy and a clean tail', () {
     for (final kind in [
       'weapon_fire',
+      'weapon_impact',
       'unit_death',
       'victory',
       'deploy',
@@ -39,7 +40,8 @@ void main() {
       'wind_high',
       'wind_soft',
     ]) {
-      final combat = kind == 'weapon_fire' || kind == 'unit_death';
+      final combat =
+          kind == 'weapon_fire' || kind == 'weapon_impact' || kind == 'unit_death';
       for (var faction = 0; faction < (combat ? 3 : 1); faction++) {
         for (final heavy in combat ? [true, false] : [false]) {
           final clip = synthesizeCue(kind, faction, heavy, '');

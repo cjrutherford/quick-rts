@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'sound_engine_stub.dart'
     if (dart.library.js_interop) 'sound_engine_web.dart'
@@ -63,14 +64,20 @@ class AudioCue {
 /// Cross-platform zero-dependency procedural RTS audio engine.
 ///
 /// Consumes structured `AudioEvent` batches drained from the Rust simulation
-/// (`weapon_fire`, `unit_death`, `order_move`, `order_attack`, `order_hold`,
+/// (`weapon_fire`, `weapon_impact`, `unit_death`, `order_move`, `order_attack`, `order_hold`,
 /// `order_stop`, `order_gather`, plus UI-raised `ui_select` / `ui_error`,
 /// `build_placed`, `unit_trained`, `radio_message`, `victory`, `defeat`) and
 /// synthesizes faction-distinct tactical sound effects via WebAudio on the web
 /// and pure-Dart PCM WAV synthesis on Linux desktop.
 class RtsSoundEngine {
-  RtsSoundEngine({this.enabled = true, double volume = 0.72})
-    : _volume = volume.clamp(0.0, 1.0);
+  RtsSoundEngine({
+    this.enabled = true,
+    double volume = 0.72,
+    void Function(String, int, bool, double, String, double)? output,
+  }) : _output = output ?? backend.playCue,
+       _volume = volume.clamp(0.0, 1.0);
+
+  final void Function(String, int, bool, double, String, double) _output;
 
   bool enabled;
   double _volume;
@@ -142,11 +149,12 @@ class RtsSoundEngine {
 
     if (gain < 0.045) return;
     final now = _clock.elapsedMilliseconds;
-    final throttleKey = kind == 'weapon_fire' || kind == 'unit_death'
-        ? '$kind:$alliance:${heavy ? 1 : 0}'
-        : kind;
+    final combat =
+        kind == 'weapon_fire' || kind == 'weapon_impact' || kind == 'unit_death';
+    final throttleKey = combat ? '$kind:$alliance:${heavy ? 1 : 0}' : kind;
     final minGapMs = switch (kind) {
       'weapon_fire' => 85,
+      'weapon_impact' => 135,
       'unit_death' => 95,
       'order_move' ||
       'order_attack' ||
@@ -164,9 +172,10 @@ class RtsSoundEngine {
     }
     _lastPlayedMs[throttleKey] = now;
 
-    final combat = kind == 'weapon_fire' || kind == 'unit_death';
-    final mix = combat ? (heavy ? 0.92 : 0.80) : 1.0;
-    backend.playCue(kind, alliance, heavy, _volume * gain * mix, voice, pan);
+    // Preserve stereo direction while keeping distant fights above the wind.
+    final level = combat ? math.sqrt(gain) : gain;
+    final mix = kind == 'weapon_impact' ? 0.85 : 1.0;
+    _output(kind, alliance, heavy, _volume * level * mix, voice, pan);
   }
 
   void dispose() {

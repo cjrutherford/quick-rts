@@ -140,6 +140,7 @@ class StudioController extends ChangeNotifier {
   void toggleSound() {
     sound.enabled = !sound.enabled;
     sound.unlock();
+    if (sound.enabled) sound.playEvent('weapon_fire');
     notifyListeners();
   }
 

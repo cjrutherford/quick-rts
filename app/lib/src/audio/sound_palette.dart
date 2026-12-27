@@ -6,6 +6,7 @@ const int sampleRate = 22050;
 String cueKey(String kind, int alliance, bool heavy, String voice) {
   if (kind.startsWith('order_') && voice.isNotEmpty) return '${kind}_$voice';
   if (kind == 'weapon_fire') return 'fire_${alliance}_${heavy ? 1 : 0}';
+  if (kind == 'weapon_impact') return heavy ? 'shell_hit' : 'round_hit';
   if (kind == 'unit_death') return 'death_${alliance}_${heavy ? 1 : 0}';
   return kind;
 }
@@ -125,7 +126,8 @@ Float64List synthesizeCue(String kind, int alliance, bool heavy, String voice) {
       if (alliance == 1) {
         // A pair of wet, uneven mandible snaps over a descending growl.
         return _mix([
-          _noiseBurst(0.052, 0.56, lpAlpha: 0.65),
+          _noiseBurst(0.075, 0.73, lpAlpha: 0.77),
+          _delayed(0.052, _sweep(0.22, 510, 132, 0.42)),
           _sweep(heavy ? 0.23 : 0.12, heavy ? 315 : 630, 98, 0.28),
           _delayed(0.036, _noiseBurst(0.11, 0.42, lpAlpha: 0.38)),
           _delayed(0.041, _sweep(0.10, 1130, 380, 0.13, saw: true)),
@@ -151,13 +153,27 @@ Float64List synthesizeCue(String kind, int alliance, bool heavy, String voice) {
         ]);
       }
       return _mix([
-        _noiseBurst(0.04, 0.46, lpAlpha: 0.86),
-        _sweep(0.095, 1380, 230, 0.28),
-        _sweep(0.12, 244, 76, 0.26),
-        _delayed(0.065, _noiseBurst(0.13, 0.18)),
+        // Short automatic burst with two distinct reports and a trailing echo.
+        _noiseBurst(0.086, 0.74, lpAlpha: 0.86),
+        _sweep(0.11, 1380, 230, 0.34),
+        _sweep(0.16, 310, 76, 0.36),
+        _delayed(0.075, _noiseBurst(0.098, 0.60, lpAlpha: 0.76)),
+        _delayed(0.075, _sweep(0.13, 970, 188, 0.35)),
+        _delayed(0.15, _noiseBurst(0.19, 0.26, lpAlpha: 0.42)),
+      ]);
+    case 'weapon_impact':
+      // The simulation resolves a shot immediately. Offset its strike so the
+      // muzzle report and impact remain distinct, even at point-blank range.
+      return _mix([
+        _delayed(0.105, _noiseBurst(heavy ? 0.34 : 0.12, 0.82, lpAlpha: 0.72)),
+        _delayed(0.105, _sweep(heavy ? 0.38 : 0.15, heavy ? 360 : 690, 86, 0.52)),
+        _delayed(0.122, _sweep(0.17, 2120, 1320, 0.23)),
+        if (heavy) _delayed(0.18, _noiseBurst(0.38, 0.55, lpAlpha: 0.3)),
       ]);
     case 'unit_death':
       return _mix([
+        _noiseBurst(0.14, 0.67, lpAlpha: 0.73),
+        _delayed(0.055, _sweep(0.30, 480, 110, 0.42)),
         _sweep(heavy ? 0.65 : 0.29, heavy ? 136 : 210, 39, 0.42),
         _noiseBurst(heavy ? 0.76 : 0.32, 0.62, lpAlpha: 0.22),
         for (var i = 0; i < (heavy ? 5 : 3); i++)

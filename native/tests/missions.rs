@@ -1393,3 +1393,72 @@ fn veteran_raiders_march_on_the_player_past_a_nearer_rival() {
         assert_eq!(goal.x < 0.0, veteran, "march destination: {goal:?}");
     }
 }
+
+#[test]
+fn losing_the_headquarters_ends_each_campaign_even_with_survivors_and_completed_orders() {
+    use native::game::{Archetype, CombatStats, GameStatus, UnitKind};
+    for mission in catalogue().built_in() {
+        let mut game = GameState::new();
+        game.load_mission_file(&mission).unwrap();
+        assert_eq!(
+            game.check_game_status(),
+            GameStatus::Playing,
+            "{}",
+            mission.id
+        );
+        for (_, (kind, stats)) in game.world.query_mut::<(&Archetype, &mut CombatStats)>() {
+            if stats.alliance == 0 && kind.kind == UnitKind::HeadQuarters {
+                stats.hp = 0.0;
+            }
+        }
+        for progress in &mut game.mission.as_mut().unwrap().progress {
+            progress.complete = true;
+        }
+        assert_eq!(
+            game.check_game_status(),
+            GameStatus::Defeat,
+            "{}",
+            mission.id
+        );
+        assert_eq!(game.objectives_json()[0]["headquartersLost"], true);
+        game.tick();
+        assert!(
+            game.world
+                .query::<&CombatStats>()
+                .iter()
+                .any(|(_, s)| s.alliance == 0 && s.hp > 0.0)
+        );
+        assert_eq!(
+            game.check_game_status(),
+            GameStatus::Defeat,
+            "{}",
+            mission.id
+        );
+    }
+}
+
+#[test]
+fn headquarters_rule_respects_custom_starts_and_multiple_bases() {
+    use native::game::{Archetype, CombatStats, GameStatus, UnitKind};
+    let mut mission = catalogue().built_in().remove(0);
+    let mut game = GameState::new();
+    mission
+        .spawns
+        .retain(|s| s.def_id != "vanguard_headquarters");
+    game.load_mission_file(&mission).unwrap();
+    assert_eq!(game.check_game_status(), GameStatus::Playing);
+
+    game.load_campaign_mission(0);
+    let first = game
+        .world
+        .query::<(&Archetype, &CombatStats)>()
+        .iter()
+        .find(|(_, (a, s))| a.kind == UnitKind::HeadQuarters && s.alliance == 0)
+        .unwrap()
+        .0;
+    let second = game.spawn_definition("vanguard_headquarters", 0.0, 0.0, None);
+    game.world.despawn(first).unwrap();
+    assert_eq!(game.check_game_status(), GameStatus::Playing);
+    game.world.get::<&mut CombatStats>(second).unwrap().alliance = 1;
+    assert_eq!(game.check_game_status(), GameStatus::Defeat);
+}

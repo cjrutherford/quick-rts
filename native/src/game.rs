@@ -880,6 +880,22 @@ impl Default for GameState {
 }
 
 impl GameState {
+    pub(crate) fn has_player_headquarters(&self) -> bool {
+        self.world
+            .query::<(&Archetype, &CombatStats)>()
+            .iter()
+            .any(|(_, (a, s))| {
+                a.kind == UnitKind::HeadQuarters && s.alliance == PLAYER_ALLIANCE && s.hp > 0.0
+            })
+    }
+
+    pub(crate) fn headquarters_lost(&self) -> bool {
+        self.mission
+            .as_ref()
+            .is_some_and(|m| m.requires_headquarters)
+            && !self.has_player_headquarters()
+    }
+
     pub fn check_game_status(&self) -> GameStatus {
         let mut player_count = 0;
         let mut enemy_count = 0;
@@ -892,7 +908,10 @@ impl GameState {
             }
         }
 
-        if player_count == 0 || self.mission.as_ref().is_some_and(|m| m.convoy_lost) {
+        if player_count == 0
+            || self.headquarters_lost()
+            || self.mission.as_ref().is_some_and(|m| m.convoy_lost)
+        {
             return GameStatus::Defeat;
         }
 
@@ -1541,7 +1560,7 @@ impl GameState {
                         d.0.starts_with("terrain_")
                             && u.position.distance(to_pos) < 0.13 / self.field_scale
                     });
-            let mut hit_player = false;
+            let mut hit_alliance = None;
             if let Ok(mut target_stats) = self.world.get::<&mut CombatStats>(target_id) {
                 // Flat armor mitigation with a minimum 1.0 damage floor so light
                 // swarm units tickle heavy armor while anti-armor weapons punch through.
@@ -1554,10 +1573,15 @@ impl GameState {
                     - target_stats.armor)
                     .max(1.0);
                 target_stats.hp -= effective_damage;
-                hit_player = target_stats.alliance == PLAYER_ALLIANCE;
+                hit_alliance = Some(target_stats.alliance);
             }
             let _ = self.world.insert_one(target_id, HitFlash(0.14));
-            if hit_player {
+            // A hit is heard at the target even when the shooter is in fog.
+            // Keep the origin hidden and coalesce volleys at the victim.
+            if let Some(side) = hit_alliance {
+                self.push_combat_audio("weapon_impact", side, damage >= 20.0, to_pos);
+            }
+            if hit_alliance == Some(PLAYER_ALLIANCE) {
                 contact.get_or_insert(target_id);
                 self.record_alert(to_pos);
             } else if alliance == PLAYER_ALLIANCE {
@@ -3550,7 +3574,7 @@ impl GameState {
     fn queue_cue(&mut self, cue: AudioEvent) {
         // Keep the nearest shot per weapon class. Otherwise a distant fight can
         // consume the frame's audio budget before the camera's battle is heard.
-        if matches!(cue.kind, "weapon_fire" | "unit_death")
+        if matches!(cue.kind, "weapon_fire" | "weapon_impact" | "unit_death")
             && let Some(old) = self
                 .audio_events
                 .iter_mut()

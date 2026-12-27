@@ -169,6 +169,8 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
   }
 
   Future<void> _onPointerDown(PointerDownEvent e) async {
+    // A tab returning from a suspended state may need a fresh user gesture.
+    c.sound.unlock();
     c.edgePanDir = Offset.zero;
     final point = _world(e.localPosition);
     final x = point.dx;

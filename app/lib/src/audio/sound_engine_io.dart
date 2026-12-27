@@ -48,7 +48,7 @@ String? _ensureWavFile(
   final existing = _wavCache[key];
   if (existing != null && File(existing).existsSync()) return existing;
 
-  final dir = Directory('${Directory.systemTemp.path}/quick_rts_sfx_v3');
+  final dir = Directory('${Directory.systemTemp.path}/quick_rts_sfx_v4');
   if (!dir.existsSync()) {
     dir.createSync(recursive: true);
   }
@@ -107,7 +107,10 @@ void playCue(
 ]) {
   final player = _detectPlayer();
   if (player == null || _activeProcesses >= 6) return;
-  if (_activeProcesses >= 4 && (kind == 'weapon_fire' || kind == 'unit_death')) return;
+  if (_activeProcesses >= 4 &&
+      (kind == 'weapon_fire' || kind == 'weapon_impact' || kind == 'unit_death')) {
+    return;
+  }
   final path = _ensureWavFile(
     kind,
     alliance,

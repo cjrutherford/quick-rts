@@ -1101,6 +1101,8 @@ pub struct Escorted {
 /// far each objective has got.
 #[derive(Debug, Clone, Default)]
 pub struct MissionRuntime {
+    /// Missions that deploy without a base can still be played as authored.
+    pub(crate) requires_headquarters: bool,
     pub convoy_lost: bool,
     next_raid: Vec<Option<u64>>,
     pub mission_id: String,
@@ -1143,6 +1145,30 @@ fn spread_offset(index: u32, spread: f32) -> (f32, f32) {
 }
 
 impl GameState {
+    /// Shared objective and failure information for desktop and browser HUDs.
+    pub fn objectives_json(&self) -> Vec<serde_json::Value> {
+        let headquarters_lost = self.headquarters_lost();
+        self.mission
+        .as_ref()
+        .map(|rt| {
+            rt.progress
+                .iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "label": p.label,
+                        "complete": p.complete,
+                        "fraction": p.fraction.unwrap_or(0.0),
+                        "detail": p.detail,
+                        "headquartersLost": headquarters_lost,
+                        "stakes": rt.active_file.as_ref().and_then(|m|m.world.stakes.get(&p.label)),
+                        "reaction": rt.active_file.as_ref().and_then(|m|m.world.reactions.get(&p.label)),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
     /// Place everything a mission declares.
     ///
     /// Returns an error rather than half-loading: a mission that fails to place
@@ -1301,6 +1327,7 @@ impl GameState {
 
         self.mission = Some(crate::missions::MissionRuntime {
             mission_id: mission.id.clone(),
+            requires_headquarters: self.has_player_headquarters(),
             convoy_lost: false,
             next_raid: vec![None; mission.objectives.len()],
             active_file: Some(std::sync::Arc::new(mission.clone())),

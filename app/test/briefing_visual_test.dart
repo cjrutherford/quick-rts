@@ -43,6 +43,34 @@ class _Campaign extends GameEngine {
 }
 
 void main() {
+  testWidgets('base loss explains why surviving troops cannot continue', (tester) async {
+    final c = _Controller()
+      ..missionId = 'm0'
+      ..briefingVisible = false
+      ..gameStatus = 'DEFEAT'
+      ..objectives = const [
+        ObjectiveView(
+          label: 'Hold the pass',
+          complete: true,
+          fraction: 1,
+          detail: '',
+          headquartersLost: true,
+        ),
+      ];
+    await c.refreshCampaign();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(children: [OutcomeOverlay(controller: c)]),
+        ),
+      ),
+    );
+    expect(find.text('Headquarters destroyed'), findsOneWidget);
+    expect(find.textContaining('repair the headquarters'), findsOneWidget);
+    expect(find.text('Campaign list'), findsOneWidget);
+    expect(find.text('Victory'), findsNothing);
+  });
+
   testWidgets('truck loss gives repair advice and a way back on compact screens', (
     tester,
   ) async {

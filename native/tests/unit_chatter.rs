@@ -163,3 +163,29 @@ fn rival_factions_fighting_do_not_report_player_contact() {
     first_of(&events, "weapon_fire");
     assert!(events.iter().all(|e| e["kind"] != "engaged"));
 }
+
+#[test]
+fn incoming_hits_are_audible_without_revealing_hidden_shooters() {
+    use native::game::CombatStats;
+    let mut g = arena();
+    let player = g.spawn_definition("vanguard_supply_truck", -0.15, 0.0, None);
+    for x in [0.60, 0.65] {
+        let enemy = g.spawn_definition("obsidian_colossus", x, 0.0, None);
+        g.world.get::<&mut CombatStats>(enemy).unwrap().attack_range = 1.0;
+    }
+    g.set_fog_of_war(true);
+    g.set_camera(0.0, 0.0, 2.0);
+    let before = g.world.get::<&CombatStats>(player).unwrap().hp;
+    g.tick();
+    assert!(g.world.get::<&CombatStats>(player).unwrap().hp < before);
+    let cues = drain(&mut g);
+    assert!(!cues.iter().any(|e| e["kind"] == "weapon_fire"));
+    let mut hits = cues.iter().filter(|e| e["kind"] == "weapon_impact");
+    let hit = hits.next().unwrap();
+    assert_eq!(hit["alliance"], 0);
+    assert!(hit["pan"].as_f64().unwrap() < 0.0);
+    assert!(
+        hits.next().is_none(),
+        "overlapping strikes should be mixed once"
+    );
+}

@@ -21,6 +21,7 @@ class OutcomeOverlay extends StatelessWidget {
     }
     final campaign = c.campaignMissions;
     final index = campaign.indexWhere((m) => m.id == c.missionId);
+    final baseLost = !victory && c.objectives.any((o) => o.headquartersLost);
     final lost = c.objectives.where((o) => o.convoyLost).firstOrNull;
     final truck = lost?.detail.startsWith('Convoy destroyed') ?? false;
     final notes = c.isPlaytestingCustomMission
@@ -31,10 +32,14 @@ class OutcomeOverlay extends StatelessWidget {
     final accent = victory ? StudioColors.emerald : StudioColors.crimson;
     final title = victory
         ? 'Victory'
+        : baseLost
+        ? 'Headquarters destroyed'
         : lost != null
         ? 'Convoy lost'
         : 'Your forces fell';
-    final advice = truck
+    final advice = baseLost
+        ? 'Keep a reserve at your base. Send a worker to repair the headquarters when it comes under fire.'
+        : truck
         ? 'Move your squad ahead of the truck to intercept ambushes. Keep a gatherer nearby to repair it.'
         : lost != null
         ? 'Scout the route first. Keep escorts with the convoy while another squad clears the road.'
@@ -77,9 +82,9 @@ class OutcomeOverlay extends StatelessWidget {
                       fontSize: 27,
                     ),
                   ),
-                  if (lost != null || c.missionTitle.isNotEmpty)
+                  if ((!baseLost && lost != null) || c.missionTitle.isNotEmpty)
                     Text(
-                      lost?.label ?? c.missionTitle,
+                      baseLost ? c.missionTitle : lost?.label ?? c.missionTitle,
                       style: const TextStyle(color: StudioColors.textMuted),
                     ),
                   if (!victory && advice.isNotEmpty) ...[

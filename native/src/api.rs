@@ -883,37 +883,16 @@ pub fn load_mission(index: u32) -> String {
     }
     serde_json::json!({
         "id": game.mission.as_ref().map(|m| m.mission_id.clone()).unwrap_or_default(),
-        "objectives": objectives_json(&game),
+        "objectives": game.objectives_json(),
     })
     .to_string()
-}
-
-fn objectives_json(game: &GameState) -> Vec<serde_json::Value> {
-    game.mission
-        .as_ref()
-        .map(|rt| {
-            rt.progress
-                .iter()
-                .map(|p| {
-                    serde_json::json!({
-                        "label": p.label,
-                        "complete": p.complete,
-                        "fraction": p.fraction.unwrap_or(0.0),
-                        "detail": p.detail,
-                        "stakes": rt.active_file.as_ref().and_then(|m|m.world.stakes.get(&p.label)),
-                        "reaction": rt.active_file.as_ref().and_then(|m|m.world.reactions.get(&p.label)),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// Live objective state for the HUD.
 #[frb(sync)]
 pub fn get_objectives_json() -> String {
     let game = GAME_STATE.read().unwrap();
-    serde_json::to_string(&objectives_json(&game)).unwrap_or_else(|_| "[]".to_string())
+    serde_json::to_string(&game.objectives_json()).unwrap_or_else(|_| "[]".to_string())
 }
 
 /// A `message` trigger's text, consumed once by the HUD.
@@ -1034,7 +1013,7 @@ pub fn playtest_mission_json(mission_json: String) -> String {
         "ok": true,
         "id": mission.id,
         "name": mission.name,
-        "objectives": objectives_json(&game),
+        "objectives": game.objectives_json(),
     })
     .to_string()
 }
