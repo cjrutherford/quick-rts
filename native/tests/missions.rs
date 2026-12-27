@@ -315,28 +315,91 @@ fn losing_every_unit_is_defeat_even_with_objectives_incomplete() {
 }
 
 #[test]
-fn a_trap_trigger_fires_exactly_once_however_many_ticks_land_on_it() {
+fn scripted_waves_arrive_at_full_strength_once_without_income() {
+    use native::game::WaveRaider;
     let mut game = GameState::new();
-    game.clear_units();
     game.load_mission("mission_1_siege_of_iron_pass").unwrap();
-
-    // Authored raid times enqueue orders. With no simulation ticks, there
-    // have been no deliveries and therefore no reinforcements.
-    game.tick_count = 60 * 60;
-    for _ in 0..3 {
-        game.run_mission_triggers();
-        let camps = game
-            .world
-            .query::<&native::world::Base>()
-            .iter()
-            .map(|(_, b)| (b.pending_orders(), b.spent))
-            .collect::<Vec<_>>();
-        assert_eq!(camps, vec![(8, 0)]);
-        assert_eq!(
-            game.world.query::<&native::world::Orders>().iter().count(),
-            0
-        );
+    let workers: Vec<_> = game
+        .world
+        .query::<&native::world::Freight>()
+        .iter()
+        .map(|(e, _)| e)
+        .collect();
+    for worker in workers {
+        game.world.despawn(worker).unwrap();
     }
+    game.tick_count = 30 * 60;
+    game.run_mission_triggers();
+    assert_eq!(game.world.query::<&WaveRaider>().iter().count(), 4);
+    assert_eq!(
+        game.mission.as_ref().unwrap().last_message.as_deref(),
+        Some("Swarm scouts approaching from the northeast")
+    );
+    game.run_mission_triggers();
+    assert_eq!(game.world.query::<&WaveRaider>().iter().count(), 4);
+    game.tick_count = 52 * 60;
+    game.run_mission_triggers();
+    assert_eq!(game.world.query::<&WaveRaider>().iter().count(), 8);
+}
+
+#[test]
+fn destroying_enemy_bases_stops_their_later_campaign_waves() {
+    let mut game = GameState::new();
+    game.load_mission("mission_1_siege_of_iron_pass").unwrap();
+    let bases: Vec<_> = game
+        .world
+        .query::<&native::world::Base>()
+        .iter()
+        .map(|(e, _)| e)
+        .collect();
+    for base in bases {
+        game.world
+            .get::<&mut native::game::CombatStats>(base)
+            .unwrap()
+            .hp = 0.0;
+    }
+    game.tick_count = 30 * 60;
+    game.run_mission_triggers();
+    assert_eq!(
+        game.world
+            .query::<&native::game::WaveRaider>()
+            .iter()
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn destroying_one_hatchery_stops_its_own_wave_but_not_the_other() {
+    let mut game = GameState::new();
+    assert!(game.load_campaign_mission(5));
+    let hatchery = game
+        .world
+        .query::<&native::world::Base>()
+        .iter()
+        .find(|(_, base)| base.plan.home == [0.68, 0.62])
+        .unwrap()
+        .0;
+    game.world
+        .get::<&mut native::game::CombatStats>(hatchery)
+        .unwrap()
+        .hp = 0.0;
+    let mission = &catalogue().built_in()[5];
+    let wave_index = mission.triggers.iter().position(|trigger|
+        matches!(trigger, missions::Trigger::SpawnWave { at_second, .. } if *at_second == 75.0)
+    ).unwrap();
+    game.mission.as_mut().unwrap().fired = (0..mission.triggers.len())
+        .filter(|i| *i != wave_index)
+        .collect();
+    game.tick_count = 75 * 60;
+    game.run_mission_triggers();
+    assert_eq!(
+        game.world
+            .query::<&native::game::WaveRaider>()
+            .iter()
+            .count(),
+        4
+    );
 }
 
 #[test]
@@ -1228,4 +1291,52 @@ fn eliminate_waits_for_the_target_factions_last_wave() {
             .detail
             .contains("remaining")
     );
+}
+
+#[test]
+fn authored_campaign_waves_arrive_at_full_strength_on_walkable_ground() {
+    use native::game::{Unit, WaveRaider};
+    for (index, mission) in catalogue().built_in().iter().enumerate() {
+        let mut game = GameState::new();
+        assert!(game.load_campaign_mission(index));
+        let mut times: Vec<_> = mission
+            .triggers
+            .iter()
+            .filter_map(|t| match t {
+                missions::Trigger::SpawnWave { at_second, .. } => Some(*at_second),
+                _ => None,
+            })
+            .collect();
+        times.sort_by(f32::total_cmp);
+        times.dedup();
+        for second in times {
+            let before = game.world.query::<&WaveRaider>().iter().count();
+            let expected: usize = mission
+                .triggers
+                .iter()
+                .filter_map(|trigger| match trigger {
+                    missions::Trigger::SpawnWave {
+                        at_second, wave, ..
+                    } if *at_second == second => Some(wave),
+                    _ => None,
+                })
+                .flat_map(|wave| &wave.spawns)
+                .filter(|spawn| native::content::content().require(&spawn.def_id).speed > 0.0)
+                .map(|spawn| spawn.count.max(1) as usize)
+                .sum();
+            game.tick_count = (second * 60.0).ceil() as u64;
+            game.run_mission_triggers();
+            let after = game.world.query::<&WaveRaider>().iter().count();
+            assert_eq!(after - before, expected, "{} wave at {second}s", mission.id);
+        }
+        for (_, (_, unit)) in game.world.query::<(&WaveRaider, &Unit)>().iter() {
+            let (x, y) = game.world_to_grid(unit.position);
+            assert!(
+                game.map.is_walkable(x, y),
+                "{} wave unit spawned on blocked ground at {:?}",
+                mission.id,
+                unit.position
+            );
+        }
+    }
 }

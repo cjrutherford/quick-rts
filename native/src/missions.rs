@@ -1451,6 +1451,46 @@ impl GameState {
         serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string())
     }
 
+    fn reinforcements_available(&self, spawn: &crate::missions::Spawn) -> bool {
+        let side = spawn.alliance.or_else(|| {
+            crate::content::content()
+                .get(&spawn.def_id)
+                .map(|d| d.faction.alliance())
+        });
+        if !self.theater.managed || !matches!(side, Some(1 | 2)) {
+            return true;
+        }
+        let mission = self.mission.as_ref().and_then(|runtime| {
+            runtime.active_file.clone().or_else(|| {
+                crate::missions::catalogue()
+                    .get(&runtime.mission_id)
+                    .map(std::sync::Arc::new)
+            })
+        });
+        let source = mission.as_ref().and_then(|mission| {
+            mission
+                .world
+                .bases
+                .iter()
+                .filter(|base| Some(base.alliance) == side)
+                .min_by(|a, b| {
+                    let distance =
+                        |p: [f32; 2]| (p[0] - spawn.x).powi(2) + (p[1] - spawn.y).powi(2);
+                    distance(a.home).total_cmp(&distance(b.home))
+                })
+        });
+        source.is_some_and(|source| {
+            self.world
+                .query::<(&crate::world::Base, &CombatStats)>()
+                .iter()
+                .any(|(_, (base, stats))| {
+                    base.plan.alliance == source.alliance
+                        && base.plan.home == source.home
+                        && stats.hp > 0.0
+                })
+        })
+    }
+
     fn place_spawn(&mut self, spawn: &crate::missions::Spawn) -> Result<Vec<hecs::Entity>, String> {
         let (id, structure, is_worker) = {
             let table = crate::content::content();
@@ -1589,15 +1629,18 @@ impl GameState {
             };
             match trigger {
                 crate::missions::Trigger::SpawnWave { wave, label, .. } => {
-                    let mut queued = false;
+                    let mut spawned = false;
                     for spawn in &wave.spawns {
-                        if self.requisition(spawn, if queued { "" } else { &label }) {
-                            queued = true;
+                        // Scripted reinforcements are authored encounters, not
+                        // production orders. A destroyed faction's bases still
+                        // cut off its future campaign reinforcements.
+                        if !self.reinforcements_available(spawn) {
                             continue;
                         }
                         // A wave that cannot place is a content bug, but it must
                         // not take the simulation down mid-mission.
                         if let Ok(entities) = self.place_spawn(spawn) {
+                            spawned |= !entities.is_empty();
                             for entity in entities {
                                 let is_mobile = self
                                     .world
@@ -1605,13 +1648,23 @@ impl GameState {
                                     .map(|u| u.speed > 0.0)
                                     .unwrap_or(false);
                                 if is_mobile {
+                                    let pos = self.world.get::<&Unit>(entity).unwrap().position;
+                                    let (x, y) = self.world_to_grid(pos);
+                                    if !self.map.is_walkable(x, y)
+                                        && let Some(exit) = self
+                                            .walkable_neighbours(pos, self.escape_radius_cells(pos))
+                                            .first()
+                                        && let Ok(mut unit) = self.world.get::<&mut Unit>(entity)
+                                    {
+                                        unit.position = *exit;
+                                    }
                                     let _ = self.world.insert_one(entity, crate::game::WaveRaider);
                                 }
                             }
                             self.record_alert(glam::Vec3::new(spawn.x, spawn.y, 0.0));
                         }
                     }
-                    if !queued
+                    if spawned
                         && !label.is_empty()
                         && let Some(rt) = self.mission.as_mut()
                     {

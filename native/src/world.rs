@@ -55,7 +55,6 @@ fn point(p: [f32; 2]) -> Vec3 {
     Vec3::new(p[0], p[1], 0.)
 }
 pub struct Retry(u64, Vec3);
-struct Routed(u64);
 pub struct Generated;
 /// An authored garrison sealed in its emplacement until an operation releases it.
 pub struct Dormant {
@@ -70,10 +69,8 @@ pub struct Construction {
 
 pub struct Orders {
     home: Entity,
-    rally: Vec3,
     waypoint: usize,
     goal: Option<Vec3>,
-    retreat: bool,
 }
 pub struct Freight {
     home: Entity,
@@ -431,18 +428,6 @@ impl GameState {
             return;
         }
         let now = self.tick_count;
-        // Cut-off patrols withdraw toward their own edge of the map. Survivors
-        // trapped behind a blocked crossing surrender after 45 seconds.
-        let leaving: Vec<_> = self
-            .world
-            .query::<(&Unit, &Routed)>()
-            .iter()
-            .filter(|(_, (u, r))| u.position.x.abs().max(u.position.y.abs()) > 0.96 || now >= r.0)
-            .map(|(e, _)| e)
-            .collect();
-        for e in leaving {
-            let _ = self.world.despawn(e);
-        }
         let mut moves = vec![];
         let mut abandon = vec![];
         if now.is_multiple_of(30) {
@@ -479,7 +464,8 @@ impl GameState {
             }
         }
         for e in abandon.drain(..) {
-            let _ = self.world.despawn(e);
+            let _ = self.world.remove_one::<Freight>(e);
+            let _ = self.world.remove_one::<Path>(e);
         }
         let threats: Vec<_> = self
             .world
@@ -630,10 +616,8 @@ impl GameState {
                     Generated,
                     Orders {
                         home: h,
-                        rally: p,
                         waypoint: 0,
                         goal,
-                        retreat: false,
                     },
                 ),
             );
@@ -641,7 +625,7 @@ impl GameState {
         let targets = threats;
         for (e, (u, s, o)) in self
             .world
-            .query::<(&Unit, &mut CombatStats, &mut Orders)>()
+            .query::<(&Unit, &CombatStats, &mut Orders)>()
             .iter()
         {
             let Ok(mut b) = self.world.get::<&mut Base>(o.home) else {
@@ -661,22 +645,7 @@ impl GameState {
                 // A scout has searched the contact. Do not pull it back on every patrol lap.
                 b.last_seen = None;
             }
-            if s.hp < s.max_hp * 0.24 {
-                o.retreat = true
-            }
-            let goal = if o.retreat {
-                if p.distance(h) < 0.19 / self.field_scale {
-                    if b.gold >= 1 && now.is_multiple_of(30) {
-                        b.gold -= 1;
-                        b.spent += 1;
-                        s.hp = (s.hp + 5.).min(s.max_hp);
-                    }
-                    if s.hp >= s.max_hp * 0.75 || b.gold == 0 {
-                        o.retreat = false
-                    }
-                }
-                h
-            } else if let Some(v) = near {
+            let goal = if let Some(v) = near {
                 if p.distance(v) <= s.attack_range {
                     moves.push((e, p, None));
                     continue;
@@ -715,20 +684,12 @@ impl GameState {
                 moves.push((e, p, Some(goal)));
             }
         }
-        let mut routes = std::collections::HashMap::new();
         for e in abandon {
-            let Some(rally) = self.world.get::<&Orders>(e).ok().map(|o| o.rally) else {
-                continue;
-            };
-            let exit = Vec3::new(rally.x.signum() * 0.989, rally.y, 0.);
-            let (x, y) = self.world_to_grid(exit);
-            let cell = (x as usize, y as usize);
-            let field = routes
-                .entry(cell)
-                .or_insert_with(|| FlowTarget::new(cell, exit, &self.map));
+            // Surviving soldiers remain targetable and continue fighting after
+            // losing their base instead of disappearing at the map edge.
             let _ = self.world.remove_one::<Orders>(e);
             let _ = self.world.remove_one::<Path>(e);
-            let _ = self.world.insert(e, (Routed(now + 45 * 60), field.clone()));
+            let _ = self.world.insert_one(e, WaveRaider);
         }
         for (e, p, g) in moves {
             if let Some(goal) = g {

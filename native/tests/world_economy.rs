@@ -421,3 +421,48 @@ fn elevation_cliffs_block_both_planners_until_a_ramp_opens() {
         assert!(!g.map.can_step(mid as i32 - 1, 12, mid as i32, 13));
     }
 }
+
+#[test]
+fn wounded_patrols_keep_fighting_and_survive_their_base_loss() {
+    let mut g = camp();
+    for _ in 0..2700 {
+        g.tick();
+        if g.world.query::<&Orders>().iter().next().is_some() {
+            break;
+        }
+    }
+    let soldier = g
+        .world
+        .query::<&Orders>()
+        .iter()
+        .next()
+        .map(|(e, _)| e)
+        .expect("camp must produce a patrol");
+    let home = g.world.query::<&Base>().iter().next().unwrap().0;
+    let start = g.world.get::<&Unit>(soldier).unwrap().position;
+    let target = g.spawn_definition("vanguard_infantry", start.x - 0.20, start.y, None);
+    {
+        let mut s = g.world.get::<&mut CombatStats>(soldier).unwrap();
+        s.hp = s.max_hp * 0.1;
+        s.damage = 0.0;
+    }
+    g.world.get::<&mut CombatStats>(target).unwrap().damage = 0.0;
+    for _ in 0..120 {
+        g.tick();
+    }
+    let after = g.world.get::<&Unit>(soldier).unwrap().position;
+    let target_pos = g.world.get::<&Unit>(target).unwrap().position;
+    assert!(
+        after.distance(target_pos) < start.distance(target_pos),
+        "wounded patrol should advance toward the enemy"
+    );
+    g.world.despawn(home).unwrap();
+    g.tick_world();
+    assert!(g.world.get::<&Orders>(soldier).is_err());
+    g.tick_count += 46 * 60;
+    g.tick_world();
+    assert!(
+        g.world.contains(soldier),
+        "survivors must not disappear when their base is lost"
+    );
+}
