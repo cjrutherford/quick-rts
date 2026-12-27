@@ -207,6 +207,14 @@ class _BriefingScreenState extends State<BriefingScreen> {
                     color: c.liveries.colour(side, colour),
                   ),
                 ),
+            if (c.isUnlocked(mission))
+              FilterChip(
+                tooltip: 'Larger enemy waves (about 50% more troops).',
+                label: const Text('Veteran waves', style: TextStyle(fontSize: 12)),
+                visualDensity: VisualDensity.compact,
+                selected: c.veteranWaves,
+                onSelected: (value) => setState(() => c.veteranWaves = value),
+              ),
             SizedBox(
               height: 34,
               child: compact

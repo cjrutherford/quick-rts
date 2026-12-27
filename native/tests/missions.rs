@@ -1340,3 +1340,56 @@ fn authored_campaign_waves_arrive_at_full_strength_on_walkable_ground() {
         }
     }
 }
+
+#[test]
+fn veteran_waves_reinforce_hostile_combatants_only() {
+    use native::game::WaveRaider;
+    let mut doc = serde_json::to_value(&catalogue().built_in()[0]).unwrap();
+    doc["veteran_waves"] = serde_json::json!(true);
+    let spawns = doc["triggers"][1]["wave"]["spawns"].as_array_mut().unwrap();
+    spawns.push(serde_json::json!({"def_id":"vanguard_infantry","x":0.0,"y":0.0,"count":2}));
+    let mission = missions::validate_mission_str(&doc.to_string()).unwrap();
+    let mut game = GameState::new();
+    game.load_mission_file(&mission).unwrap();
+    game.tick_count = 30 * 60;
+    game.run_mission_triggers();
+    let mut counts = [0usize; 4];
+    for (_, (_, stats)) in game
+        .world
+        .query::<(&WaveRaider, &native::game::CombatStats)>()
+        .iter()
+    {
+        counts[stats.alliance as usize] += 1;
+    }
+    assert_eq!(counts, [2, 6, 0, 0]);
+}
+
+#[test]
+fn veteran_raiders_march_on_the_player_past_a_nearer_rival() {
+    use native::game::{FlowTarget, WaveRaider};
+    for veteran in [false, true] {
+        let mut mission = catalogue().built_in()[0].clone();
+        mission.veteran_waves = veteran;
+        let mut game = GameState::new();
+        game.load_mission_file(&mission).unwrap();
+        game.world.clear();
+        for row in &mut game.map.grid {
+            row.fill(true);
+        }
+        for row in &mut game.map.occupied {
+            row.fill(false);
+        }
+        let raider = game.spawn_definition("swarm_spawnling", 0.0, 0.0, None);
+        game.world.insert_one(raider, WaveRaider).unwrap();
+        game.spawn_definition("obsidian_sentinel", 0.35, 0.0, None);
+        game.spawn_definition("vanguard_infantry", -0.70, 0.0, None);
+        game.tick();
+        let goal = game
+            .world
+            .get::<&FlowTarget>(raider)
+            .unwrap()
+            .0
+            .target_world;
+        assert_eq!(goal.x < 0.0, veteran, "march destination: {goal:?}");
+    }
+}

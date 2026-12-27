@@ -129,3 +129,37 @@ fn barks_are_optional_when_parsing_definitions() {
     let parsed: native::content::UnitDefinition = serde_json::from_value(v).unwrap();
     assert!(parsed.barks.is_empty());
 }
+
+#[test]
+fn first_contact_is_audible_at_high_zoom_and_rearms_after_quiet() {
+    let mut g = arena();
+    g.set_camera(-0.75, -0.75, 8.0);
+    g.spawn_definition("vanguard_infantry", 0.65, 0.65, None);
+    g.spawn_definition("swarm_ravager", 0.70, 0.65, None);
+    g.tick();
+    let events = drain(&mut g);
+    assert_eq!(first_of(&events, "engaged")["unit"], "vanguard_infantry");
+    assert!(first_of(&events, "weapon_fire")["gain"].as_f64().unwrap() >= 0.21);
+    for _ in 0..90 {
+        g.tick();
+    }
+    let sustained = drain(&mut g);
+    first_of(&sustained, "weapon_fire");
+    assert!(sustained.iter().all(|e| e["kind"] != "engaged"));
+    g.tick_count += 360;
+    for _ in 0..90 {
+        g.tick();
+    }
+    first_of(&drain(&mut g), "engaged");
+}
+
+#[test]
+fn rival_factions_fighting_do_not_report_player_contact() {
+    let mut g = arena();
+    g.spawn_definition("obsidian_sentinel", 0.0, 0.0, None);
+    g.spawn_definition("swarm_ravager", 0.05, 0.0, None);
+    g.tick();
+    let events = drain(&mut g);
+    first_of(&events, "weapon_fire");
+    assert!(events.iter().all(|e| e["kind"] != "engaged"));
+}

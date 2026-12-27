@@ -137,4 +137,6 @@ void playCue(
       });
 }
 
+void unlockAudio() {}
+
 void disposeAudio() {}

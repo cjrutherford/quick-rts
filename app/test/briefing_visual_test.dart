@@ -114,6 +114,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Guided Basic Training'), findsOneWidget);
+      expect(c.veteranWaves, isFalse);
+      await tester.tap(find.text('Veteran waves'));
+      await tester.pumpAndSettle();
+      expect(c.veteranWaves, isTrue);
       if (size.width == 1280) expect(find.text('Pass 9').hitTestable(), findsOneWidget);
       await tester.ensureVisible(find.text('Pass 1'));
       await tester.pumpAndSettle();

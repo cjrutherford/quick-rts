@@ -757,6 +757,7 @@ pub struct GameState {
     /// for quick camera jump (`Space`).
     pub last_alert_pos: Option<Vec3>,
     last_alert_tick: u64,
+    last_contact_tick: Option<u64>,
 }
 
 pub struct Unit {
@@ -939,6 +940,7 @@ impl GameState {
             skirmish_ai_enabled: false,
             last_alert_pos: None,
             last_alert_tick: 0,
+            last_contact_tick: None,
         };
 
         // Paint elevation ridge with chokepoint pass at (0.0, 0.0)
@@ -1243,6 +1245,11 @@ impl GameState {
         // combatant (true 3-faction hostility: Swarm vs Obsidian vs Vanguard).
         // Garrison defenders engage within local aggro_radius; scripted
         // WaveRaiders march across the entire map to engage the nearest hostile.
+        let veteran_waves = self
+            .mission
+            .as_ref()
+            .and_then(|rt| rt.active_file.as_ref())
+            .is_some_and(|file| file.veteran_waves);
         let mut aggro_orders = Vec::new();
         {
             let live_combatants: Vec<(Vec3, u8)> = self
@@ -1265,6 +1272,9 @@ impl GameState {
                         let has_path = self.world.get::<&Path>(id).is_ok_and(|p| !p.0.is_empty());
                         if !has_flow && !has_path {
                             let is_raider = self.world.get::<&WaveRaider>(id).is_ok();
+                            // Veteran columns march on the player. They still
+                            // fight rival factions encountered along the route.
+                            let assault = is_raider && veteran_waves;
                             let aggro_radius = if is_raider {
                                 f32::INFINITY
                             } else if stats.alliance == 1 {
@@ -1275,7 +1285,9 @@ impl GameState {
                             let mut nearest_hostile = None;
                             let mut min_d = aggro_radius / self.field_scale;
                             for &(hp, other_alliance) in &live_combatants {
-                                if other_alliance == stats.alliance {
+                                if other_alliance == stats.alliance
+                                    || (assault && other_alliance != PLAYER_ALLIANCE)
+                                {
                                     continue;
                                 }
                                 let d = (hp - unit.position).length();
@@ -1488,6 +1500,7 @@ impl GameState {
             }
         }
 
+        let mut contact = None;
         for (attacker_id, target_id, damage, splash_radius, from_pos, to_pos, alliance) in attacks {
             let aim = to_pos - from_pos;
             if aim.x * aim.x + aim.y * aim.y > 1e-8
@@ -1545,7 +1558,11 @@ impl GameState {
             }
             let _ = self.world.insert_one(target_id, HitFlash(0.14));
             if hit_player {
+                contact.get_or_insert(target_id);
                 self.record_alert(to_pos);
+            } else if alliance == PLAYER_ALLIANCE {
+                // Prefer a firing unit over a target that may be unarmed.
+                contact = Some(attacker_id);
             }
 
             // Heavy artillery splash (Ironclad Siege Tank & Obsidian Colossus):
@@ -1591,6 +1608,17 @@ impl GameState {
                 }
             }
             self.push_combat_audio("weapon_fire", alliance, damage >= 20.0, from_pos);
+        }
+
+        // One transmission on contact, rearmed by six seconds of quiet.
+        if let Some(entity) = contact
+            && self
+                .last_contact_tick
+                .replace(self.tick_count)
+                .is_none_or(|last| self.tick_count.saturating_sub(last) >= 360)
+        {
+            let unit = self.world.get::<&DefinitionRef>(entity).map_or("", |d| d.0);
+            self.push_audio_voiced("engaged", PLAYER_ALLIANCE, false, "", unit);
         }
 
         let mut dead_entities = Vec::new();
@@ -3203,6 +3231,7 @@ impl GameState {
         self.audio_events.clear();
         self.last_alert_pos = None;
         self.last_alert_tick = 0;
+        self.last_contact_tick = None;
         if self.fog_of_war_enabled {
             self.visibility = vec![vec![0; self.map.size()]; self.map.size()];
         } else {
@@ -3505,7 +3534,8 @@ impl GameState {
         }
         let delta = (pos - self.camera.pos) / self.camera.half_extent();
         let distance = delta.truncate().length();
-        let gain = 1.0 / (1.0 + 0.55 * distance * distance);
+        // Keep distant friendly battles audible even at tactical zoom.
+        let gain = 0.22 + 0.78 / (1.0 + 0.42 * distance * distance);
         self.queue_cue(AudioEvent {
             kind,
             alliance,

@@ -99,6 +99,21 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _announceContact(String unitId) {
+    if (!isGameMode || briefingVisible || gameStatus != 'PLAYING') return;
+    final def = unitDefinitions.where((d) => d.id == unitId).firstOrNull;
+    final lines = def?.barks['attack'];
+    // Structures and transports report through command.
+    final hasVoice = lines != null && lines.isNotEmpty;
+    final line = hasVoice
+        ? (lines.contains('Engaging hostiles.') ? 'Engaging hostiles.' : lines.first)
+        : 'Contact, opening fire!';
+    missionVoice.acknowledge(hasVoice ? unitId : 'vanguard_commander', line);
+    unitReply = "${def?.name ?? 'Command'}: ${hasVoice ? line : 'Under attack!'}";
+    _barkShownAt = DateTime.now();
+    notifyListeners();
+  }
+
   /// Soft blip (and a select bark) when a selection action left units selected.
   void playSelectionFeedback() {
     final selected = selectedUnits;
@@ -124,6 +139,7 @@ class StudioController extends ChangeNotifier {
 
   void toggleSound() {
     sound.enabled = !sound.enabled;
+    sound.unlock();
     notifyListeners();
   }
 
@@ -249,7 +265,9 @@ class StudioController extends ChangeNotifier {
   /// In-game "Basic Training" coach; see [TutorialCoach].
   late final TutorialCoach tutorial = TutorialCoach(onDone: _onTutorialDone);
 
-  /// Briefing toggle: run the guided tutorial when mission 1 starts.
+  /// Session choice shared by retries and subsequent campaign chapters.
+  bool veteranWaves = false;
+
   /// `null` until the player touches it, then it follows [guidedTutorial].
   bool? _guidedTutorialChoice;
   bool get guidedTutorial => _guidedTutorialChoice ?? !project.tutorialDone;
@@ -1262,10 +1280,14 @@ class StudioController extends ChangeNotifier {
     try {
       final raw = await engine.drainAudioEventsJson();
       final cues = AudioCue.parseBatch(raw);
-      for (final cue in cues) {
-        if (cue.unit.isNotEmpty) showBark(cue.kind, cue.unit);
-      }
       sound.playCues(cues);
+      for (final cue in cues) {
+        if (cue.kind == 'engaged') {
+          _announceContact(cue.unit);
+        } else if (cue.unit.isNotEmpty) {
+          showBark(cue.kind, cue.unit);
+        }
+      }
     } catch (_) {
       // Never let audio draining disrupt the frame loop or fake-engine tests.
     }

@@ -81,6 +81,10 @@ class RtsSoundEngine {
   int _gust = 0;
   final _clock = Stopwatch()..start();
 
+  void unlock() {
+    if (enabled) backend.unlockAudio();
+  }
+
   void beginMission(String theme) {
     _weather = switch (theme) {
       'frost' || 'obsidian' => 'wind_high',
@@ -112,6 +116,7 @@ class RtsSoundEngine {
   void playCues(Iterable<AudioCue> cues) {
     if (!enabled || _volume <= 0.001) return;
     for (final cue in cues) {
+      if (cue.kind == 'engaged') continue; // Voiced on the unit channel.
       playEvent(
         cue.kind,
         alliance: cue.alliance,
@@ -160,7 +165,7 @@ class RtsSoundEngine {
     _lastPlayedMs[throttleKey] = now;
 
     final combat = kind == 'weapon_fire' || kind == 'unit_death';
-    final mix = combat ? (heavy ? 0.64 : 0.52) : 1.0;
+    final mix = combat ? (heavy ? 0.92 : 0.80) : 1.0;
     backend.playCue(kind, alliance, heavy, _volume * gain * mix, voice, pan);
   }
 

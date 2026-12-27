@@ -43,6 +43,9 @@ pub const CAMPAIGN_FORMAT: &str = "RTSCAMP1";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MissionFile {
+    /// Runtime difficulty override on a copy of the campaign chapter.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub veteran_waves: bool,
     /// Linear battlefield size relative to the original normalized map.
     #[serde(default = "default_field_scale")]
     pub field_scale: f32,
@@ -1372,6 +1375,7 @@ impl GameState {
         };
 
         MissionFile {
+            veteran_waves: false,
             field_scale: meta.field_scale,
             world: meta.world,
             format: MISSION_FORMAT.to_string(),
@@ -1630,16 +1634,28 @@ impl GameState {
             match trigger {
                 crate::missions::Trigger::SpawnWave { wave, label, .. } => {
                     let mut spawned = false;
-                    for spawn in &wave.spawns {
+                    for mut spawn in wave.spawns {
                         // Scripted reinforcements are authored encounters, not
                         // production orders. A destroyed faction's bases still
                         // cut off its future campaign reinforcements.
-                        if !self.reinforcements_available(spawn) {
+                        if !self.reinforcements_available(&spawn) {
                             continue;
                         }
                         // A wave that cannot place is a content bug, but it must
                         // not take the simulation down mid-mission.
-                        if let Ok(entities) = self.place_spawn(spawn) {
+                        if mission.veteran_waves
+                            && let Some(def) = crate::content::content().get(&spawn.def_id)
+                            && matches!(
+                                spawn.alliance.unwrap_or_else(|| def.faction.alliance()),
+                                1 | 2
+                            )
+                            && def.speed > 0.0
+                            && def.damage > 0.0
+                        {
+                            // Reinforce each combat group at its own entrance.
+                            spawn.count += spawn.count.div_ceil(2).min(6);
+                        }
+                        if let Ok(entities) = self.place_spawn(&spawn) {
                             spawned |= !entities.is_empty();
                             for entity in entities {
                                 let is_mobile = self

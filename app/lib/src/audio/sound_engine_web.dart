@@ -9,6 +9,23 @@ web.AudioContext? _context;
 final _buffers = <String, web.AudioBuffer>{};
 web.DynamicsCompressorNode? _limiter;
 
+web.AudioContext _readyContext() {
+  final context = _context ??= web.AudioContext();
+  if (context.state == 'suspended' || context.state == 'interrupted') {
+    context.resume();
+  }
+  return context;
+}
+
+/// Called synchronously from the deployment gesture, before loading the map.
+void unlockAudio() {
+  try {
+    _readyContext();
+  } catch (_) {
+    // Browsers without Web Audio can still play the mission.
+  }
+}
+
 /// Reuse the desktop samples. Only gain and stereo position vary by listener.
 void playCue(
   String kind,
@@ -19,8 +36,7 @@ void playCue(
   double pan = 0,
 ]) {
   try {
-    final context = _context ??= web.AudioContext();
-    if (context.state == 'suspended') context.resume();
+    final context = _readyContext();
     final limiter = _limiter ??= (context.createDynamicsCompressor()
       ..threshold.value = -12
       ..ratio.value = 5

@@ -8,4 +8,6 @@ void playCue(
   double pan = 0,
 ]) {}
 
+void unlockAudio() {}
+
 void disposeAudio() {}

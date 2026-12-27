@@ -777,6 +777,7 @@ extension StudioCommands on StudioController {
   }
 
   Future<void> startMission(int index) async {
+    sound.unlock();
     // Read the catalogue first so the HUD can be titled from the document
     // rather than from whatever the editor dropdown happened to hold.
     final List<MissionBrief> missions;
@@ -786,10 +787,11 @@ extension StudioCommands on StudioController {
         throw StateError('no mission at index $index');
       }
       final flags = project.save.veteranFlags(project.activeCampaignId);
-      if (missions[index].hasReturningCrew(flags)) {
+      if (veteranWaves || missions[index].hasReturningCrew(flags)) {
         final doc =
             jsonDecode(await engine.missionDocumentJson(index)) as Map<String, dynamic>;
         missions[index].applyVeterans(doc, flags);
+        if (veteranWaves) doc['veteran_waves'] = true;
         final reply = jsonDecode(await engine.playtestMissionJson(jsonEncode(doc)));
         if (reply['ok'] != true) throw StateError(reply['error'].toString());
       } else {
