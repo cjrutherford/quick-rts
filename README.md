@@ -55,12 +55,12 @@ end to end -- that still needs a person.
 ### How the browser target works
 
 If unit movement stutters, append `?performance=1` to the game URL and reload.
-This uses simpler 3D foliage, a coarser terrain mesh and one sample per pixel.
-Units keep their full geometry, contact shadows and selection rings. The renderer
+This uses simpler foliage and riflemen, a coarser terrain mesh and one sample per pixel.
+Units keep their animations, contact shadows and selection rings. The renderer
 lights meshes at their vertices, keeps team colors and skips procedural paint
-patterns, polished reflections, cast shadows and outlines. Software WebGL2 uses
-this profile automatically. WebGL2 caches terrain lighting and grain when the
-map changes. Fog of war and water ripples still update during play.
+patterns, polished reflections, cast shadows and outlines. Software renderers,
+including Vulkan on the CPU, use this profile automatically. WebGL2 caches terrain lighting
+and grain when the map changes. Fog of war and water ripples still update during play.
 Remove the parameter and reload to restore automatic settings. The option lasts
 only for that URL and leaves campaign progress unchanged.
 
@@ -250,7 +250,15 @@ in the area. Losing a convoy before delivery ends the mission. Elimination
 requires defeating scheduled reinforcements belonging to the target factions.
 
 **Play Campaign** opens the briefing, which names the objective before you start.
-During play the objective and any wave announcements are shown over the field.
+During play, click the current order to center the camera on its destination.
+Keep troops or towers at headquarters when the column moves out. Losing
+headquarters ends the mission even when the convoy has already arrived.
+
+In the Basin you can stop the two pumps in either order. At the Nexus the
+roads release different groups of travelers. In the Citadel, return the key
+to the outer gate after opening both breaches. The final broadcast requires
+four troops at the controls after the garden road opens.
+
 The voice button beside the sound effects control mutes spoken orders, radio
 messages and unit replies. Turning it back on repeats active orders. The
 [bundled voice cast](tools/voices/README.md) plays in the browser and through

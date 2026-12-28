@@ -604,7 +604,7 @@ impl GameState {
             if !announcement.is_empty()
                 && let Some(rt) = self.mission.as_mut()
             {
-                rt.last_message = Some(announcement);
+                rt.messages.push_back(announcement);
                 self.push_audio("radio_message", 0, false);
             }
             if self.skirmish_ai_enabled {

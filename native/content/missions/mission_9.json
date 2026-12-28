@@ -3,9 +3,9 @@
   "field_scale": 3.1,
   "id": "mission_9_citadel_of_glass",
   "name": "Mission 9: Citadel of Glass",
-  "summary": "Act III · Frostspire Glacier — Turn the batteries on the Citadel and breach the inner keep.",
-  "briefing": "The Citadel walls are clear enough to see through. Behind them stand thousands of empty suits of armor, each wired to the same bell. Only two Colossi move.\n\nSpend 1,000 gold and secure the outer gate. The west battery and south battery are yours to take in either order. Each captured battery sends armor. Teams rescued in the basin bring extra guns.\n\nOpen the two inner breaches. Take four troops into the throne room and clear the defenders.",
-  "debriefing": "The suits are receivers. Kael has spent a lifetime listening for an invasion. Rowan pulls one wire free and hears a child on the Iron Pass frequency asking when the trucks will return.",
+  "summary": "Glass Citadel · Take the command key",
+  "briefing": "Nobody inside those helmets. That's a recording of the Greycrest baker giving orders. I'd know that cough anywhere.\n\nBreach the outer gate. Turn both batteries and open both breaches. Take the key from the throne room and bring it back to the gate.\n\nEvery helmet has a voice spool. Keep them intact, please. Some of these towns have no other survivors.",
+  "debriefing": "The key unlocks a survey marked SAFE. The route crosses Kael's own garden district. He struck it out the day his daughter planted a pear tree there. Vance folds the survey into his dispatch book.",
   "player": {
     "gold": 900,
     "aether": 350
@@ -229,11 +229,19 @@
       "landmark": "gate"
     },
     {
-      "type": "eliminate",
-      "label": "Dismantle the Obsidian Citadel & Colossi",
-      "alliances": [
-        2
-      ]
+      "label": "Deliver the key to the gate",
+      "type": "reach",
+      "x": 0.22,
+      "y": 0.22,
+      "required": 3,
+      "capture_seconds": 36,
+      "after": "Secure the throne room",
+      "landmark": "receiver",
+      "operation": {
+        "also_after": "Blast the western breach",
+        "raid": "obsidian_colossus",
+        "interval": 30
+      }
     },
     {
       "type": "reach",
@@ -319,17 +327,12 @@
     {
       "action": "message",
       "at_second": 2,
-      "text": "[Commander Vance] Thermal plating engaged. The Citadel of Glass sits atop Frostspire—bring heavy siege armor!"
-    },
-    {
-      "action": "message",
-      "at_second": 38,
-      "text": "[Archon Kael] Let the glacier bury your machines! Release the Citadel Sortie!"
+      "text": "[Scout Lyric] Those empty helmets are speaking with the voices of towns Kael drowned. Take the gate. I want the original recordings."
     },
     {
       "action": "spawn_wave",
       "at_second": 42,
-      "label": "Citadel Sortie",
+      "label": "[Archon Kael] My citizens continue to serve after evacuation. You should find that comforting.",
       "wave": {
         "spawns": [
           {
@@ -348,11 +351,6 @@
           }
         ]
       }
-    },
-    {
-      "action": "message",
-      "at_second": 83,
-      "text": "[Scout Lyric] Twin Obsidian Colossi descending from the summit—focus fire!"
     },
     {
       "action": "spawn_wave",
@@ -714,22 +712,22 @@
     "stakes": {
       "Assemble the siege armada (1000 gold)": "The Citadel has weathered three sieges. We need a reserve for the fourth.",
       "Breach the Outer Gate Sanctuary": "The outer gate controls the locks on both artillery galleries.",
-      "Dismantle the Obsidian Citadel & Colossi": "The walkers can still shell the valley even if the throne falls.",
       "Capture the west battery": "The western battery has the refugee road in its sights.",
       "Capture the south battery": "The south guns cover the sappers carrying our breach charges.",
       "Blast the western breach": "The west wall hides a service tunnel into the royal quarter.",
       "Blast the southern breach": "A second opening will give the wounded a way out.",
-      "Secure the throne room": "Kael has fled. His throne still holds the command key to the Crown."
+      "Secure the throne room": "Kael has fled. His throne still holds the command key to the Crown.",
+      "Deliver the key to the gate": "Bring the command key back after both breaches."
     },
     "reactions": {
       "Assemble the siege armada (1000 gold)": "[Chief Rowan] Armada assembled. If this does not open the door, I am out of doors to knock with.",
       "Breach the Outer Gate Sanctuary": "[Commander Vance] Outer gate is open. Nobody has stood here in three sieges. Keep moving.",
-      "Dismantle the Obsidian Citadel & Colossi": "[Commander Vance] The last walker has fallen. The Citadel has nothing left that can reach the valley.",
       "Capture the west battery": "[Chief Rowan] West battery turned around. The refugee road is out of anyone's sights but ours.",
       "Capture the south battery": "[Chief Rowan] South guns are ours. Sappers, you may stop crawling.",
-      "Blast the western breach": "[Scout Lyric] West wall is down. There is a tunnel, and there are scratch marks on this side of it.",
+      "Blast the western breach": "[Scout Lyric] Found the survey. Safe route through the garden district. Kael crossed it out himself.",
       "Blast the southern breach": "[Chief Rowan] Southern breach is open. Get the wounded out through it first.",
-      "Secure the throne room": "[Archon Kael] Keep the chair. The Crown is already awake, and it is singing for you."
+      "Secure the throne room": "[Chief Rowan] Command key in hand. It fits the gate relay. Mind the teeth, it bites.",
+      "Deliver the key to the gate": "[Commander Vance] Key received. Dispatch has the Crown frequency. Every town gets to hear this."
     }
   }
 }

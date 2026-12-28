@@ -477,3 +477,62 @@ fn idle_soldiers_cover_a_neighbour_then_return_but_holding_ones_stay() {
         );
     }
 }
+
+#[test]
+fn campaign_targets_fit_inside_the_playable_view_when_focused() {
+    use native::missions::{Objective, catalogue};
+    let mut game = GameState::new();
+    let tilt = native::coords::TILT_DEGREES.to_radians();
+    for mission in catalogue().built_in() {
+        game.load_mission_file(&mission).unwrap();
+        for obj in &mission.objectives {
+            let (x, y, label) = match obj {
+                Objective::Reach { x, y, label, .. } | Objective::Escort { x, y, label, .. } => {
+                    (*x, *y, label)
+                }
+                Objective::HoldZone { zone, label, .. } => {
+                    ((zone.x0 + zone.x1) / 2., (zone.y0 + zone.y1) / 2., label)
+                }
+                _ => continue,
+            };
+            assert!(
+                x.abs().max(y.abs()) <= 0.80,
+                "{label} too close to a map edge"
+            );
+            let z = game.get_elevation_at(x, y) * native::game::TERRAIN_Z_SCALE;
+            for (w, h) in [(1400, 501), (1920, 420), (800, 600), (400, 600)] {
+                game.set_camera_viewport(w, h);
+                for zoom in [1., 2., 6.5, MAX_ZOOM] {
+                    let c = game.focus_camera(x, y, zoom);
+                    let (hx, hy) =
+                        native::renderer::view_half_extents(c.half_extent(), w as f32 / h as f32);
+                    let px = (1. - ((x - c.pos.x) / hx).abs()) * w as f32 / 2.;
+                    let py = (1. - (((y - c.pos.y) * tilt.cos() + z * tilt.sin()) / hy).abs())
+                        * h as f32
+                        / 2.;
+                    assert!(
+                        px >= 32. && py >= 32.,
+                        "{label} {w}x{h} zoom {zoom} margin {px} {py}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn wide_view_can_scroll_to_both_map_edges_even_at_overview() {
+    let mut g = GameState::new();
+    g.set_camera_viewport(1800, 400);
+    for sign in [1., -1.] {
+        let overview = g.pan_camera(sign * 10., sign * 10.);
+        assert_eq!(overview.pos.x, 0.);
+        assert!(sign * overview.pos.y > 0.0 && overview.pos.y.abs() < 1.);
+        g.set_camera(0., 0., 6.);
+        let c = g.pan_camera(sign * 10., sign * 10.);
+        assert!(c.pos.x.abs() < 1. && c.pos.y.abs() < 1.);
+        assert!(sign * c.pos.y > 1. - c.half_extent());
+        assert_eq!(g.zoom_camera(1.0, Vec3::ZERO), c);
+        g.set_camera(0., 0., 1.);
+    }
+}

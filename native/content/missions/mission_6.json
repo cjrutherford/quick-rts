@@ -3,9 +3,9 @@
   "field_scale": 2.65,
   "id": "mission_6_brood_basin",
   "name": "Mission 6: The Brood Basin",
-  "summary": "Act II · Sunken Marshlands — Silence two living hatcheries and scour the Brood Basin.",
-  "briefing": "The cable ends in a drowned pumping station. Two hatcheries cling to its turbines. Each pulse brings another clutch to life. Rowan has brought the first Ironclads down on barges.\n\nFund the armored column and take the west bridgehead. Each living hatchery breeds raiders. Destroy either one first to cut its stream of reinforcements.\n\nFlush the three spawning pools in order and clear the Swarm. A scouting party can recover the abandoned siege guns south of the basin.",
-  "debriefing": "Inside the station, Rowan finds a circuit that can reverse the signal. It needs a reactor and a connection to the Nexus across Sapphire Sound.",
+  "summary": "Brood Basin · Reverse the breeding pumps",
+  "briefing": "The cable ends in a nursery. Every time the Crown rings, those pumps flush another clutch out into the guns. Someone down there is talking back.\n\nTake the bridgehead. Shut the two pumps in either order. Open the lower pool, protect the reeds and hold the upper sluice for the young.\n\nOh, you poor thing. Someone scratched RETURN off your switch. Let's see if we can persuade you to run backwards.",
+  "debriefing": "The Seer draws six wet marks on the floor. They're directions home. Rowan needs a reactor to answer them and the only one left is across Sapphire Sound.",
   "player": {
     "gold": 340,
     "aether": 240
@@ -214,89 +214,105 @@
     },
     {
       "type": "spend",
-      "label": "Deploy armored siege column (600 gold)",
+      "label": "Fund the pump crews (600 gold)",
       "gold": 600
     },
     {
-      "type": "eliminate",
-      "label": "Purge all Crimson Brood Hatcheries & Swarm",
-      "alliances": [
-        1
-      ]
+      "label": "Reverse the return switch",
+      "type": "reach",
+      "x": -0.15,
+      "y": 0,
+      "required": 3,
+      "capture_seconds": 36,
+      "after": "Defend the upper sluice",
+      "landmark": "station",
+      "operation": {
+        "raid": "swarm_mite",
+        "interval": 20
+      }
     },
     {
       "type": "reach",
-      "label": "Destroy the south hatchery",
+      "label": "Stop the south pump",
       "x": 0.76,
       "y": -0.14,
-      "required": 1,
+      "required": 3,
       "operation": {
-        "destroy": "swarm_hive",
         "raid": "swarm_broodling",
         "interval": 26,
         "gold": 70
-      }
+      },
+      "landmark": "pump",
+      "after": "Secure the Western Bridgehead",
+      "capture_seconds": 38
     },
     {
       "type": "reach",
-      "label": "Destroy the north hatchery",
+      "label": "Stop the north pump",
       "x": 0.68,
       "y": 0.62,
-      "required": 1,
+      "required": 3,
       "operation": {
-        "destroy": "swarm_hive",
         "raid": "swarm_spawnling",
         "interval": 26,
         "gold": 70
-      }
+      },
+      "landmark": "pump",
+      "after": "Secure the Western Bridgehead",
+      "capture_seconds": 38
     },
     {
       "type": "reach",
-      "label": "Drain the lower pool",
+      "label": "Open the lower pool",
       "x": 0.52,
       "y": -0.59,
       "required": 3,
-      "capture_seconds": 95,
-      "after": "Secure the Western Bridgehead",
+      "capture_seconds": 60,
+      "after": "Stop the south pump",
       "operation": {
         "raid": "swarm_spawnling",
-        "interval": 26
+        "interval": 26,
+        "also_after": "Stop the north pump"
       },
       "landmark": "pool"
     },
     {
       "type": "reach",
-      "label": "Burn the reed beds",
+      "label": "Shelter the reed channel",
       "x": 0.46,
       "y": 0.18,
       "required": 3,
-      "capture_seconds": 100,
-      "after": "Drain the lower pool",
+      "capture_seconds": 65,
+      "after": "Open the lower pool",
       "operation": {
         "raid": "swarm_broodling",
-        "interval": 38
+        "interval": 38,
+        "brood_exit": [
+          -0.19,
+          0.77
+        ]
       },
       "landmark": "reeds"
     },
     {
       "type": "reach",
-      "label": "Purge the spawning basin",
+      "label": "Defend the upper sluice",
       "x": -0.19,
       "y": 0.77,
       "required": 3,
-      "capture_seconds": 105,
-      "after": "Burn the reed beds",
+      "capture_seconds": 75,
+      "after": "Shelter the reed channel",
       "operation": {
         "raid": "swarm_ravager",
         "interval": 48
       },
-      "landmark": "basin"
+      "landmark": "sluice"
     },
     {
       "type": "reach",
       "label": "Optional · Recover siege guns",
       "x": -0.06,
-      "y": -0.89,
+      "y": -0.77,
       "required": 2,
       "capture_seconds": 12,
       "operation": {
@@ -314,17 +330,12 @@
     {
       "action": "message",
       "at_second": 2,
-      "text": "[Chief Rowan] Ironclad Siege Tanks online! Roll across the marsh islands and burn out those Brood Hatcheries."
-    },
-    {
-      "action": "message",
-      "at_second": 28,
-      "text": "[Scout Lyric] Seismic spikes across the bog—Ravagers emerging from the northern hatchery!"
+      "text": "[Brood-Seer] We are one traveler. Your king copied our call home. His pumps tear our young away. Stop them, little committee."
     },
     {
       "action": "spawn_wave",
       "at_second": 32,
-      "label": "Basin Skirmishers",
+      "label": "[Chief Rowan] Pressure surge. The pumps are throwing another clutch at us. Hold the valves until the lights go dark.",
       "wave": {
         "spawns": [
           {
@@ -343,11 +354,6 @@
           }
         ]
       }
-    },
-    {
-      "action": "message",
-      "at_second": 73,
-      "text": "[Brood-Seer] The steel-shells trespass in the mire... drown them in teeth and chicken!"
     },
     {
       "action": "spawn_wave",
@@ -425,7 +431,7 @@
     "mission_5_last_stand"
   ],
   "world": {
-    "recon": "Each hatchery runs its own mine. Cut the southern supply line first. Longbow artillery from a siege foundry can break cover at the basin.",
+    "recon": "Both pumps draw power from nearby hives. Hold each valve with three troops. The lower pool opens when both are off.",
     "size": 320,
     "features": [
       {
@@ -592,7 +598,7 @@
         ],
         "b": [
           -0.06,
-          -0.89
+          -0.77
         ],
         "width": 0.028
       },
@@ -600,7 +606,7 @@
         "kind": "road",
         "a": [
           -0.06,
-          -0.89
+          -0.77
         ],
         "b": [
           0.52,
@@ -702,7 +708,7 @@
           ],
           [
             -0.06,
-            -0.89
+            -0.77
           ],
           [
             -0.56,
@@ -719,25 +725,25 @@
     ],
     "stakes": {
       "Secure the Western Bridgehead": "The bridge is the only way to get siege guns into the basin.",
-      "Deploy armored siege column (600 gold)": "The nests are buried in stone. We need armor to get close enough.",
-      "Purge all Crimson Brood Hatcheries & Swarm": "One surviving brood can start the whole infestation again.",
-      "Destroy the south hatchery": "The southern nest feeds the raiders cutting our supply road.",
-      "Destroy the north hatchery": "The northern hive is sending fresh broods downriver to the coast.",
-      "Drain the lower pool": "The eggs survive underwater. Open the sluice and expose them.",
-      "Burn the reed beds": "The reeds hide runners carrying eggs out of the basin.",
-      "Purge the spawning basin": "The remaining larvae are stranded in the basin. Finish this before the rain.",
-      "Optional · Recover siege guns": "The abandoned guns can cover our engineers on the causeway."
+      "Optional · Recover siege guns": "The abandoned guns can cover our engineers on the causeway.",
+      "Fund the pump crews (600 gold)": "Armor keeps the crews alive at the valves.",
+      "Stop the south pump": "Hold the valve with three to stop the forced hatching.",
+      "Stop the north pump": "Hold the valve with three to stop the forced hatching.",
+      "Open the lower pool": "Both valves must be shut before the water can fall.",
+      "Shelter the reed channel": "Guard the young as they slip through the reeds.",
+      "Defend the upper sluice": "Keep the channel open until the young are through.",
+      "Reverse the return switch": "Send the answer downstream."
     },
     "reactions": {
       "Secure the Western Bridgehead": "[Chief Rowan] Bridgehead is ours. Bring the guns over one at a time and nobody sneeze.",
-      "Deploy armored siege column (600 gold)": "[Chief Rowan] Siege column formed up. The ground shakes when they idle.",
-      "Purge all Crimson Brood Hatcheries & Swarm": "[Commander Vance] The basin is quiet. Listen to it. Nobody here has heard that in two years.",
-      "Destroy the south hatchery": "[Scout Lyric] South nest is down. The road behind us just stopped moving.",
-      "Destroy the north hatchery": "[Brood-Seer] You burn the cradle and call it peace. The river remembers, steel-shell.",
-      "Drain the lower pool": "[Chief Rowan] Pool is drained. I will not describe what was at the bottom.",
-      "Burn the reed beds": "[Scout Lyric] Reeds are burning. The runners broke cover. None of them got past the bank.",
-      "Purge the spawning basin": "[Commander Vance] Last larva is accounted for. Now let it rain.",
-      "Optional · Recover siege guns": "[Chief Rowan] Siege guns recovered. A little mud in the breech. Adds character."
+      "Optional · Recover siege guns": "[Chief Rowan] Siege guns recovered. A little mud in the breech. Adds character.",
+      "Fund the pump crews (600 gold)": "[Chief Rowan] Crew paid. Waders issued. Nobody ask how deep.",
+      "Stop the south pump": "[Chief Rowan] South pump quiet. There now. You can rest.",
+      "Stop the north pump": "[Brood-Seer] The north wheel stops. We can hear our small feet again.",
+      "Open the lower pool": "[Chief Rowan] Water falling. There’s a return channel under the reeds.",
+      "Shelter the reed channel": "[Brood-Seer] You have built a roof out of your bodies. We approve of this committee.",
+      "Defend the upper sluice": "[Brood-Seer] Six notes. One road home. Can your machines answer us?",
+      "Reverse the return switch": "[Chief Rowan] She wants an answer. I’ll need the reactor across the Sound."
     }
   }
 }

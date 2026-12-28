@@ -3,9 +3,9 @@
   "field_scale": 2.8,
   "id": "mission_7_shattered_causeway",
   "name": "Mission 7: Shattered Causeway",
-  "summary": "Act II · Sapphire Sound — Rebuild the causeway under fire and tow the reactor across.",
-  "briefing": "The reactor is on the same truck that came through Iron Pass. Its driver has painted six white bars on the cab. He asks if the bridge will hold. Rowan changes the subject.\n\nSend one Harvester to each amber repair marker in turn. Protect it with armor until the water clears. If it is mining, cancel its mining order first. Reissue the crossing order after repairs.\n\nFund 500 gold of support. Take the reactor and two infantry east, hold for 45 seconds after delivery, then energize the lighthouse and the inland pylons.",
-  "debriefing": "The driver adds a seventh bar. Across the water, three columns of light rise from the delta. Every army on the coast can see where we are going.",
+  "summary": "Sapphire Sound · Bring the reactor across",
+  "briefing": "A reactor on one shore, a lighthouse on the other. In between, two bridges that have resigned from public service.\n\nSend a Harvester to each broken deck, west first. Bring the convoy and two infantry to the east landing. Hold it, power the light and link the pylons.\n\nThe west span says eight tons. Six weighs eleven. I put up the sign so the bridge would feel appreciated.",
+  "debriefing": "Inside the lighthouse sits a seventh cab, salt in the gears and a perfectly dry packet of biscuits. Six tows it out. The reactor answers the Seer and six marks flare over the Nexus.",
   "player": {
     "gold": 320,
     "aether": 220
@@ -319,17 +319,12 @@
     {
       "action": "message",
       "at_second": 2,
-      "text": "[Chief Rowan] Reactor Convoy fueled! Clear the sea-bridge ahead—there's no cover out over Sapphire Sound!"
-    },
-    {
-      "action": "message",
-      "at_second": 33,
-      "text": "[Scout Lyric] Swarm raiders slipping along the northern cliffs—protect the western approach!"
+      "text": "[Convoy Lead] Reactor aboard. Send a Harvester to the west span. Rowan, the sign says eight tons. I weigh eleven."
     },
     {
       "action": "spawn_wave",
       "at_second": 35,
-      "label": "Northern Swarm Flank",
+      "label": "[Chief Rowan] You didn't hear that, darling. Contacts north of the bridge. Get them off my lovely new rivets.",
       "wave": {
         "spawns": [
           {
@@ -364,11 +359,6 @@
           }
         ]
       }
-    },
-    {
-      "action": "message",
-      "at_second": 162,
-      "text": "[Archon Kael] Seal the eastern bridgehead! Deploy an Obsidian Colossus!"
     },
     {
       "action": "spawn_wave",
@@ -628,8 +618,8 @@
       "Defend the Eastern Bridgehead (45s)": "[Commander Vance] Bridgehead held. The crew is under cover and the reactor is ours to use.",
       "Harvester · west bridge": "[Chief Rowan] West deck is sound. I walked it myself. Quickly.",
       "Harvester · east bridge": "[Chief Rowan] East span is joined. That bridge has been broken since before Lyric was born.",
-      "Power the lighthouse": "[Convoy Lead] Lighthouse is lit! Four ships just turned together. They can see the rocks.",
-      "Synchronize the inland pylons": "[Scout Lyric] Pylons in step. There are lights in the valley. Actual kitchen windows."
+      "Power the lighthouse": "[Convoy Lead] Found another cab in the lighthouse. That makes seven trucks. Somebody get Seven a tow rope.",
+      "Synchronize the inland pylons": "[Chief Rowan] Six marks on the dial. The Nexus is answering us."
     }
   }
 }

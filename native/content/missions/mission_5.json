@@ -3,9 +3,9 @@
   "field_scale": 2.5,
   "id": "mission_5_last_stand",
   "name": "Mission 5: Last Stand",
-  "summary": "Act I Finale · Cinderwall Ashlands — Trade ground for time as three civilian columns pull back.",
-  "briefing": "Cinderwall is the last working railhead. The platform is packed, the rails are hot enough to buckle, and two armies are closing on opposite sides of the pass.\n\nHold the pass for two minutes and spend 1,500 gold. Cover each civilian convoy in turn. Start at the high farm, fall back to the rail yard, then defend the evacuation quay. The next signal appears when the previous group gets clear.\n\nSurvive the final 40 seconds while the boats pull away. Crews rescued in Redrock can help at the farm.",
-  "debriefing": "The last train clears the cutting. From its rear window, Lyric sees the Swarm turn away from the refugees and follow the buried relay cable south.",
+  "summary": "Cinderwall · Get the families to sea",
+  "briefing": "Vance drew a route to the boats. Kael copied it. The farm's already ringing and the railway clocks are ticking in sixes.\n\nHold the pass. Move with the families from the high farm to the rail yard, then defend the quay until the boats clear.\n\nFound a buried cable in a ration tin. Clever. Let's move the call down the wire and see what follows.",
+  "debriefing": "A whole pack turns its back on a pier full of people to follow a ringing tin. Six puts the tin in a bucket. The bucket starts walking toward the Brood Basin.",
   "player": {
     "gold": 800,
     "aether": 400
@@ -233,6 +233,10 @@
         "evacuation": [
           -0.76,
           0.3
+        ],
+        "lure": [
+          0.5,
+          0.57
         ]
       },
       "landmark": "rail"
@@ -277,12 +281,12 @@
     {
       "action": "message",
       "at_second": 2,
-      "text": "[Commander Vance] Lava fissures are lighting up the horizon—all contacts closing on Cinderwall!"
+      "text": "[Convoy Lead] Kael's ringing ahead of the evacuees. Hold the pass. I've granted asylum to a family of nine and their piano."
     },
     {
       "action": "spawn_wave",
       "at_second": 25,
-      "label": "Vanguard screen",
+      "label": "[Scout Lyric] Runners on the approach. They keep stopping to listen at the drain covers.",
       "wave": {
         "spawns": [
           {
@@ -294,11 +298,6 @@
           }
         ]
       }
-    },
-    {
-      "action": "message",
-      "at_second": 56,
-      "text": "[Scout Lyric] Obsidian Wardens advancing from the northeast ridge—brace the pass!"
     },
     {
       "action": "spawn_wave",
@@ -324,14 +323,9 @@
       }
     },
     {
-      "action": "message",
-      "at_second": 93,
-      "text": "[Chief Rowan] Final combined assault inbound! Empty the war chest and push them back!"
-    },
-    {
       "action": "spawn_wave",
       "at_second": 95,
-      "label": "The last wave",
+      "label": "Combined assault on the pass",
       "wave": {
         "spawns": [
           {
@@ -637,8 +631,8 @@
       "Get the boats clear": "[Convoy Lead] Engines are turning over. Every boat is away from the quay.",
       "Commit 1500 gold to the war effort": "[Chief Rowan] The war chest is empty. Best use it was ever put to.",
       "Evacuate the high farm": "[Scout Lyric] High farm is empty. They brought the goats. I was not going to argue with the goats.",
-      "Cover the rail yard": "[Convoy Lead] Hospital train is rolling. Sixty-one patients, sixty-one accounted for.",
-      "Defend the evacuation quay": "[Commander Vance] Quay secured. The last ferry goes when the last family is aboard. Not before.",
+      "Cover the rail yard": "[Scout Lyric] Look back at the farm! They left the quay to chase a ringing tin. We were never the bait.",
+      "Defend the evacuation quay": "[Convoy Lead] Last family aboard. The piano has elected to stay and fight.",
       "Optional · Save the ferry pilots": "[Convoy Lead] Pilots aboard. They took one look at the channel and asked who moved the wrecks."
     }
   }

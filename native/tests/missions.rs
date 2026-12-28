@@ -331,10 +331,22 @@ fn scripted_waves_arrive_at_full_strength_once_without_income() {
     game.tick_count = 30 * 60;
     game.run_mission_triggers();
     assert_eq!(game.world.query::<&WaveRaider>().iter().count(), 4);
-    assert_eq!(
-        game.mission.as_ref().unwrap().last_message.as_deref(),
-        Some("Swarm scouts approaching from the northeast")
-    );
+    // A delayed first poll must still introduce Six and Kael before the attack.
+    let messages = &mut game.mission.as_mut().unwrap().messages;
+    for speaker in [
+        "Commander Vance",
+        "Convoy Lead",
+        "Archon Kael",
+        "Scout Lyric",
+    ] {
+        assert!(
+            messages
+                .pop_front()
+                .unwrap()
+                .starts_with(&format!("[{speaker}]"))
+        );
+    }
+    assert!(messages.is_empty());
     game.run_mission_triggers();
     assert_eq!(game.world.query::<&WaveRaider>().iter().count(), 4);
     game.tick_count = 52 * 60;
@@ -360,6 +372,15 @@ fn destroying_enemy_bases_stops_their_later_campaign_waves() {
     }
     game.tick_count = 30 * 60;
     game.run_mission_triggers();
+    assert!(
+        !game
+            .mission
+            .as_ref()
+            .unwrap()
+            .messages
+            .iter()
+            .any(|m| m.contains("Northeast ridge"))
+    );
     assert_eq!(
         game.world
             .query::<&native::game::WaveRaider>()
@@ -674,7 +695,7 @@ fn the_convoy_does_not_move_on_its_own_and_the_player_drives_it() {
 
     // Ordered, it goes.
     g.select_at(unmoved.x, unmoved.y);
-    g.move_selected(0.85, 0.1);
+    g.move_selected(0.78, 0.1);
     for _ in 0..ticks_of(3.0) {
         g.tick();
     }
@@ -708,7 +729,7 @@ fn an_escort_is_not_complete_when_the_escorts_arrive_without_the_convoy() {
     }
 
     for _ in 0..ticks_of(30.0) {
-        move_player(&mut g, 0.85, 0.1);
+        move_player(&mut g, 0.78, 0.1);
         g.tick();
     }
 
@@ -860,10 +881,10 @@ fn alliance_zero(g: &GameState) -> Vec<hecs::Entity> {
 #[test]
 fn an_escort_completes_when_the_convoy_and_its_escorts_arrive_together() {
     let mut g = mission_2();
-    play_mission_2_as_a_player(&mut g, 60.0, (0.85, 0.1));
+    play_mission_2_as_a_player(&mut g, 60.0, (0.78, 0.1));
 
     let convoy = convoy_position(&g).expect("convoy alive");
-    let arrived = (convoy.x - 0.85).abs() < 0.25 && (convoy.y - 0.1).abs() < 0.25;
+    let arrived = (convoy.x - 0.78).abs() < 0.25 && (convoy.y - 0.1).abs() < 0.25;
     assert!(
         arrived,
         "the convoy should have followed its escort to the marker, at {convoy:?}"
@@ -882,7 +903,7 @@ fn a_completed_escort_objective_stays_complete_after_the_escorts_die() {
     // itself back the moment the player lost a unit, so the mission could be won
     // and lost by the same play.
     let mut g = mission_2();
-    play_mission_2_as_a_player(&mut g, 60.0, (0.85, 0.1));
+    play_mission_2_as_a_player(&mut g, 60.0, (0.78, 0.1));
     assert!(
         escort_progress(&g).complete,
         "precondition: the escort must have been delivered first, got {:?}",
@@ -919,7 +940,7 @@ fn a_player_who_recruits_replacements_can_deliver_an_escort_they_also_lose_early
     // 64x64 purely because two of the four starting infantry happened to live
     // long enough there.
     let mut g = mission_2();
-    play_mission_2_as_a_player(&mut g, 60.0, (0.85, 0.1));
+    play_mission_2_as_a_player(&mut g, 60.0, (0.78, 0.1));
 
     let progress = escort_progress(&g);
     assert!(progress.complete, "got {:?}", objective_details(&g));
@@ -1096,7 +1117,7 @@ fn the_hold_waits_for_the_delivery_and_then_starts_from_zero() {
     // the 40-second mark, with the clock long since started if the dependency
     // were not being honoured.
     let mut g = mission_2();
-    play_mission_2(&mut g, 40.0, (0.85, 0.1), false);
+    play_mission_2(&mut g, 40.0, (0.78, 0.1), false);
 
     let hold = objective_named(&g, "Hold");
     assert_eq!(
@@ -1111,7 +1132,7 @@ fn the_hold_waits_for_the_delivery_and_then_starts_from_zero() {
     );
 
     // Now the player walks the cargo east.
-    play_mission_2(&mut g, 20.0, (0.85, 0.1), true);
+    play_mission_2(&mut g, 20.0, (0.78, 0.1), true);
 
     let hold = objective_named(&g, "Hold");
     assert_ne!(hold.detail, "waiting", "the hold should be running now");
@@ -1137,7 +1158,7 @@ fn the_hold_waits_for_the_delivery_and_then_starts_from_zero() {
     );
 
     // And it does finish on its own terms.
-    play_mission_2(&mut g, 15.0, (0.85, 0.1), true);
+    play_mission_2(&mut g, 15.0, (0.78, 0.1), true);
     let hold = objective_named(&g, "Hold");
     assert!(
         hold.complete,
@@ -1229,6 +1250,17 @@ fn iron_pass_hold_uses_a_fixed_force_and_its_own_clock() {
     g.evaluate_objectives();
     assert_eq!(hold(&g).detail, "3/3 in zone · 20/150s");
     g.world.despawn(third).unwrap();
+    // The outpost gun arrived at 15s and counts as a mobile defender.
+    g.evaluate_objectives();
+    assert!(hold(&g).fraction.unwrap() > 0.);
+    let gun = g
+        .world
+        .query::<&native::game::DefinitionRef>()
+        .iter()
+        .find(|(_, d)| d.0 == "vanguard_howitzer")
+        .unwrap()
+        .0;
+    g.world.despawn(gun).unwrap();
     g.evaluate_objectives();
     assert_eq!(hold(&g).fraction, Some(0.0));
     g.spawn_unit_archetype(Faction::Vanguard, UnitKind::Infantry, -0.2, 0.1);
@@ -1346,7 +1378,13 @@ fn veteran_waves_reinforce_hostile_combatants_only() {
     use native::game::WaveRaider;
     let mut doc = serde_json::to_value(&catalogue().built_in()[0]).unwrap();
     doc["veteran_waves"] = serde_json::json!(true);
-    let spawns = doc["triggers"][1]["wave"]["spawns"].as_array_mut().unwrap();
+    let wave = doc["triggers"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|event| event["action"] == "spawn_wave")
+        .unwrap();
+    let spawns = wave["wave"]["spawns"].as_array_mut().unwrap();
     spawns.push(serde_json::json!({"def_id":"vanguard_infantry","x":0.0,"y":0.0,"count":2}));
     let mission = missions::validate_mission_str(&doc.to_string()).unwrap();
     let mut game = GameState::new();

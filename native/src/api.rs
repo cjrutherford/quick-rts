@@ -28,6 +28,10 @@ pub fn ping_bridge() -> String {
 
 pub async fn create_renderer(width: u32, height: u32) -> anyhow::Result<()> {
     let renderer = Renderer::new(width, height).await?;
+    GAME_STATE
+        .write()
+        .unwrap()
+        .set_camera_viewport(width, height);
     let mut lock = RENDERER.write().unwrap();
     *lock = Some(renderer);
     Ok(())
@@ -35,6 +39,10 @@ pub async fn create_renderer(width: u32, height: u32) -> anyhow::Result<()> {
 
 #[frb(sync)]
 pub fn resize_renderer(width: u32, height: u32) -> bool {
+    GAME_STATE
+        .write()
+        .unwrap()
+        .set_camera_viewport(width, height);
     // The FFI frame worker holds a read guard from submission through
     // pixel collection. A viewport change must wait for that whole operation,
     // or a resolve view from the game can be paired with Studio's depth target.
@@ -766,7 +774,7 @@ pub fn zoom_camera(factor: f32, focus_x: f32, focus_y: f32) -> CameraState {
 /// "jump to my base".
 #[frb(sync)]
 pub fn focus_camera(x: f32, y: f32, zoom: f32) -> CameraState {
-    camera_out(GAME_STATE.write().unwrap().set_camera(x, y, zoom))
+    camera_out(GAME_STATE.write().unwrap().focus_camera(x, y, zoom))
 }
 
 #[frb(sync)]
@@ -902,7 +910,7 @@ pub fn take_mission_message() -> String {
     let Some(rt) = game.mission.as_mut() else {
         return String::new();
     };
-    rt.last_message.take().unwrap_or_default()
+    rt.messages.pop_front().unwrap_or_default()
 }
 
 fn json_err(msg: &str) -> String {

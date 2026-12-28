@@ -503,6 +503,9 @@ class MissionDraft {
     if (target.labelError != null || name == target.label) return;
     for (final o in objectives) {
       if (target.label.isNotEmpty && o.after == target.label) o.after = name;
+      if (target.label.isNotEmpty && o.operation['also_after'] == target.label) {
+        o.operation['also_after'] = name;
+      }
     }
     for (final key in ['stakes', 'reactions']) {
       final lines = world[key] as Map?;

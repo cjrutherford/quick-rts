@@ -3,9 +3,9 @@
   "field_scale": 3.0,
   "id": "mission_8_valley_of_three_banners",
   "name": "Mission 8: Valley of Three Banners",
-  "summary": "Act II Finale · Three-River Delta — Turn rival armies against each other and capture their supply lines.",
-  "briefing": "At the Nexus, Lyric finally hears all six notes together. They are coordinates. The Swarm is trying to get home, and Kael has built his citadel across the route.\n\nTake the Nexus with four troops. The two enemy factions also fight one another. Draw their patrols together, then choose which banner to strike first. Destroy both armies.\n\nClaim both supply lines for armor and gold. Then connect the north and south signal towers to bring the valley under one command.",
-  "debriefing": "The last note points beneath the glacier. Kael opens a private channel. “If you turn that key, Commander, you will hear what I have kept outside.”",
+  "summary": "Aether Nexus · Open the three crossings",
+  "briefing": "Six marks, two banks apiece. Three crossings. And right across the oldest one, the foundations of Kael's glass city.\n\nTake the center. Open the brood road and the glass road in either order. Raise both banners so the travelers can see a way out.\n\nThe gate has a speaking tube. I've connected it to every public bell in the valley. Ask him nicely.",
+  "debriefing": "The two roads empty into daylight. The third ends at a locked city gate. Everyone hears Kael refuse passage. Only the command key inside his Citadel can open it now.",
   "player": {
     "gold": 800,
     "aether": 300
@@ -242,22 +242,8 @@
       "landmark": "nexus"
     },
     {
-      "type": "eliminate",
-      "label": "Break the Crimson Swarm northern brood",
-      "alliances": [
-        1
-      ]
-    },
-    {
-      "type": "eliminate",
-      "label": "Shatter the Obsidian eastern vanguard",
-      "alliances": [
-        2
-      ]
-    },
-    {
       "type": "reach",
-      "label": "Claim the brood road",
+      "label": "Open the brood road",
       "x": -0.67,
       "y": 0.49,
       "required": 3,
@@ -268,13 +254,17 @@
         "squad": "vanguard_tank",
         "count": 2,
         "raid": "swarm_broodling",
-        "interval": 38
+        "interval": 38,
+        "brood_exit": [
+          0,
+          0
+        ]
       },
       "landmark": "road"
     },
     {
       "type": "reach",
-      "label": "Take the glass road",
+      "label": "Open the glass road",
       "x": 0.63,
       "y": -0.35,
       "required": 3,
@@ -285,7 +275,11 @@
         "squad": "vanguard_paladin",
         "count": 2,
         "raid": "obsidian_sentinel",
-        "interval": 40
+        "interval": 40,
+        "evacuation": [
+          0,
+          0
+        ]
       },
       "landmark": "road"
     },
@@ -296,7 +290,7 @@
       "y": 0.78,
       "required": 3,
       "capture_seconds": 110,
-      "after": "Claim the brood road",
+      "after": "Open the brood road",
       "operation": {
         "raid": "swarm_broodling",
         "interval": 41
@@ -310,7 +304,7 @@
       "y": -0.77,
       "required": 3,
       "capture_seconds": 110,
-      "after": "Take the glass road",
+      "after": "Open the glass road",
       "operation": {
         "raid": "obsidian_sentinel",
         "interval": 44
@@ -320,7 +314,7 @@
     {
       "type": "reach",
       "label": "Optional · Rescue signal corps",
-      "x": -0.88,
+      "x": -0.78,
       "y": 0.76,
       "required": 2,
       "capture_seconds": 12,
@@ -339,17 +333,17 @@
     {
       "action": "message",
       "at_second": 2,
-      "text": "[Scout Lyric] Three banners across the river delta! Race for the Central Aether Nexus before they fortify it!"
+      "text": "[Commander Vance] Archon Kael, Iron Vanguard dispatch. Families and young on both roads. Open your city gate. You're on the public channel."
     },
     {
       "action": "message",
-      "at_second": 33,
-      "text": "[Brood-Seer] The northern ford opens—Swarm packs, claim the crystal island!"
+      "at_second": 17,
+      "text": "[Archon Kael] Passage denied. The garden district is residential. I will not turn it into a road."
     },
     {
       "action": "spawn_wave",
       "at_second": 35,
-      "label": "Northern Swarm Rush",
+      "label": "[Brood-Seer] Our front has reached the ford. Our back is still in the mountains. Your gate pinches terribly.",
       "wave": {
         "spawns": [
           {
@@ -368,11 +362,6 @@
           }
         ]
       }
-    },
-    {
-      "action": "message",
-      "at_second": 63,
-      "text": "[Archon Kael] The Nexus belongs to the Order. Advance the eastern phalanx!"
     },
     {
       "action": "spawn_wave",
@@ -756,23 +745,19 @@
     ],
     "stakes": {
       "Capture the Central Aether Nexus": "Both armies want the reactor feed. Take the junction before either can tap it.",
-      "Break the Crimson Swarm northern brood": "The northern brood has been taking prisoners off the valley road.",
-      "Shatter the Obsidian eastern vanguard": "The eastern vanguard is carrying orders for another purge.",
-      "Claim the brood road": "This is the route the prisoners took. Cut off the brood wagons.",
-      "Take the glass road": "The glass road carries ammunition to the siege line.",
       "Raise the north banner": "The northern villages will come out of hiding when they see our colors.",
       "Raise the south banner": "The southern militia need proof the road is ours before they march.",
-      "Optional · Rescue signal corps": "Our signal crew still has the codes that open the Citadel approaches."
+      "Optional · Rescue signal corps": "Our signal crew still has the codes that open the Citadel approaches.",
+      "Open the brood road": "The young are trapped on the north bank.",
+      "Open the glass road": "Families are waiting behind the glass barricades."
     },
     "reactions": {
-      "Capture the Central Aether Nexus": "[Commander Vance] The Nexus is ours. Both armies just lost the thing they were fighting over.",
-      "Break the Crimson Swarm northern brood": "[Scout Lyric] Northern brood is broken. We found the prisoners. They are thin, and they are alive.",
-      "Shatter the Obsidian eastern vanguard": "[Archon Kael] One vanguard. I have a hundred. You have a handful of farmers and a flag.",
-      "Claim the brood road": "[Scout Lyric] Brood road is cut. Three wagons stopped. All three were full of people.",
-      "Take the glass road": "[Chief Rowan] Glass road is closed. Their siege line can throw rocks.",
+      "Capture the Central Aether Nexus": "[Chief Rowan] Two marks to a crossing. Three crossings. He built his city across the last one.",
       "Raise the north banner": "[Scout Lyric] North banner is up. Doors are opening. They were watching us the whole time.",
       "Raise the south banner": "[Commander Vance] South banner is flying. The militia are marching, and they are singing. Badly.",
-      "Optional · Rescue signal corps": "[Chief Rowan] Signal corps is safe. They still have the Citadel codes, sewn into a hat."
+      "Optional · Rescue signal corps": "[Chief Rowan] Signal corps is safe. They still have the Citadel codes, sewn into a hat.",
+      "Open the brood road": "[Brood-Seer] Our smallest feet are crossing. Your flags taste terrible.",
+      "Open the glass road": "[Convoy Lead] Glass road clear. Three wagons of schoolchildren. I have been voted a historic vehicle."
     }
   }
 }

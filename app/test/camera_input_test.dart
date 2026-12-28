@@ -27,6 +27,27 @@ void main() {
     return c;
   }
 
+  testWidgets('edge scrolling eases in and stops on leaving the battlefield', (
+    tester,
+  ) async {
+    final c = await mount(tester);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(400, 28));
+    await tester.pump();
+    expect(c.edgePanDir.dy, inExclusiveRange(0, 1));
+    await c.applyHeldCameraPan(.04);
+    expect(c.camY, greaterThan(0));
+    await mouse.moveTo(const Offset(795, 595));
+    expect(c.edgePanDir, const Offset(1, -1));
+    await mouse.moveTo(const Offset(400, 300));
+    expect(c.edgePanDir, Offset.zero);
+    await mouse.moveTo(const Offset(5, 300));
+    expect(c.edgePanDir, const Offset(-1, 0));
+    await mouse.removePointer();
+    expect(c.edgePanDir, Offset.zero);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('web wheel integrates pixel distance and cancels opposite bursts', (
     tester,
   ) async {

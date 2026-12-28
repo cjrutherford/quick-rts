@@ -3,9 +3,9 @@
   "field_scale": 2.2,
   "id": "mission_4_obsidian_spire",
   "name": "Mission 4: Obsidian Spire",
-  "summary": "Act I · Basalt Wastes — Cut the twin generators and breach the Guardian’s archive.",
-  "briefing": "Kael calls the Spire a warning bell. Every time it rings, another Swarm pack crosses our border. Lyric has found a single bridge over the moat.\n\nStage at the plateau and invest 400 gold. Follow the shield cables west, then south. Each active generator sends guards. Keep three troops on its controls to shut it down.\n\nThe second shutdown releases the Guardian. Defeat it and seize the Spire archive. The northern listening post can give you sight and a defensive tower.",
-  "debriefing": "The bell falls silent. For six seconds there is peace. Then every relay on the frontier begins to ring at once.",
+  "summary": "Obsidian Spire · Recover the diversion ledger",
+  "briefing": "Found the far end of the cable. Two live coils, a walking fortress and a little brass sign asking visitors to ring once.\n\nTake the plateau. Drain the west coil, then the south. Stop the Guardian when it wakes and get four troops inside the archive.\n\nGood morning, darling. That's the west coil. The other one knows what it did.",
+  "debriefing": "Vance lays his evacuation map over Kael's diversion schedule. Even the coffee ring matches. Every time dispatch moves families, Kael sends the bell ahead of them. The next entry reads Cinderwall.",
   "player": {
     "gold": 600,
     "aether": 250
@@ -262,17 +262,12 @@
     {
       "action": "message",
       "at_second": 2,
-      "text": "[Scout Lyric] The basalt wastes are humming with Aether—the Obsidian Spire lies across that glowing chasm!"
-    },
-    {
-      "action": "message",
-      "at_second": 38,
-      "text": "[Archon Kael] You dare march upon the Spire? Awaken the Sanctum Garrison!"
+      "text": "[Chief Rowan] Greycrest's cable runs through both coils. Take the plateau first. Mind the large gentleman bolted to the floor."
     },
     {
       "action": "spawn_wave",
       "at_second": 45,
-      "label": "Spire garrison",
+      "label": "[Archon Kael] The Spire houses private records. My guards have instructions to make your visit very brief.",
       "wave": {
         "spawns": [
           {
@@ -588,9 +583,9 @@
       "Seize the Plateau Staging Point": "[Chief Rowan] Guns are level. I could balance a cup of tea on this plateau.",
       "Field heavy strike forces (400 gold)": "[Chief Rowan] Heavy weapons on the line. Now we are having a conversation.",
       "Defeat the freed Guardian": "[Scout Lyric] It is down. It did not look angry, at the end. It looked tired.",
-      "Drain the west generator": "[Chief Rowan] West coil is dead. Their shields just dropped by half.",
+      "Drain the west generator": "[Chief Rowan] West coil asleep. The south one is taking it personally.",
       "Drain the south generator": "[Scout Lyric] South coil is out. The archive door unlocked, and something behind it stood up.",
-      "Take the Spire archive": "[Commander Vance] These orders carry our own seal. Someone at home drew the enemy a map.",
+      "Take the Spire archive": "[Commander Vance] My evacuation map. My coffee stain. He’s been sending the Swarm ahead of us.",
       "Optional · Reclaim listening post": "[Scout Lyric] Listening post is ours. They were still transmitting to an empty room."
     }
   }

@@ -3,9 +3,9 @@
   "field_scale": 3.4,
   "id": "mission_3_hold_the_line",
   "name": "Mission 3: Hold the Line",
-  "summary": "Act I · Greycrest River Fords — Call in relief, then lead the counterattack across the frozen river.",
-  "briefing": "Greycrest sent the warning. The watch cut power to the relay, but the signal kept coming through the water. Now the sentries can see red shells under the ice.\n\nSpend 450 gold, light the west ford with two units and survive 150 seconds. Mine east of base and put a Refinery on the southwest Rift. Two troops can reclaim the abandoned field station for a Paladin team.\n\nHold the east ford with three when relief arrives. Take the reinforcements north to shut down the ice tunnels, then signal Greycrest from the ridge.",
-  "debriefing": "Rowan plays the river recording backwards. Beneath the six notes is an order in the language of the Obsidian court. It bears the seal of Archon Kael.",
+  "summary": "Greycrest · Answer the bell under the ice",
+  "briefing": "My brother ties his scarf to the west beacon. Crooked knot, two tails. I can see it from here. I can't see him.\n\nLight the west ford. Keep headquarters standing until relief arrives. Meet them at the east ford, seal the tunnels and signal the town.\n\nI took the battery out of that bell last winter. Then I took the bell out. Whatever's ringing is under the river.",
+  "debriefing": "Under the ice, a fresh black cable bypasses the local switch. It climbs to the Obsidian Spire. Lyric's brother knots his scarf around the new beacon and joins the bucket line.",
   "player": {
     "gold": 450,
     "aether": 100
@@ -245,12 +245,12 @@
     {
       "action": "message",
       "at_second": 2,
-      "text": "[Commander Vance] Two beacon crews went silent. Light both fords or the relief pilots will fly straight past us."
+      "text": "[Scout Lyric] Greycrest is still ringing with the power cut. That's my brother's scarf at the west ford. Put two boots on that beacon. Two pairs."
     },
     {
       "action": "spawn_wave",
       "at_second": 20,
-      "label": "First push",
+      "label": "[Commander Vance] First pack on the ice. Keep headquarters standing. The relief column needs somewhere to arrive.",
       "wave": {
         "spawns": [
           {
@@ -262,16 +262,6 @@
           }
         ]
       }
-    },
-    {
-      "action": "message",
-      "at_second": 30,
-      "text": "[Chief Rowan] Two units on the west beacon for twelve seconds. The east beacon needs a signal from the relief fleet."
-    },
-    {
-      "action": "message",
-      "at_second": 42,
-      "text": "[Chief Rowan] Heavy Broodlings splashing across the northern ford — tighten the perimeter!"
     },
     {
       "action": "spawn_wave",
@@ -295,11 +285,6 @@
           }
         ]
       }
-    },
-    {
-      "action": "message",
-      "at_second": 65,
-      "text": "[Scout Lyric] Fast movers on the ice! They found a way around the eastern ford."
     },
     {
       "action": "spawn_wave",
@@ -348,11 +333,6 @@
       }
     },
     {
-      "action": "message",
-      "at_second": 116,
-      "text": "[Scout Lyric] Thirty-four seconds to relief. There is something very large under the ice. I vote we stop looking at it."
-    },
-    {
       "action": "spawn_wave",
       "at_second": 127,
       "label": "Breakthrough at Greycrest",
@@ -383,11 +363,6 @@
           }
         ]
       }
-    },
-    {
-      "action": "message",
-      "at_second": 150,
-      "text": "[Convoy Lead] Greycrest, we have your signal. Get three units to the east ford and hold the landing zone for twenty-five seconds!"
     },
     {
       "action": "spawn_wave",
@@ -997,11 +972,11 @@
     "reactions": {
       "Reinforce Greycrest (450 gold)": "[Chief Rowan] Real rifles on the wall. The farmers can have their pitchforks back.",
       "Survive until relief arrives": "[Commander Vance] Relief is in sight. Greycrest is still standing, and so are you.",
-      "Light the west ford": "[Convoy Lead] I see your west light. Shallow water, firm bed. Coming across.",
+      "Light the west ford": "[Scout Lyric] Two tails, crooked knot. He’s alive! He’s waving the other end at me.",
       "Guide relief at the east ford": "[Convoy Lead] East ford in sight. Whoever is holding that lamp, do not move.",
       "Optional · Recover field medics": "[Scout Lyric] Medics recovered. They were out of bandages by Tuesday and never told anyone.",
-      "Seal the ice tunnels": "[Chief Rowan] Tunnels are down. If anything is still digging, it is digging the wrong way.",
-      "Signal Greycrest": "[Scout Lyric] Lights in the hills. One, four, a dozen. They are coming down."
+      "Seal the ice tunnels": "[Chief Rowan] Tunnel shut. Listen. Still ringing. There’s a second cable under the ice.",
+      "Signal Greycrest": "[Scout Lyric] Follow that black wire uphill. It goes all the way to the Spire."
     }
   }
 }

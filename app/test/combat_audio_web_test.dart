@@ -29,7 +29,24 @@ void main() {
     }
   });
 
-  test('Chrome schedules non-silent combat buffers and respects mute', () {
+  test('fire and destruction play directly as well as through the spatial mixer', () {
+    final media =
+        (globalContext['HTMLMediaElement'] as JSObject)['prototype'] as JSObject;
+    final play = media['play'];
+    final pause = media['pause'];
+    final clips = <web.HTMLAudioElement>[];
+    final paused = <web.HTMLAudioElement>[];
+    addTearDown(() {
+      media['play'] = play;
+      media['pause'] = pause;
+    });
+    media['play'] = ((web.HTMLAudioElement player) {
+      clips.add(player);
+      return Future<JSAny?>.value(null).toJS;
+    }).toJSCaptureThis;
+    media['pause'] = ((web.HTMLAudioElement player) {
+      paused.add(player);
+    }).toJSCaptureThis;
     final proto =
         (globalContext['AudioBufferSourceNode'] as JSObject)['prototype'] as JSObject;
     final start = proto['start'] as JSFunction;
@@ -47,12 +64,16 @@ void main() {
     sound.playBatchJson(
       '[{"kind":"weapon_fire","gain":0.22,"pan":0.85},{"kind":"weapon_impact"},{"kind":"unit_death","alliance":1,"heavy":true},{"kind":"engaged"}]',
     );
+    expect(clips.map((p) => p.src.split('/').last), ['burst.wav', 'destruction.wav']);
+    expect(clips.every((p) => p.volume > 0 && !p.muted), isTrue);
     expect(sources, hasLength(3));
     for (final source in sources) {
       expect(source.buffer!.getChannelData(0).toDart.any((v) => v.abs() > 0.1), isTrue);
     }
     sound.enabled = false;
+    expect(paused, containsAll(clips));
     sound.playEvent('weapon_fire', alliance: 2);
+    expect(clips, hasLength(2));
     expect(sources, hasLength(3));
   });
 }

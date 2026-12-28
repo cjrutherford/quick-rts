@@ -6,6 +6,8 @@ import '../insignia.dart';
 import '../shared.dart';
 import 'controls_reference.dart';
 import 'landscape.dart';
+import 'iron_pass.dart';
+import 'portraits.dart';
 import 'livery_picker.dart';
 import 'mission_overlay.dart';
 import 'save_dialog.dart';
@@ -159,6 +161,18 @@ class _BriefingScreenState extends State<BriefingScreen> {
 
     final compact = MediaQuery.sizeOf(context).width < 850;
     final c = widget.controller;
+    final pilot =
+        !c.activeCampaignMeta.custom && mission.id == StudioController.ironPassId;
+    final chapter = c.activeCampaignMeta.custom
+        ? 0
+        : StudioController.chapterIds.indexOf(mission.id) + 1;
+    // Preserve runtime slots for progress and replays. Brief the return trip
+    // after the outward route, before optional rescues or the final broadcast.
+    final fieldOrders = mission.objectives.toList();
+    if ((chapter == 6 || chapter == 9 || chapter == 10) && fieldOrders.length >= 8) {
+      final returnTrip = fieldOrders.removeAt(2);
+      fieldOrders.insert(7, returnTrip);
+    }
     final done = c.project.campaignCompleted;
     final completed = _missions.where((m) => done.contains(m.id)).length;
     return Column(
@@ -442,41 +456,73 @@ class _BriefingScreenState extends State<BriefingScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         ClipRect(
-                          child: CustomPaint(
-                            painter: MissionLandscape(mission.theme, _selected),
-                            child: Container(
-                              constraints: const BoxConstraints(minHeight: 154),
-                              padding: const EdgeInsets.all(20),
-                              alignment: Alignment.centerLeft,
-                              child: FractionallySizedBox(
-                                widthFactor: .66,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('MISSION  ${_number(_selected)}', style: _label),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      _name(mission),
-                                      style: const TextStyle(
-                                        fontFamily: 'PlexCondensed',
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 34,
-                                        height: 1.08,
-                                        color: Colors.white,
-                                        shadows: [
-                                          Shadow(blurRadius: 8, color: Colors.black),
-                                        ],
+                          child: Stack(
+                            children: [
+                              if (chapter > 1)
+                                Positioned.fill(child: ChapterArt(chapter)),
+                              if (chapter > 1)
+                                const Positioned.fill(
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: [Color(0xe0050e19), Color(0x18050e19)],
                                       ),
                                     ),
-                                    const SizedBox(height: 12),
-                                    _RegionBadge(
-                                      theme: mission.theme,
-                                      label: mission.region,
+                                  ),
+                                ),
+                              CustomPaint(
+                                painter: chapter > 0
+                                    ? null
+                                    : MissionLandscape(mission.theme, _selected),
+                                child: Container(
+                                  decoration: pilot
+                                      ? const BoxDecoration(
+                                          image: DecorationImage(
+                                            image: AssetImage(ironPassArt),
+                                            fit: BoxFit.cover,
+                                            alignment: Alignment(0, .42),
+                                          ),
+                                        )
+                                      : null,
+                                  constraints: BoxConstraints(
+                                    minHeight: chapter > 0 ? 192 : 154,
+                                  ),
+                                  padding: const EdgeInsets.all(20),
+                                  alignment: Alignment.centerLeft,
+                                  child: FractionallySizedBox(
+                                    widthFactor: .66,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'MISSION  ${_number(_selected)}',
+                                          style: _label,
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          _name(mission),
+                                          style: const TextStyle(
+                                            fontFamily: 'PlexCondensed',
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 34,
+                                            height: 1.08,
+                                            color: Colors.white,
+                                            shadows: [
+                                              Shadow(blurRadius: 8, color: Colors.black),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        _RegionBadge(
+                                          theme: mission.theme,
+                                          label: mission.region,
+                                        ),
+                                      ],
                                     ),
-                                  ],
+                                  ),
                                 ),
                               ),
-                            ),
+                            ],
                           ),
                         ),
                         if (mission.briefing.isNotEmpty && c.isUnlocked(mission))
@@ -484,6 +530,9 @@ class _BriefingScreenState extends State<BriefingScreen> {
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: StudioColors.teal,
+                                ),
                                 icon: const Icon(Icons.replay, size: 17),
                                 label: const Text('Replay briefing'),
                                 onPressed: () {
@@ -560,7 +609,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
                                     ),
                                   ),
                                 ),
-                              for (final objective in mission.objectives)
+                              for (final objective in fieldOrders)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 6),
                                   child: Row(
@@ -594,7 +643,11 @@ class _BriefingScreenState extends State<BriefingScreen> {
                         ),
                         const SizedBox(height: 16),
                         if (mission.briefing.isNotEmpty)
-                          _FieldBriefing(text: mission.briefing),
+                          _FieldBriefing(
+                            text: mission.briefing,
+                            campaignCast: !c.activeCampaignMeta.custom,
+                            pilot: chapter > 0,
+                          ),
                         if (mission.recon.isNotEmpty) ...[
                           const SizedBox(height: 12),
                           Text(
@@ -682,6 +735,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
               ),
             if (widget.onBackToTitle != null)
               TextButton(
+                style: TextButton.styleFrom(foregroundColor: StudioColors.teal),
                 onPressed: widget.onBackToTitle,
                 child: const Text('Title screen'),
               ),
@@ -762,15 +816,47 @@ class _BriefingScreenState extends State<BriefingScreen> {
 
 /// The first paragraph sets the scene. Further paragraphs carry field orders.
 class _FieldBriefing extends StatelessWidget {
-  const _FieldBriefing({required this.text});
+  const _FieldBriefing({
+    required this.text,
+    required this.campaignCast,
+    this.pilot = false,
+  });
+  final bool pilot;
+  final bool campaignCast;
   final String text;
 
   @override
   Widget build(BuildContext context) {
     final paragraphs = text.trim().split(RegExp(r'\r?\n\s*\r?\n'));
+    final named = campaignCast && paragraphs.length == 3;
+    Widget speaker(String name) => Padding(
+      padding: const EdgeInsets.only(bottom: 4, top: 6),
+      child: Row(
+        children: [
+          if (pilot) ...[
+            Portrait(
+              speaker: name,
+              uniform: StudioColors.teal,
+              illustrated: true,
+              size: 40,
+            ),
+            const SizedBox(width: 9),
+          ],
+          Text(
+            name,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: StudioColors.amber,
+            ),
+          ),
+        ],
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (named) speaker('Scout Lyric'),
         Text(
           paragraphs.first,
           style: const TextStyle(
@@ -797,14 +883,17 @@ class _FieldBriefing extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            paragraphs.skip(1).join('\n\n'),
-            style: const TextStyle(
-              fontSize: 14,
-              height: 1.5,
-              color: StudioColors.textPrimary,
+          for (final (index, line) in paragraphs.skip(1).indexed) ...[
+            if (named) speaker(index == 0 ? 'Commander Vance' : 'Chief Rowan'),
+            Text(
+              line,
+              style: const TextStyle(
+                fontSize: 14,
+                height: 1.5,
+                color: StudioColors.textPrimary,
+              ),
             ),
-          ),
+          ],
         ],
       ],
     );
@@ -910,6 +999,13 @@ class MissionCompleteScreen extends StatelessWidget {
                     style: const TextStyle(fontSize: 13, color: StudioColors.textMuted),
                   ),
                   const SizedBox(height: 18),
+                  if (controller.ironPassPilot || controller.storyChapter == 10)
+                    ConvoyArrival(finale: controller.storyChapter == 10)
+                  else if (controller.storyChapter > 1)
+                    AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: ChapterArt(controller.storyChapter),
+                    ),
                   if (dispatch.isNotEmpty) ...[
                     Container(
                       padding: const EdgeInsets.all(16),
@@ -929,6 +1025,7 @@ class MissionCompleteScreen extends StatelessWidget {
                   // The last word belongs to whoever saw it end.
                   if (controller.radio.log.lastOrNull case final last?) ...[
                     RadioCard(
+                      pilot: controller.storyChapter > 0,
                       call: last,
                       uniform: controller.liveries.colour(0, StudioColors.cyan),
                     ),

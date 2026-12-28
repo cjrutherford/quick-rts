@@ -181,7 +181,9 @@ struct RenderDetail {
 
 impl RenderDetail {
     fn new(backend: &str, software: bool, performance: bool) -> Self {
-        let compact = performance || (software && (backend == "webgl2" || backend == "webgpu"));
+        // CPU rasterizers pay for every outline pass and multisample, including
+        // native Vulkan (lavapipe). Keep full detail on hardware adapters.
+        let compact = performance || software;
         let coarse = compact || backend == "webgl2";
         Self {
             samples: if coarse { 1 } else { 4 },
@@ -320,9 +322,11 @@ fn shadow_radius_for(mesh: crate::meshes::MeshKind) -> f32 {
         MeshKind::SupplyDepot | MeshKind::Structure => 0.058,
         MeshKind::Tower | MeshKind::ObsidianMonolith => 0.050,
         MeshKind::ResourceNode | MeshKind::AetherRift => 0.044,
-        MeshKind::Howitzer | MeshKind::Tank | MeshKind::ObsidianColossus | MeshKind::Convoy => {
-            0.036
-        }
+        MeshKind::Howitzer
+        | MeshKind::Tank
+        | MeshKind::ObsidianColossus
+        | MeshKind::Convoy
+        | MeshKind::RescueTruck => 0.036,
         MeshKind::Commander | MeshKind::Paladin | MeshKind::SwarmRavager => 0.031,
         _ => 0.024,
     }
@@ -338,9 +342,11 @@ fn selection_ring_scale_for(mesh: crate::meshes::MeshKind) -> f32 {
         MeshKind::SupplyDepot | MeshKind::Structure => 0.130,
         MeshKind::Tower | MeshKind::ObsidianMonolith => 0.112,
         MeshKind::ResourceNode | MeshKind::AetherRift => 0.098,
-        MeshKind::Howitzer | MeshKind::Tank | MeshKind::ObsidianColossus | MeshKind::Convoy => {
-            0.088
-        }
+        MeshKind::Howitzer
+        | MeshKind::Tank
+        | MeshKind::ObsidianColossus
+        | MeshKind::Convoy
+        | MeshKind::RescueTruck => 0.088,
         MeshKind::Commander | MeshKind::Paladin | MeshKind::SwarmRavager => 0.082,
         _ => 0.068,
     }
@@ -348,7 +354,14 @@ fn selection_ring_scale_for(mesh: crate::meshes::MeshKind) -> f32 {
 
 /// Authored scenery lives outside the selectable world. A rescue party is
 /// replaced by the actual reinforcements as soon as the player reaches it.
-fn draw_landmarks(game: &GameState, w: &mut InstanceWriterShim<'_>, visibility: &mut [f32]) {
+fn draw_landmarks(
+    game: &GameState,
+    w: &mut InstanceWriterShim<'_>,
+    visibility: &mut [f32],
+    half_x: f32,
+    half_y: f32,
+    pixels: f32,
+) {
     use crate::meshes::MeshKind::*;
     let Some(rt) = &game.mission else { return };
     let Some(file) = &rt.active_file else { return };
@@ -356,12 +369,30 @@ fn draw_landmarks(game: &GameState, w: &mut InstanceWriterShim<'_>, visibility: 
         let Some((kind, x, y)) = objective.landmark() else {
             continue;
         };
-        if status.detail == "waiting" {
+        let crossing = objective.operation().and_then(|op| op.crossing.as_ref());
+        let waiting = status.detail == "waiting";
+        if waiting
+            && crossing.is_none()
+            && !matches!(
+                kind,
+                "pump"
+                    | "sluice"
+                    | "generator"
+                    | "bridge"
+                    | "dock"
+                    | "rail"
+                    | "farm"
+                    | "battery"
+                    | "road"
+            )
+        {
             continue;
         }
         let done = status.complete;
         let fraction = status.fraction.unwrap_or_default();
-        let tint = if done {
+        let tint = if waiting {
+            [0.32, 0.38, 0.46]
+        } else if done {
             [0.12, 0.8, 0.64]
         } else if objective.optional() {
             [0.26, 0.76, 0.87]
@@ -376,10 +407,17 @@ fn draw_landmarks(game: &GameState, w: &mut InstanceWriterShim<'_>, visibility: 
                        angle: f32,
                        color: [f32; 3]| {
             let (px, py) = (x + dx, y + dy);
-            if !game.is_explored_by_player(Vec3::new(px, py, 0.)) {
+            if (px - game.camera.pos.x).abs() > half_x + size
+                || (mesh == SnowStake && size * pixels < 10.)
+                || !game.is_explored_by_player(Vec3::new(px, py, 0.))
+            {
                 return;
             }
             let z = (game.get_elevation_at(px, py) * TERRAIN_Z_SCALE).max(WATER_SURFACE_Z) + 0.004;
+            let (sin, cos) = tilt_trig();
+            if ((py - game.camera.pos.y) * cos + z * sin).abs() > half_y + size * 1.4 {
+                return;
+            }
             let (gx, gy) = game.world_to_grid(glam::Vec3::new(px, py, 0.));
             for a in (gx - 2).max(0)..=(gx + 2).min(game.map.size() as i32 - 1) {
                 for b in (gy - 2).max(0)..=(gy + 2).min(game.map.size() as i32 - 1) {
@@ -412,10 +450,105 @@ fn draw_landmarks(game: &GameState, w: &mut InstanceWriterShim<'_>, visibility: 
             );
         };
         match kind {
+            "pump" | "sluice" => {
+                for dx in [-0.072, 0.072] {
+                    put(Rampart, dx, 0.064, 0.09, 0., steel);
+                    put(GateLamp, dx, 0.025, 0.052, 0., tint);
+                }
+                if !done {
+                    put(
+                        if kind == "pump" { PowerCore } else { Rampart },
+                        0.,
+                        0.066,
+                        0.108,
+                        0.,
+                        if waiting { steel } else { [0.95, 0.19, 0.15] },
+                    );
+                } else {
+                    put(Span, 0., 0.065, 0.095, 1.57, tint);
+                }
+            }
+            "mesa" | "echo" => {
+                put(Transmitter, 0., 0.065, 0.15, 0., tint);
+                for side in [-1., 1.] {
+                    put(
+                        if kind == "mesa" { Boulder } else { AlarmBell },
+                        side * 0.075,
+                        0.044,
+                        0.078,
+                        0.,
+                        steel,
+                    );
+                }
+            }
+            "truck" if crossing.is_some() => {
+                let road = crossing.unwrap();
+                let [gx, gy] = *road.lane.last().unwrap();
+                let medical = [0.12, 0.38, 0.65];
+                // Five parked ambulances, one open bay. These are scenery,
+                // never selectable combatants or extra contributors to cover.
+                put(
+                    AidStation,
+                    gx - x - 0.083,
+                    gy - y + 0.087,
+                    0.088,
+                    0.,
+                    medical,
+                );
+                for i in 0..5 {
+                    put(
+                        RescueTruck,
+                        gx - x - 0.142 + i as f32 * 0.027,
+                        gy - y + 0.028,
+                        0.042,
+                        -std::f32::consts::FRAC_PI_2,
+                        medical,
+                    );
+                }
+                for side in [-1., 1.] {
+                    put(
+                        GateLamp,
+                        gx - x + 0.03 + side * 0.025,
+                        gy - y + 0.036 - side * 0.021,
+                        0.048,
+                        0.,
+                        tint,
+                    );
+                }
+                // The tower marks the rendezvous, not the moving escort radius.
+                put(Transmitter, 0., -0.035, 0.075, 0., steel);
+                for i in 0..6 {
+                    let lit = done || fraction * 6. >= (i + 1) as f32;
+                    put(
+                        GateLamp,
+                        (i as f32 - 2.5) * 0.016,
+                        -0.065,
+                        0.023,
+                        0.,
+                        if lit {
+                            [0.08, 0.95, 0.7]
+                        } else {
+                            [0.31, 0.35, 0.41]
+                        },
+                    );
+                }
+            }
             "truck" => {
                 put(Transmitter, -0.103, 0.088, 0.1, 0., steel);
+                // Use the lane the truck actually follows, including field scale.
+                let lane = 0.057 / game.field_scale;
                 for i in -4..=2 {
-                    put(Causeway, i as f32 * 0.055, 0.057, 0.056, 0., steel);
+                    put(Causeway, i as f32 * 0.055, lane, 0.056, 0., steel);
+                }
+                for side in [-1., 1.] {
+                    put(
+                        GateLamp,
+                        -0.11 / game.field_scale,
+                        lane + side * 0.026,
+                        0.062,
+                        0.,
+                        tint,
+                    );
                 }
             }
             "patrol" | "clinic" | "armor" | "artillery" | "signals" | "pilots" => {
@@ -459,8 +592,37 @@ fn draw_landmarks(game: &GameState, w: &mut InstanceWriterShim<'_>, visibility: 
                     put(LightHouse, dx, 0.047, 0.055, 0., tint);
                 }
             }
-            "crown" | "throne" | "nexus" => put(Crown, 0., 0.075, 0.148, 0., tint),
-            "lighthouse" => put(LightHouse, 0., 0.07, 0.13, 0., tint),
+            "crown" | "throne" | "nexus" => {
+                put(Crown, 0., 0.075, 0.148, 0., tint);
+                if kind == "nexus" || (kind == "crown" && objective.operation().is_some()) {
+                    for note in 0..6 {
+                        let angle = note as f32 * std::f32::consts::TAU / 6.;
+                        put(
+                            GateLamp,
+                            0.13 * angle.cos(),
+                            0.13 * angle.sin(),
+                            0.058,
+                            angle,
+                            if done || fraction * 6. >= (note + 1) as f32 {
+                                tint
+                            } else {
+                                steel
+                            },
+                        );
+                    }
+                }
+            }
+            "lighthouse" => {
+                put(LightHouse, 0., 0.07, 0.13, 0., tint);
+                put(
+                    RescueTruck,
+                    0.093,
+                    0.05,
+                    0.084,
+                    if done { 0. } else { 1.2 },
+                    if done { tint } else { steel },
+                );
+            }
             "relay" | "receiver" | "archive" => {
                 put(
                     if kind == "archive" {
@@ -476,9 +638,25 @@ fn draw_landmarks(game: &GameState, w: &mut InstanceWriterShim<'_>, visibility: 
                 );
                 put(SupplyDepot, -0.077, 0.055, 0.075, 0., steel);
             }
+            "barricade" if crate::terrain::snowy_pass(game) => {
+                // Mark the corners of the actual defensive perimeter. Leave
+                // the two through roads clear of decorative fortifications.
+                if let crate::missions::Objective::HoldZone { zone, .. } = objective {
+                    for px in [zone.x0, zone.x1] {
+                        for py in [zone.y0, zone.y1] {
+                            put(Pennant, px - x, py - y, 0.084, 0., tint);
+                            put(Rampart, (px - x) * 0.82, py - y, 0.073, 0., steel);
+                        }
+                    }
+                }
+            }
             "gate" | "breach" | "barricade" | "outpost" | "tunnel" => {
                 for dx in [-0.097, 0.097] {
-                    put(Rampart, dx, 0.064, 0.135, 0., steel);
+                    if kind == "outpost" && crate::terrain::snowy_pass(game) {
+                        put(Rampart, dx, 0.044, 0.079, 0., steel);
+                    } else {
+                        put(Rampart, dx, 0.064, 0.135, 0., steel);
+                    }
                 }
                 if kind == "tunnel" {
                     put(
@@ -491,7 +669,32 @@ fn draw_landmarks(game: &GameState, w: &mut InstanceWriterShim<'_>, visibility: 
                     );
                 }
                 if kind == "outpost" {
-                    put(Tower, 0.09, 0.097, 0.098, 0., tint);
+                    if crate::terrain::snowy_pass(game) {
+                        put(AlarmBell, 0.09, 0.097, 0.113, 0., tint);
+                        // The heated depot and paired snow stakes lead away
+                        // from HQ, then turn at the bell toward the north post.
+
+                        for road in file
+                            .world
+                            .features
+                            .iter()
+                            .filter(|f| f.kind == "road" && f.width >= 0.03)
+                        {
+                            let a = glam::Vec2::from(road.a);
+                            let delta = glam::Vec2::from(road.b) - a;
+                            let edge = delta.normalize_or_zero().perp() * road.width;
+                            let count = (delta.length() / 0.09).ceil() as usize;
+                            for i in 0..count {
+                                let p = a + delta * ((i as f32 + 0.5) / count as f32);
+                                for side in [-1., 1.] {
+                                    let q = p + side * edge;
+                                    put(SnowStake, q.x - x, q.y - y, 0.019, 0., steel);
+                                }
+                            }
+                        }
+                    } else {
+                        put(Tower, 0.09, 0.097, 0.098, 0., tint);
+                    }
                 }
                 if kind == "breach" && !done {
                     put(Rampart, 0., 0.064, 0.093, 0., tint);
@@ -520,7 +723,14 @@ fn draw_landmarks(game: &GameState, w: &mut InstanceWriterShim<'_>, visibility: 
             }
             "battery" => {
                 for dx in [-0.062, 0.062] {
-                    put(Tower, dx, 0.07, 0.11, 0., tint);
+                    put(
+                        Tower,
+                        dx,
+                        0.07,
+                        0.11,
+                        if done { std::f32::consts::PI } else { 0. },
+                        tint,
+                    );
                 }
             }
             "banner" | "road" | "landing" => {
@@ -959,6 +1169,7 @@ fn soften_shroud(mask: &mut [u8; MAP_SIZE * MAP_SIZE]) {
 fn compute_terrain_hash(game: &GameState) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let prime: u64 = 0x0000_0100_0000_01b3;
+    h ^= u64::from(crate::terrain::snowy_pass(game));
     h ^= game
         .map
         .theme
@@ -1903,7 +2114,12 @@ impl Renderer {
             ..Default::default()
         };
         let required_limits = if adapter_info.backend == wgpu::Backend::Gl {
-            wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+            // wgpu 24 defaults to eight even for WebGL2. Some adapters expose
+            // fewer, and every pass writes to a single colour target.
+            wgpu::Limits {
+                max_color_attachments: 1,
+                ..wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+            }
         } else {
             wgpu::Limits::default().using_resolution(adapter.limits())
         };
@@ -3024,7 +3240,9 @@ impl Renderer {
         // Escorts inherit their stats from a unit definition, but need a
         // distinct silhouette for delivery missions, including rings and shadows.
         let entity_mesh = |id, def_id: &str| {
-            if game.world.get::<&crate::missions::Escorted>(id).is_ok()
+            if game.theater.truck == Some(id) {
+                crate::meshes::MeshKind::RescueTruck
+            } else if game.world.get::<&crate::missions::Escorted>(id).is_ok()
                 || game
                     .world
                     .get::<&crate::missions::EvacuationTruck>(id)
@@ -3049,12 +3267,20 @@ impl Renderer {
         // Keep troops legible at overview scale. The same visual multiplier
         // applies to their rings and shadows without changing map coordinates.
         let overview = smoothstep_f32(0.6, 2.6, half * game.field_scale);
-        let model_scale = |unit: &Unit| {
+        let model_scale = |unit: &Unit, mesh| {
+            // Compensate for the missing outline on the moving rescue objective.
+            let silhouette = if self.detail.compact && mesh == crate::meshes::MeshKind::RescueTruck
+            {
+                1.15
+            } else {
+                1.
+            };
             (if unit.speed > 0.0 {
                 1.0 + 0.38 * overview
             } else {
                 1.0
-            }) / game.field_scale
+            }) * silhouette
+                / game.field_scale
         };
         prop_visibility.resize(game.map.size() * game.map.size(), 1.0);
         prop_visibility.fill(1.0);
@@ -3074,7 +3300,7 @@ impl Renderer {
                 quad,
                 InstanceData {
                     pos: [pos.x + 0.006, pos.y - 0.006, elev + 0.004],
-                    scale: shadow_radius_for(mesh) * model_scale(unit),
+                    scale: shadow_radius_for(mesh) * model_scale(unit, mesh),
                     color: [0.03, 0.04, 0.07],
                     render_type: RT_SHADOW,
                     normal: [0.0, 0.0, 1.0],
@@ -3091,7 +3317,7 @@ impl Renderer {
             // A fixed number of cells shrinks to less than the canopy on large maps.
             let cell = 2.0 / game.map.size() as f32;
             let inner =
-                shadow_radius_for(mesh) * model_scale(unit) + 0.032 / game.field_scale.sqrt();
+                shadow_radius_for(mesh) * model_scale(unit, mesh) + 0.032 / game.field_scale.sqrt();
             let outer = inner + 0.024 / game.field_scale;
             let reach = 0.050 / game.field_scale;
             let clear_r = ((outer + reach) / cell).ceil() as i32;
@@ -3112,7 +3338,8 @@ impl Renderer {
                 }
             }
         }
-        draw_landmarks(game, &mut w, prop_visibility);
+        let pixels = width as f32 / (2. * half_x);
+        draw_landmarks(game, &mut w, prop_visibility, half_x, half_y, pixels);
         for p in &game.theater.scars {
             if game.is_explored_by_player(*p) {
                 let z = (game.get_elevation_at(p.x, p.y) * TERRAIN_Z_SCALE).max(WATER_SURFACE_Z)
@@ -3136,6 +3363,17 @@ impl Renderer {
             let props = self.terrain_props.lock().unwrap_or_else(|e| e.into_inner());
             let (sin, cos) = tilt_trig();
             for prop in props.iter() {
+                // At overview scale, scrub and individual pebbles are smaller
+                // than two pixels. Keep the pines that identify whole groves.
+                if self.detail.compact
+                    && prop.scale * pixels < 9.
+                    && matches!(
+                        prop.kind,
+                        crate::meshes::MeshKind::Shrub | crate::meshes::MeshKind::Boulder
+                    )
+                {
+                    continue;
+                }
                 let screen_y = (prop.y - game.camera.pos.y) * cos + prop.z * sin;
                 // Include wind, rotation and the offset shadow. Only the crown
                 // can extend above the base by a full model height.
@@ -3193,7 +3431,7 @@ impl Renderer {
                 quad,
                 InstanceData {
                     pos: [pos.x, pos.y, elev + 0.008],
-                    scale: selection_ring_scale_for(mesh) * model_scale(unit),
+                    scale: selection_ring_scale_for(mesh) * model_scale(unit, mesh),
                     color: SELECTION_RING_COLOR,
                     render_type: RT_RING,
                     normal: [0.0, 0.0, 1.0],
@@ -3705,9 +3943,17 @@ impl Renderer {
             w.push(
                 mesh as usize,
                 InstanceData {
-                    pos: [pos.x, pos.y, elev + 0.003 + bob],
+                    pos: [
+                        pos.x,
+                        pos.y,
+                        elev + if mesh == MeshKind::RescueTruck {
+                            0.009
+                        } else {
+                            0.003
+                        } + bob,
+                    ],
                     scale: scale_for(mesh, def.0)
-                        * model_scale(unit)
+                        * model_scale(unit, mesh)
                         * game
                             .world
                             .get::<&crate::world::Construction>(id)
@@ -4434,8 +4680,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn browser_software_adapters_use_compact_detail() {
-        for backend in ["webgpu", "webgl2"] {
+    fn software_adapters_use_compact_detail() {
+        for backend in ["webgpu", "webgl2", "vulkan", "gles", "metal", "dx12"] {
             let software = RenderDetail::new(backend, true, false);
             assert!(software.compact);
             assert_eq!(software.samples, 1);

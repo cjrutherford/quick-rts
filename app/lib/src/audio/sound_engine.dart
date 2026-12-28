@@ -71,15 +71,26 @@ class AudioCue {
 /// and pure-Dart PCM WAV synthesis on Linux desktop.
 class RtsSoundEngine {
   RtsSoundEngine({
-    this.enabled = true,
+    bool enabled = true,
     double volume = 0.72,
     void Function(String, int, bool, double, String, double)? output,
-  }) : _output = output ?? backend.playCue,
+  }) : _enabled = enabled,
+       _output = output ?? backend.playCue,
        _volume = volume.clamp(0.0, 1.0);
 
   final void Function(String, int, bool, double, String, double) _output;
 
-  bool enabled;
+  bool _enabled;
+  bool get enabled => _enabled;
+  set enabled(bool value) {
+    if (_enabled == value) return;
+    _enabled = value;
+    if (!value) {
+      _lastPlayedMs.clear();
+      backend.disposeAudio();
+    }
+  }
+
   double _volume;
   final Map<String, int> _lastPlayedMs = <String, int>{};
 

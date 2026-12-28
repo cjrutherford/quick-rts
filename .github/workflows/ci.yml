@@ -242,7 +242,9 @@ jobs:
           SPIKE_SOFTWARE_GL: '1'
         run: ./rts verify web
 
-      - name: Verify (unflagged Chrome WebGL2 fallback)
+      - name: Verify (WebGL2 fallback on software graphics)
+        env:
+          SPIKE_SOFTWARE_GL: '1'
         run: node tools/verify_web.mjs --skip-build --webgl2
 
       - name: Cross-target determinism

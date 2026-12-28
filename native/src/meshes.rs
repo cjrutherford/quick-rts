@@ -101,6 +101,11 @@ pub enum MeshKind {
     Shrub,
     Foundry,
     Lab,
+    RescueTruck,
+    AlarmBell,
+    GateLamp,
+    AidStation,
+    SnowStake,
 }
 
 impl MeshKind {
@@ -152,6 +157,11 @@ impl MeshKind {
             Shrub,
             Foundry,
             Lab,
+            RescueTruck,
+            AlarmBell,
+            GateLamp,
+            AidStation,
+            SnowStake,
         ]
     }
 
@@ -202,6 +212,11 @@ impl MeshKind {
             Shrub => "shrub",
             Foundry => "foundry",
             Lab => "laboratory",
+            RescueTruck => "hospital truck",
+            AlarmBell => "alarm bell",
+            GateLamp => "gate lamp",
+            AidStation => "aid station",
+            SnowStake => "snow stake",
         }
     }
 }
@@ -757,7 +772,7 @@ pub fn build_at(index: usize) -> (Vec<Vertex>, Vec<u32>) {
 pub(crate) fn build_at_detail(index: usize, compact: bool) -> (Vec<Vertex>, Vec<u32>) {
     let kind = kind_of(index);
     let model = if compact {
-        crate::models::compact_foliage(kind).unwrap_or_else(|| build(kind))
+        crate::models::compact_model(kind).unwrap_or_else(|| build(kind))
     } else {
         build(kind)
     };
@@ -958,6 +973,16 @@ pub fn build(kind: MeshKind) -> MeshBuilder {
                 m.cone_z([x, y], 0.04, h - 0.06, h + 0.10, 5);
             }
         }
+        MeshKind::GateLamp => {
+            m.material = Material::Rock;
+            m.box_([-0.10, -0.10, 0.0], [0.10, 0.10, 0.16]);
+            m.material = Material::Gunmetal;
+            m.box_([-0.05, -0.05, 0.16], [0.05, 0.05, 0.50]);
+            m.material = Material::Energy;
+            m.frustum([0., 0.], 0.105, 0.105, 0.46, 0.62, 8, 0.);
+            m.material = Material::Brass;
+            m.cone_z([0., 0.], 0.13, 0.62, 0.73, 8);
+        }
         MeshKind::Causeway => {
             m.material = Material::Gunmetal;
             m.box_([-0.51, -0.39, 0.], [0.51, 0.39, 0.045]);
@@ -1098,8 +1123,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compact_foliage_keeps_height_and_reduces_triangles() {
-        for kind in [MeshKind::PineTree, MeshKind::LeafTree, MeshKind::Shrub] {
+    fn compact_models_keep_height_and_reduce_triangles() {
+        for kind in [
+            MeshKind::Infantry,
+            MeshKind::PineTree,
+            MeshKind::LeafTree,
+            MeshKind::Shrub,
+        ] {
             let (full, indices) = build_at(kind as usize);
             let (small, reduced) = build_at_detail(kind as usize, true);
             let height = |v: &[Vertex]| v.iter().map(|p| p.position[2]).fold(0., f32::max);

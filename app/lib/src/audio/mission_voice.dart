@@ -1,17 +1,31 @@
 import '../engine/game_engine.dart';
 import '../state/radio.dart';
+import 'speech_cue.dart';
 import 'speech_io.dart' if (dart.library.js_interop) 'speech_web.dart';
 
 /// Announce transitions once. The HUD polls progress five times per second.
 class MissionVoice {
-  MissionVoice({void Function(String)? speak, void Function()? cancel}) {
+  MissionVoice({
+    void Function(String)? speak,
+    void Function()? cancel,
+    this.radio,
+    this.changed,
+  }) {
     final backend = SpeechOutput();
-    _speak = speak ?? backend.speak;
+    _speak = speak == null
+        ? backend.speak
+        : (cue) {
+            cue.start();
+            speak(cue.text);
+            cue.finish();
+          };
     _cancel = cancel ?? backend.cancel;
     _reply = speak == null ? backend.reply : (_, text) => speak(text);
   }
 
-  late final void Function(String) _speak;
+  final RadioDesk? radio;
+  final void Function()? changed;
+  late final void Function(SpeechCue) _speak;
   late final void Function() _cancel;
   late final void Function(String, String) _reply;
 
@@ -29,6 +43,7 @@ class MissionVoice {
 
   void stop() {
     if (_hasSpeech) _cancel();
+    radio?.cancelPlayback();
     _hasSpeech = false;
     _active = false;
     _done.clear();
@@ -50,6 +65,7 @@ class MissionVoice {
     enabled = !enabled;
     if (!enabled) {
       _cancel();
+      radio?.cancelPlayback(muted: true);
       _hasSpeech = false;
     } else if (_active) {
       _brief(objectives);
@@ -96,7 +112,7 @@ class MissionVoice {
       if (status == 'DEFEAT') {
         _say(lost ? 'Convoy lost. Mission failed.' : 'Defeat. Mission failed.');
       } else if (last != null) {
-        _say(RadioCall(last.$2.reaction).text);
+        _transmit(last.$2.reaction);
       } else {
         _say(
           objectives.every((o) => o.complete)
@@ -108,31 +124,73 @@ class MissionVoice {
     }
     for (final (i, objective) in objectives.indexed) {
       if (objective.complete && _done.add(i)) {
-        _say(
-          objective.reaction.trim().isEmpty
-              ? 'Objective complete. ${objective.label}.'
-              : RadioCall(objective.reaction).text,
-        );
+        if (objective.reaction.trim().isEmpty) {
+          _say('Objective complete. ${objective.label}.');
+        } else {
+          _transmit(objective.reaction);
+        }
       } else if (objective.detail != 'waiting' && _waiting.remove(i)) {
-        _say(
-          objective.stakes.isEmpty
-              ? 'New objective. ${objective.label}.'
-              : objective.stakes,
+        final order = StoryMoment(
+          kicker: 'NEW OBJECTIVE',
+          title: objective.label,
+          body: objective.stakes,
         );
+        if (!enabled) {
+          radio?.announce(order);
+        } else {
+          radio?.pendingOrders.add(order);
+          _say(
+            objective.stakes.isEmpty
+                ? 'New objective. ${objective.label}.'
+                : objective.stakes,
+            onStart: () {
+              radio?.showOrder(order);
+              changed?.call();
+            },
+            onEnd: () {
+              radio?.finishOrder(order);
+              changed?.call();
+            },
+          );
+        }
       }
     }
     if (message.isNotEmpty) {
-      _say(RadioCall(message).text);
+      _transmit(message);
     }
   }
 
-  void _say(String text) {
+  void _transmit(String raw) {
+    if (raw.trim().isEmpty) return;
+    if (!enabled) {
+      radio?.receive(raw);
+      return;
+    }
+    final call = radio?.reserve(raw) ?? RadioCall(raw);
+    _say(
+      call.text,
+      onStart: () {
+        radio?.started(call);
+        changed?.call();
+      },
+      onEnd: () {
+        radio?.finished(call);
+        changed?.call();
+      },
+    );
+  }
+
+  void _say(String text, {void Function()? onStart, void Function()? onEnd}) {
     if (!enabled || text.trim().isEmpty) return;
     _hasSpeech = true;
     _speak(
-      text
-          .replaceAllMapped(RegExp(r'(\d+)s\b'), (m) => '${m[1]} seconds')
-          .replaceAll('&', 'and'),
+      SpeechCue(
+        text
+            .replaceAllMapped(RegExp(r'(\d+)s\b'), (m) => '${m[1]} seconds')
+            .replaceAll('&', 'and'),
+        onStart: onStart,
+        onEnd: onEnd,
+      ),
     );
   }
 }

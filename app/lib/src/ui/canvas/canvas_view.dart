@@ -492,20 +492,17 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
       if (c.edgePanDir != Offset.zero) c.edgePanDir = Offset.zero;
       return;
     }
-    const margin = 22.0;
-    double dx = 0;
-    double dy = 0;
-    if (localPos.dx <= margin) {
-      dx = -1;
-    } else if (localPos.dx >= size.width - margin) {
-      dx = 1;
+    // A broad approach strip gives the pointer room before it enters the
+    // command panel. Ease in, then reach full speed in the outer 12 pixels.
+    final margin = math.min(40.0, size.shortestSide * 0.12);
+    double axis(double position, double extent) {
+      final distance = math.min(position, extent - position);
+      if (distance >= margin) return 0;
+      final speed = ((margin - distance) / (margin * 0.7)).clamp(0.0, 1.0);
+      return position < extent / 2 ? -speed : speed;
     }
-    if (localPos.dy <= margin) {
-      dy = 1; // world +Y is north / top of screen
-    } else if (localPos.dy >= size.height - margin) {
-      dy = -1;
-    }
-    c.edgePanDir = Offset(dx, dy);
+
+    c.edgePanDir = Offset(axis(localPos.dx, size.width), -axis(localPos.dy, size.height));
   }
 
   /// Renders the responsive WGPU battlefield, tactical overlays, and selection box.
@@ -518,6 +515,7 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
           listenable: c,
           builder: (context, _) {
             return MouseRegion(
+              onEnter: (e) => _updateEdgePan(e.localPosition, liveSize),
               onHover: (e) => _hover(e, liveSize),
               onExit: (_) {
                 _markerHover.value = null;
@@ -564,6 +562,7 @@ class _CanvasViewState extends State<CanvasView> with WidgetsBindingObserver {
                               child: CustomPaint(
                                 size: liveSize,
                                 painter: _TacticalOverlayPainter(
+                                  ironPass: c.ironPassPilot,
                                   fieldScale: c.fieldScale,
                                   units: c.units,
                                   placingRefinery:
@@ -776,7 +775,9 @@ class _PlacementGhost extends StatelessWidget {
 /// - Transient order ping confirmation ring
 /// - Crisp HP bars for selected or damaged units
 class _TacticalOverlayPainter extends CustomPainter {
+  final bool ironPass;
   _TacticalOverlayPainter({
+    required this.ironPass,
     required this.markerHover,
     required this.units,
     required this.fieldScale,
@@ -864,16 +865,50 @@ class _TacticalOverlayPainter extends CustomPainter {
         anchor = _toPx((m.x0 + m.x1) / 2, (m.y0 + m.y1) / 2, size);
       } else if (m.kind == 'reach' || m.kind == 'escort') {
         anchor = _toPx(m.x, m.y, size);
+        if (ironPass && m.label == StudioController.escortSix) {
+          // Ground projection of the moving escort radius. Leave the cab
+          // visible so the player can issue a follow order directly on Six.
+          final ring = Path();
+          for (var i = 0; i < 32; i++) {
+            final a = i * math.pi / 16;
+            final p = _toPx(m.x + .12 * math.cos(a), m.y + .12 * math.sin(a), size);
+            if (i == 0) {
+              ring.moveTo(p.dx, p.dy);
+            } else {
+              ring.lineTo(p.dx, p.dy);
+            }
+          }
+          ring.close();
+          canvas.drawPath(
+            ring,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..color = const Color(0x990a1929)
+              ..strokeWidth = 3,
+          );
+          canvas.drawPath(
+            ring,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..color = color
+              ..strokeWidth = 1.5,
+          );
+          continue;
+        }
       } else {
         continue;
       }
-      if (!(Offset.zero & size).deflate(12).contains(anchor)) continue;
-      _drawSymbol(canvas, anchor, color);
+      if (!(Offset.zero & size).contains(anchor) || size.shortestSide < 32) continue;
+      final symbol = Offset(
+        anchor.dx.clamp(16.0, size.width - 16),
+        anchor.dy.clamp(16.0, size.height - 16),
+      );
+      _drawSymbol(canvas, symbol, color);
       if (cursor != null) {
-        final distance = (cursor - anchor).distance;
+        final distance = (cursor - symbol).distance;
         if (distance < nearest) {
           nearest = distance;
-          hovered = (anchor, m.label, color);
+          hovered = (symbol, m.label, color);
         }
       }
     }
@@ -1029,7 +1064,7 @@ class _TacticalOverlayPainter extends CustomPainter {
         inspect(_toPx(u.x, u.y, size), building, Colors.white);
       }
       final name = u.defId == 'vanguard_supply_truck'
-          ? 'RELIEF CONVOY'
+          ? (ironPass ? '✚  SIX  •  HOSPITAL' : 'RELIEF CONVOY')
           : (compact && !u.isSelected ? null : building) ?? selectedName;
       final showHealth =
           u.defId == "vanguard_supply_truck" || u.isSelected || u.hp < u.maxHp;

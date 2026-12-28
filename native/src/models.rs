@@ -23,7 +23,7 @@ type P = [f32; 3];
 /// Builds the authored model for `kind`, or returns false if it has none here.
 pub(crate) fn build(kind: MeshKind, m: &mut MeshBuilder) -> bool {
     match kind {
-        MeshKind::Infantry => infantry(m),
+        MeshKind::Infantry => infantry(m, false),
         MeshKind::Commander => commander(m),
         MeshKind::TechWeapon => tech_weapon(m),
         MeshKind::Paladin => paladin(m),
@@ -32,6 +32,17 @@ pub(crate) fn build(kind: MeshKind, m: &mut MeshBuilder) -> bool {
         MeshKind::Tank => tank(m),
         MeshKind::Howitzer => howitzer(m),
         MeshKind::Convoy => truck(m),
+        MeshKind::RescueTruck => rescue_truck(m),
+        MeshKind::AlarmBell => alarm_bell(m),
+        MeshKind::AidStation => aid_station(m),
+        MeshKind::SnowStake => {
+            m.material = Gunmetal;
+            m.box_([-0.065, -0.065, 0.], [0.065, 0.065, 0.54]);
+            m.material = Bone;
+            m.box_([-0.07, -0.07, 0.25], [0.07, 0.07, 0.35]);
+            m.material = Ember;
+            m.box_([-0.085, -0.085, 0.52], [0.085, 0.085, 0.7]);
+        }
         MeshKind::Swarm => spawnling(m),
         MeshKind::Mite => mite(m),
         MeshKind::Broodling => broodling(m),
@@ -66,7 +77,8 @@ pub(crate) fn build(kind: MeshKind, m: &mut MeshBuilder) -> bool {
 // ---------------------------------------------------------------------------
 
 /// Legs, torso, shoulders and helmet, `s` times a rifleman's size.
-fn trooper(m: &mut MeshBuilder, s: f32) {
+fn trooper(m: &mut MeshBuilder, s: f32, compact: bool) {
+    let sides = if compact { 4 } else { 8 };
     let p = |x: f32, y: f32, z: f32| [x * s, y * s, z * s];
     for side in [-1.0f32, 1.0] {
         m.joint = side;
@@ -81,7 +93,7 @@ fn trooper(m: &mut MeshBuilder, s: f32) {
             p(0.0, side * 0.054, 0.20),
             0.037 * s,
             0.046 * s,
-            8,
+            sides,
         );
         m.joint = 0.0;
         // Arms reach forward to whatever is being carried.
@@ -90,10 +102,15 @@ fn trooper(m: &mut MeshBuilder, s: f32) {
             p(0.125, side * 0.088, 0.235),
             0.036 * s,
             0.028 * s,
-            8,
+            sides,
         );
         m.material = Livery;
-        m.ball(p(0.0, side * 0.145, 0.335), p(0.076, 0.062, 0.062), 10, 6);
+        m.ball(
+            p(0.0, side * 0.145, 0.335),
+            p(0.076, 0.062, 0.062),
+            if compact { 4 } else { 10 },
+            if compact { 2 } else { 6 },
+        );
     }
     m.material = Gunmetal;
     m.box_(p(-0.065, -0.085, 0.185), p(0.065, 0.085, 0.215));
@@ -108,13 +125,18 @@ fn trooper(m: &mut MeshBuilder, s: f32) {
         0.355 * s,
     );
     m.material = Livery;
-    m.ball(p(0.0, 0.0, 0.408), p(0.074, 0.066, 0.066), 12, 7);
+    m.ball(
+        p(0.0, 0.0, 0.408),
+        p(0.074, 0.066, 0.066),
+        if compact { 6 } else { 12 },
+        if compact { 4 } else { 7 },
+    );
     m.material = Energy;
     m.box_(p(0.045, -0.044, 0.392), p(0.079, 0.044, 0.420));
 }
 
-fn infantry(m: &mut MeshBuilder) {
-    trooper(m, 1.0);
+fn infantry(m: &mut MeshBuilder, compact: bool) {
+    trooper(m, 1.0, compact);
     m.joint = 2.0;
     m.material = Gunmetal;
     m.box_([-0.03, -0.098, 0.215], [0.20, -0.056, 0.262]);
@@ -124,12 +146,12 @@ fn infantry(m: &mut MeshBuilder) {
         [0.335, -0.077, 0.242],
         0.015,
         0.015,
-        8,
+        if compact { 4 } else { 8 },
     );
 }
 
 fn commander(m: &mut MeshBuilder) {
-    trooper(m, 1.36);
+    trooper(m, 1.36, false);
     // Full-length cape: the widest patch of team colour any soldier wears.
     m.material = Livery;
     m.tapered_box(
@@ -188,7 +210,7 @@ fn commander(m: &mut MeshBuilder) {
 }
 
 fn tech_weapon(m: &mut MeshBuilder) {
-    trooper(m, 1.06);
+    trooper(m, 1.06, false);
     m.material = Gunmetal;
     m.box_([-0.19, -0.10, 0.22], [-0.09, 0.10, 0.44]);
     m.joint = 2.0;
@@ -211,7 +233,7 @@ fn tech_weapon(m: &mut MeshBuilder) {
 }
 
 fn paladin(m: &mut MeshBuilder) {
-    trooper(m, 1.2);
+    trooper(m, 1.2, false);
     // Tower shield, angled so its face shows to a camera south of it.
     m.material = Brass;
     m.tapered_box(
@@ -515,6 +537,88 @@ fn scout(m: &mut MeshBuilder) {
         -0.006,
         0.006,
     );
+}
+
+// A roof marking survives the tilted camera. The side markings face both
+// banks of the pass. Only the field hospital carries a rotating-beacon housing.
+/// A heated triage hut. The roof cross and the truck share a livery so the
+/// destination can be recognised even from above.
+fn aid_station(m: &mut MeshBuilder) {
+    m.material = Rock;
+    m.box_([-0.52, -0.36, 0.], [0.52, 0.35, 0.07]);
+    m.material = Gunmetal;
+    m.box_([-0.46, -0.28, 0.07], [0.46, 0.28, 0.32]);
+    m.material = Livery;
+    m.tapered_box(
+        [-0.51, -0.34],
+        [0.51, 0.34],
+        [-0.38, -0.20],
+        [0.38, 0.20],
+        0.32,
+        0.45,
+    );
+    m.material = Bone;
+    m.box_([-0.19, -0.055, 0.45], [0.19, 0.055, 0.47]);
+    m.box_([-0.055, -0.17, 0.45], [0.055, 0.17, 0.47]);
+    m.box_([-0.51, -0.35, 0.31], [0.51, -0.31, 0.35]);
+    m.material = Glow;
+    for x in [-0.32, -0.19, 0.19, 0.32] {
+        m.box_([x - 0.044, -0.29, 0.16], [x + 0.044, -0.28, 0.26]);
+    }
+    m.material = Glass;
+    m.box_([-0.105, -0.30, 0.07], [0.105, -0.28, 0.31]);
+    m.material = Brass;
+    m.box_([-0.15, -0.42, 0.28], [0.15, -0.28, 0.31]);
+    m.material = Gunmetal;
+    m.frustum([0.33, 0.125], 0.043, 0.043, 0.39, 0.61, 6, 0.);
+    m.material = Brass;
+    m.frustum([0.33, 0.125], 0.062, 0.062, 0.6, 0.64, 6, 0.);
+}
+
+fn rescue_truck(m: &mut MeshBuilder) {
+    truck(m);
+    m.material = Livery;
+    m.box_([-0.31, -0.14, 0.36], [0.03, 0.14, 0.415]);
+    m.material = Bone;
+    m.box_([-0.26, -0.032, 0.415], [-0.02, 0.032, 0.423]);
+    m.box_([-0.172, -0.111, 0.415], [-0.108, 0.111, 0.425]);
+    for y in [-0.167, 0.167] {
+        m.material = Livery;
+        m.box_([-0.29, y - 0.006, 0.164], [0.01, y + 0.006, 0.36]);
+        m.material = Bone;
+        m.box_([-0.238, y - 0.01, 0.236], [-0.042, y + 0.01, 0.289]);
+        m.box_([-0.167, y - 0.011, 0.18], [-0.113, y + 0.011, 0.345]);
+    }
+    m.material = Gunmetal;
+    m.frustum([0.20, 0.], 0.054, 0.047, 0.36, 0.382, 8, 0.);
+    m.material = Ember;
+    m.frustum([0.20, 0.], 0.043, 0.032, 0.382, 0.437, 8, 0.);
+}
+
+fn alarm_bell(m: &mut MeshBuilder) {
+    m.material = Rock;
+    m.box_([-0.39, -0.2, 0.], [0.39, 0.2, 0.075]);
+    for side in [-1., 1.] {
+        m.material = Wood;
+        let x = side * 0.32;
+        m.box_([x - 0.04, -0.045, 0.075], [x + 0.04, 0.045, 0.78]);
+        m.material = Gunmetal;
+        m.box_([x - 0.05, -0.054, 0.07], [x + 0.05, 0.054, 0.18]);
+    }
+    m.box_([-0.425, -0.07, 0.72], [0.425, 0.07, 0.81]);
+    m.frustum([0., 0.], 0.045, 0.045, 0.20, 0.73, 8, 0.);
+    m.material = Brass;
+    for (bottom, top, z0, z1) in [
+        (0.27, 0.27, 0.265, 0.305),
+        (0.27, 0.18, 0.305, 0.39),
+        (0.18, 0.145, 0.39, 0.58),
+        (0.145, 0.065, 0.58, 0.65),
+    ] {
+        m.frustum([0., 0.], bottom, top, z0, z1, 12, 0.);
+    }
+    m.material = Glow;
+    m.frustum([0., 0.], 0.06, 0.065, 0.145, 0.225, 8, 0.);
+    m.frustum([0., 0.], 0.255, 0.25, 0.31, 0.33, 12, 0.);
 }
 
 fn truck(m: &mut MeshBuilder) {
@@ -1506,10 +1610,11 @@ fn aether_rift(m: &mut MeshBuilder) {
 // ---------------------------------------------------------------------------
 
 // Keep the original footprint, height, materials and wind joints. A simplified
-// crown replaces the smaller clumps on slow browser adapters.
-pub(crate) fn compact_foliage(kind: MeshKind) -> Option<MeshBuilder> {
+// crown replaces small clumps. Riflemen keep all moving parts with fewer facets.
+pub(crate) fn compact_model(kind: MeshKind) -> Option<MeshBuilder> {
     let mut m = MeshBuilder::new();
     match kind {
+        MeshKind::Infantry => infantry(&mut m, true),
         MeshKind::PineTree => pine(&mut m, 5),
         MeshKind::LeafTree => {
             m.material = Wood;

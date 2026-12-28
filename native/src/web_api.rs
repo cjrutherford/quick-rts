@@ -457,6 +457,10 @@ thread_local! {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(js_name = initGameSurface)]
 pub async fn init_game_surface(canvas: web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
+    GAME_STATE
+        .write()
+        .unwrap()
+        .set_camera_viewport(canvas.width(), canvas.height());
     let renderer = crate::renderer::Renderer::new_canvas(canvas.width(), canvas.height(), canvas)
         .await
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -494,6 +498,10 @@ pub fn create_renderer(width: u32, height: u32) -> bool {
     {
         let already = BROWSER_RENDERER.with(|r| r.borrow().is_some());
         if !already {
+            GAME_STATE
+                .write()
+                .unwrap()
+                .set_camera_viewport(width, height);
             BROWSER_RENDERER_ERROR.with(|slot| *slot.borrow_mut() = "spawned".into());
             wasm_bindgen_futures::spawn_local(async move {
                 // Set *inside* the future. Setting it before the spawn would only
@@ -531,6 +539,10 @@ pub fn create_renderer(width: u32, height: u32) -> bool {
 
 #[wasm_bindgen(js_name = resizeRenderer)]
 pub fn resize_renderer(width: u32, height: u32) -> bool {
+    GAME_STATE
+        .write()
+        .unwrap()
+        .set_camera_viewport(width, height);
     #[cfg(target_arch = "wasm32")]
     {
         BROWSER_RENDERER.with(|r| {
@@ -1459,7 +1471,7 @@ pub fn zoom_camera(factor: f32, focus_x: f32, focus_y: f32) -> String {
 #[wasm_bindgen(js_name = focusCamera)]
 pub fn focus_camera(x: f32, y: f32, zoom: f32) -> String {
     let mut game = GAME_STATE.write().unwrap();
-    let c = game.set_camera(x, y, zoom);
+    let c = game.focus_camera(x, y, zoom);
     serde_json::json!({
         "x": c.pos.x, "y": c.pos.y, "zoom": c.zoom, "halfExtent": c.half_extent(),
     })
@@ -1583,7 +1595,7 @@ pub fn take_mission_message() -> String {
     let Some(rt) = game.mission.as_mut() else {
         return String::new();
     };
-    rt.last_message.take().unwrap_or_default()
+    rt.messages.pop_front().unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------

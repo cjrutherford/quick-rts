@@ -466,3 +466,79 @@ fn wounded_patrols_keep_fighting_and_survive_their_base_loss() {
         "survivors must not disappear when their base is lost"
     );
 }
+
+#[test]
+fn iron_pass_patrol_guards_only_the_western_approach() {
+    for rescued in [false, true] {
+        let mut g = GameState::new();
+        assert!(g.load_campaign_mission(0));
+        let rt = g.mission.as_mut().unwrap();
+        rt.progress[1].complete = true;
+        rt.progress[2].complete = rescued;
+        for _ in 0..3 {
+            g.spawn_definition("vanguard_infantry", 0.27, 0.63, None);
+        }
+        g.evaluate_objectives();
+        let six = g.theater.truck.unwrap();
+        let position = |g: &GameState| g.world.get::<&Unit>(six).unwrap().position;
+        assert!((position(&g).x - 0.27).abs() < 0.001);
+        for (second, west) in [(22, false), (44, true)] {
+            let pos = position(&g);
+            for (_, (u, stats)) in g.world.query_mut::<(&mut Unit, &CombatStats)>() {
+                if stats.alliance == 0 {
+                    u.position = pos;
+                }
+            }
+            g.tick_count = second * 60;
+            g.evaluate_objectives();
+            g.evaluate_objectives();
+            let raiders = g
+                .world
+                .query::<(&Unit, &native::game::WaveRaider)>()
+                .iter()
+                .filter(|(_, (u, _))| (u.position.x < -0.2) == west)
+                .count();
+            assert_eq!(raiders, if west && rescued { 0 } else { 2 });
+            assert_eq!(position(&g).x < -0.2, west);
+        }
+    }
+}
+
+#[test]
+fn iron_pass_escort_waits_for_three_and_obeys_stop() {
+    let mut g = GameState::new();
+    assert!(g.load_campaign_mission(0));
+    g.mission.as_mut().unwrap().progress[1].complete = true;
+    g.evaluate_objectives();
+    let six = g.theater.truck.unwrap();
+    let pos = |g: &GameState| g.world.get::<&Unit>(six).unwrap().position;
+    let start = pos(&g);
+    for _ in 0..2 {
+        g.spawn_definition("vanguard_infantry", start.x, start.y, None);
+    }
+    for _ in 0..120 {
+        g.tick();
+    }
+    assert_eq!(pos(&g), start);
+    g.spawn_definition("vanguard_infantry", start.x, start.y, None);
+    g.select_area(0.24, 0.60, 0.30, 0.66);
+    assert_eq!(g.order_attack_target(start.x, start.y), 3);
+    for _ in 0..600 {
+        g.tick();
+    }
+    assert!(pos(&g).distance(start) > 0.18);
+    assert_eq!(g.order_stop(), 3);
+    for _ in 0..450 {
+        g.tick();
+    }
+    let stopped = pos(&g);
+    for _ in 0..90 {
+        g.tick();
+    }
+    assert_eq!(pos(&g), stopped);
+    assert!(
+        g.mission.as_ref().unwrap().progress[3]
+            .detail
+            .contains("Needs cover")
+    );
+}
