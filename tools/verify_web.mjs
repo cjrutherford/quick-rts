@@ -249,8 +249,10 @@ async function main() {
       // Last-resort software fallback for machines with no GPU at all. Keeping it
       // behind a flag means it is opt-in, so a run on real hardware never
       // silently reports the software path's numbers.
-      ...(process.env.SPIKE_SOFTWARE_GL && !args.webgl2
-        ? ['--use-webgpu-adapter=swiftshader'] : []),
+      // On GPU-less CI, allow software GL without letting a software WebGPU
+      // adapter take precedence over the fallback we are testing.
+      ...(process.env.SPIKE_SOFTWARE_GL
+        ? [args.webgl2 ? '--disable-webgpu' : '--use-webgpu-adapter=swiftshader'] : []),
       ...(process.env.SPIKE_SOFTWARE_GL ? ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] : []),
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${profile}`,
