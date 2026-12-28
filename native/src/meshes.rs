@@ -772,7 +772,7 @@ pub fn build_at(index: usize) -> (Vec<Vertex>, Vec<u32>) {
 pub(crate) fn build_at_detail(index: usize, compact: bool) -> (Vec<Vertex>, Vec<u32>) {
     let kind = kind_of(index);
     let model = if compact {
-        crate::models::compact_foliage(kind).unwrap_or_else(|| build(kind))
+        crate::models::compact_model(kind).unwrap_or_else(|| build(kind))
     } else {
         build(kind)
     };
@@ -1123,8 +1123,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compact_foliage_keeps_height_and_reduces_triangles() {
-        for kind in [MeshKind::PineTree, MeshKind::LeafTree, MeshKind::Shrub] {
+    fn compact_models_keep_height_and_reduce_triangles() {
+        for kind in [
+            MeshKind::Infantry,
+            MeshKind::PineTree,
+            MeshKind::LeafTree,
+            MeshKind::Shrub,
+        ] {
             let (full, indices) = build_at(kind as usize);
             let (small, reduced) = build_at_detail(kind as usize, true);
             let height = |v: &[Vertex]| v.iter().map(|p| p.position[2]).fold(0., f32::max);

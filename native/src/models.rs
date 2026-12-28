@@ -23,7 +23,7 @@ type P = [f32; 3];
 /// Builds the authored model for `kind`, or returns false if it has none here.
 pub(crate) fn build(kind: MeshKind, m: &mut MeshBuilder) -> bool {
     match kind {
-        MeshKind::Infantry => infantry(m),
+        MeshKind::Infantry => infantry(m, false),
         MeshKind::Commander => commander(m),
         MeshKind::TechWeapon => tech_weapon(m),
         MeshKind::Paladin => paladin(m),
@@ -77,7 +77,8 @@ pub(crate) fn build(kind: MeshKind, m: &mut MeshBuilder) -> bool {
 // ---------------------------------------------------------------------------
 
 /// Legs, torso, shoulders and helmet, `s` times a rifleman's size.
-fn trooper(m: &mut MeshBuilder, s: f32) {
+fn trooper(m: &mut MeshBuilder, s: f32, compact: bool) {
+    let sides = if compact { 4 } else { 8 };
     let p = |x: f32, y: f32, z: f32| [x * s, y * s, z * s];
     for side in [-1.0f32, 1.0] {
         m.joint = side;
@@ -92,7 +93,7 @@ fn trooper(m: &mut MeshBuilder, s: f32) {
             p(0.0, side * 0.054, 0.20),
             0.037 * s,
             0.046 * s,
-            8,
+            sides,
         );
         m.joint = 0.0;
         // Arms reach forward to whatever is being carried.
@@ -101,10 +102,15 @@ fn trooper(m: &mut MeshBuilder, s: f32) {
             p(0.125, side * 0.088, 0.235),
             0.036 * s,
             0.028 * s,
-            8,
+            sides,
         );
         m.material = Livery;
-        m.ball(p(0.0, side * 0.145, 0.335), p(0.076, 0.062, 0.062), 10, 6);
+        m.ball(
+            p(0.0, side * 0.145, 0.335),
+            p(0.076, 0.062, 0.062),
+            if compact { 4 } else { 10 },
+            if compact { 2 } else { 6 },
+        );
     }
     m.material = Gunmetal;
     m.box_(p(-0.065, -0.085, 0.185), p(0.065, 0.085, 0.215));
@@ -119,13 +125,18 @@ fn trooper(m: &mut MeshBuilder, s: f32) {
         0.355 * s,
     );
     m.material = Livery;
-    m.ball(p(0.0, 0.0, 0.408), p(0.074, 0.066, 0.066), 12, 7);
+    m.ball(
+        p(0.0, 0.0, 0.408),
+        p(0.074, 0.066, 0.066),
+        if compact { 6 } else { 12 },
+        if compact { 4 } else { 7 },
+    );
     m.material = Energy;
     m.box_(p(0.045, -0.044, 0.392), p(0.079, 0.044, 0.420));
 }
 
-fn infantry(m: &mut MeshBuilder) {
-    trooper(m, 1.0);
+fn infantry(m: &mut MeshBuilder, compact: bool) {
+    trooper(m, 1.0, compact);
     m.joint = 2.0;
     m.material = Gunmetal;
     m.box_([-0.03, -0.098, 0.215], [0.20, -0.056, 0.262]);
@@ -135,12 +146,12 @@ fn infantry(m: &mut MeshBuilder) {
         [0.335, -0.077, 0.242],
         0.015,
         0.015,
-        8,
+        if compact { 4 } else { 8 },
     );
 }
 
 fn commander(m: &mut MeshBuilder) {
-    trooper(m, 1.36);
+    trooper(m, 1.36, false);
     // Full-length cape: the widest patch of team colour any soldier wears.
     m.material = Livery;
     m.tapered_box(
@@ -199,7 +210,7 @@ fn commander(m: &mut MeshBuilder) {
 }
 
 fn tech_weapon(m: &mut MeshBuilder) {
-    trooper(m, 1.06);
+    trooper(m, 1.06, false);
     m.material = Gunmetal;
     m.box_([-0.19, -0.10, 0.22], [-0.09, 0.10, 0.44]);
     m.joint = 2.0;
@@ -222,7 +233,7 @@ fn tech_weapon(m: &mut MeshBuilder) {
 }
 
 fn paladin(m: &mut MeshBuilder) {
-    trooper(m, 1.2);
+    trooper(m, 1.2, false);
     // Tower shield, angled so its face shows to a camera south of it.
     m.material = Brass;
     m.tapered_box(
@@ -1599,10 +1610,11 @@ fn aether_rift(m: &mut MeshBuilder) {
 // ---------------------------------------------------------------------------
 
 // Keep the original footprint, height, materials and wind joints. A simplified
-// crown replaces the smaller clumps on slow browser adapters.
-pub(crate) fn compact_foliage(kind: MeshKind) -> Option<MeshBuilder> {
+// crown replaces small clumps. Riflemen keep all moving parts with fewer facets.
+pub(crate) fn compact_model(kind: MeshKind) -> Option<MeshBuilder> {
     let mut m = MeshBuilder::new();
     match kind {
+        MeshKind::Infantry => infantry(&mut m, true),
         MeshKind::PineTree => pine(&mut m, 5),
         MeshKind::LeafTree => {
             m.material = Wood;

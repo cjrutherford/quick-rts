@@ -181,7 +181,9 @@ struct RenderDetail {
 
 impl RenderDetail {
     fn new(backend: &str, software: bool, performance: bool) -> Self {
-        let compact = performance || (software && (backend == "webgl2" || backend == "webgpu"));
+        // CPU rasterizers pay for every outline pass and multisample, including
+        // native Vulkan (lavapipe). Keep full detail on hardware adapters.
+        let compact = performance || software;
         let coarse = compact || backend == "webgl2";
         Self {
             samples: if coarse { 1 } else { 4 },
@@ -3265,12 +3267,20 @@ impl Renderer {
         // Keep troops legible at overview scale. The same visual multiplier
         // applies to their rings and shadows without changing map coordinates.
         let overview = smoothstep_f32(0.6, 2.6, half * game.field_scale);
-        let model_scale = |unit: &Unit| {
+        let model_scale = |unit: &Unit, mesh| {
+            // Compensate for the missing outline on the moving rescue objective.
+            let silhouette = if self.detail.compact && mesh == crate::meshes::MeshKind::RescueTruck
+            {
+                1.15
+            } else {
+                1.
+            };
             (if unit.speed > 0.0 {
                 1.0 + 0.38 * overview
             } else {
                 1.0
-            }) / game.field_scale
+            }) * silhouette
+                / game.field_scale
         };
         prop_visibility.resize(game.map.size() * game.map.size(), 1.0);
         prop_visibility.fill(1.0);
@@ -3290,7 +3300,7 @@ impl Renderer {
                 quad,
                 InstanceData {
                     pos: [pos.x + 0.006, pos.y - 0.006, elev + 0.004],
-                    scale: shadow_radius_for(mesh) * model_scale(unit),
+                    scale: shadow_radius_for(mesh) * model_scale(unit, mesh),
                     color: [0.03, 0.04, 0.07],
                     render_type: RT_SHADOW,
                     normal: [0.0, 0.0, 1.0],
@@ -3307,7 +3317,7 @@ impl Renderer {
             // A fixed number of cells shrinks to less than the canopy on large maps.
             let cell = 2.0 / game.map.size() as f32;
             let inner =
-                shadow_radius_for(mesh) * model_scale(unit) + 0.032 / game.field_scale.sqrt();
+                shadow_radius_for(mesh) * model_scale(unit, mesh) + 0.032 / game.field_scale.sqrt();
             let outer = inner + 0.024 / game.field_scale;
             let reach = 0.050 / game.field_scale;
             let clear_r = ((outer + reach) / cell).ceil() as i32;
@@ -3421,7 +3431,7 @@ impl Renderer {
                 quad,
                 InstanceData {
                     pos: [pos.x, pos.y, elev + 0.008],
-                    scale: selection_ring_scale_for(mesh) * model_scale(unit),
+                    scale: selection_ring_scale_for(mesh) * model_scale(unit, mesh),
                     color: SELECTION_RING_COLOR,
                     render_type: RT_RING,
                     normal: [0.0, 0.0, 1.0],
@@ -3943,7 +3953,7 @@ impl Renderer {
                         } + bob,
                     ],
                     scale: scale_for(mesh, def.0)
-                        * model_scale(unit)
+                        * model_scale(unit, mesh)
                         * game
                             .world
                             .get::<&crate::world::Construction>(id)
@@ -4670,8 +4680,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn browser_software_adapters_use_compact_detail() {
-        for backend in ["webgpu", "webgl2"] {
+    fn software_adapters_use_compact_detail() {
+        for backend in ["webgpu", "webgl2", "vulkan", "gles", "metal", "dx12"] {
             let software = RenderDetail::new(backend, true, false);
             assert!(software.compact);
             assert_eq!(software.samples, 1);

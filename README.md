@@ -55,12 +55,12 @@ end to end -- that still needs a person.
 ### How the browser target works
 
 If unit movement stutters, append `?performance=1` to the game URL and reload.
-This uses simpler 3D foliage, a coarser terrain mesh and one sample per pixel.
-Units keep their full geometry, contact shadows and selection rings. The renderer
+This uses simpler foliage and riflemen, a coarser terrain mesh and one sample per pixel.
+Units keep their animations, contact shadows and selection rings. The renderer
 lights meshes at their vertices, keeps team colors and skips procedural paint
-patterns, polished reflections, cast shadows and outlines. Software WebGL2 uses
-this profile automatically. WebGL2 caches terrain lighting and grain when the
-map changes. Fog of war and water ripples still update during play.
+patterns, polished reflections, cast shadows and outlines. Software renderers,
+including Vulkan on the CPU, use this profile automatically. WebGL2 caches terrain lighting
+and grain when the map changes. Fog of war and water ripples still update during play.
 Remove the parameter and reload to restore automatic settings. The option lasts
 only for that URL and leaves campaign progress unchanged.
 
