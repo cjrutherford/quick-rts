@@ -2112,7 +2112,12 @@ impl Renderer {
             ..Default::default()
         };
         let required_limits = if adapter_info.backend == wgpu::Backend::Gl {
-            wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+            // wgpu 24 defaults to eight even for WebGL2. Some adapters expose
+            // fewer, and every pass writes to a single colour target.
+            wgpu::Limits {
+                max_color_attachments: 1,
+                ..wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+            }
         } else {
             wgpu::Limits::default().using_resolution(adapter.limits())
         };
