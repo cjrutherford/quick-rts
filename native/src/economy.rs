@@ -715,6 +715,9 @@ impl GameState {
                 },
             );
         }
+        if let Ok(mut stance) = self.world.get::<&mut crate::game::UnitStance>(collector) {
+            stance.0 = crate::game::Stance::Idle;
+        }
         // tick_harvest routes loaded workers home before visiting the new node.
         Ok(())
     }

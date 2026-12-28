@@ -32,6 +32,17 @@ pub(crate) fn build(kind: MeshKind, m: &mut MeshBuilder) -> bool {
         MeshKind::Tank => tank(m),
         MeshKind::Howitzer => howitzer(m),
         MeshKind::Convoy => truck(m),
+        MeshKind::RescueTruck => rescue_truck(m),
+        MeshKind::AlarmBell => alarm_bell(m),
+        MeshKind::AidStation => aid_station(m),
+        MeshKind::SnowStake => {
+            m.material = Gunmetal;
+            m.box_([-0.065, -0.065, 0.], [0.065, 0.065, 0.54]);
+            m.material = Bone;
+            m.box_([-0.07, -0.07, 0.25], [0.07, 0.07, 0.35]);
+            m.material = Ember;
+            m.box_([-0.085, -0.085, 0.52], [0.085, 0.085, 0.7]);
+        }
         MeshKind::Swarm => spawnling(m),
         MeshKind::Mite => mite(m),
         MeshKind::Broodling => broodling(m),
@@ -515,6 +526,88 @@ fn scout(m: &mut MeshBuilder) {
         -0.006,
         0.006,
     );
+}
+
+// A roof marking survives the tilted camera. The side markings face both
+// banks of the pass. Only the field hospital carries a rotating-beacon housing.
+/// A heated triage hut. The roof cross and the truck share a livery so the
+/// destination can be recognised even from above.
+fn aid_station(m: &mut MeshBuilder) {
+    m.material = Rock;
+    m.box_([-0.52, -0.36, 0.], [0.52, 0.35, 0.07]);
+    m.material = Gunmetal;
+    m.box_([-0.46, -0.28, 0.07], [0.46, 0.28, 0.32]);
+    m.material = Livery;
+    m.tapered_box(
+        [-0.51, -0.34],
+        [0.51, 0.34],
+        [-0.38, -0.20],
+        [0.38, 0.20],
+        0.32,
+        0.45,
+    );
+    m.material = Bone;
+    m.box_([-0.19, -0.055, 0.45], [0.19, 0.055, 0.47]);
+    m.box_([-0.055, -0.17, 0.45], [0.055, 0.17, 0.47]);
+    m.box_([-0.51, -0.35, 0.31], [0.51, -0.31, 0.35]);
+    m.material = Glow;
+    for x in [-0.32, -0.19, 0.19, 0.32] {
+        m.box_([x - 0.044, -0.29, 0.16], [x + 0.044, -0.28, 0.26]);
+    }
+    m.material = Glass;
+    m.box_([-0.105, -0.30, 0.07], [0.105, -0.28, 0.31]);
+    m.material = Brass;
+    m.box_([-0.15, -0.42, 0.28], [0.15, -0.28, 0.31]);
+    m.material = Gunmetal;
+    m.frustum([0.33, 0.125], 0.043, 0.043, 0.39, 0.61, 6, 0.);
+    m.material = Brass;
+    m.frustum([0.33, 0.125], 0.062, 0.062, 0.6, 0.64, 6, 0.);
+}
+
+fn rescue_truck(m: &mut MeshBuilder) {
+    truck(m);
+    m.material = Livery;
+    m.box_([-0.31, -0.14, 0.36], [0.03, 0.14, 0.415]);
+    m.material = Bone;
+    m.box_([-0.26, -0.032, 0.415], [-0.02, 0.032, 0.423]);
+    m.box_([-0.172, -0.111, 0.415], [-0.108, 0.111, 0.425]);
+    for y in [-0.167, 0.167] {
+        m.material = Livery;
+        m.box_([-0.29, y - 0.006, 0.164], [0.01, y + 0.006, 0.36]);
+        m.material = Bone;
+        m.box_([-0.238, y - 0.01, 0.236], [-0.042, y + 0.01, 0.289]);
+        m.box_([-0.167, y - 0.011, 0.18], [-0.113, y + 0.011, 0.345]);
+    }
+    m.material = Gunmetal;
+    m.frustum([0.20, 0.], 0.054, 0.047, 0.36, 0.382, 8, 0.);
+    m.material = Ember;
+    m.frustum([0.20, 0.], 0.043, 0.032, 0.382, 0.437, 8, 0.);
+}
+
+fn alarm_bell(m: &mut MeshBuilder) {
+    m.material = Rock;
+    m.box_([-0.39, -0.2, 0.], [0.39, 0.2, 0.075]);
+    for side in [-1., 1.] {
+        m.material = Wood;
+        let x = side * 0.32;
+        m.box_([x - 0.04, -0.045, 0.075], [x + 0.04, 0.045, 0.78]);
+        m.material = Gunmetal;
+        m.box_([x - 0.05, -0.054, 0.07], [x + 0.05, 0.054, 0.18]);
+    }
+    m.box_([-0.425, -0.07, 0.72], [0.425, 0.07, 0.81]);
+    m.frustum([0., 0.], 0.045, 0.045, 0.20, 0.73, 8, 0.);
+    m.material = Brass;
+    for (bottom, top, z0, z1) in [
+        (0.27, 0.27, 0.265, 0.305),
+        (0.27, 0.18, 0.305, 0.39),
+        (0.18, 0.145, 0.39, 0.58),
+        (0.145, 0.065, 0.58, 0.65),
+    ] {
+        m.frustum([0., 0.], bottom, top, z0, z1, 12, 0.);
+    }
+    m.material = Glow;
+    m.frustum([0., 0.], 0.06, 0.065, 0.145, 0.225, 8, 0.);
+    m.frustum([0., 0.], 0.255, 0.25, 0.31, 0.33, 12, 0.);
 }
 
 fn truck(m: &mut MeshBuilder) {

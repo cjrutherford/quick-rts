@@ -55,6 +55,22 @@ class _Studio extends StudioController {
 }
 
 void main() {
+  test('every spoken Vanguard order has a recorded clip', () {
+    final data = jsonDecode(File('../native/content/units.json').readAsStringSync());
+    for (final unit in data['units']) {
+      if (unit['faction'] != 'vanguard' || unit['barks'] == null) continue;
+      for (final entry in (unit['barks'] as Map).entries) {
+        if (entry.key == 'select') continue;
+        for (final line in entry.value) {
+          final key = "${unit['id']}|$line";
+          final clip = voiceClips[key];
+          expect(clip, isNotNull, reason: key);
+          expect(File('assets/voices/$clip.mp3').lengthSync(), greaterThan(0));
+        }
+      }
+    }
+  });
+
   test('replacing a prerequisite preserves timers and both sets of dialogue', () async {
     final doc = jsonDecode(await _Catalogue().missionDocumentJson(0));
     final draft = MissionDraft.fromMissionDocument(doc);
@@ -87,7 +103,20 @@ void main() {
           expect(File('assets/voices/$clip.mp3').lengthSync(), greaterThan(0));
         }
         expect(doc['world']['recon'], isNotEmpty);
+        void checkRadio(String? raw) {
+          if (raw == null || raw.isEmpty) return;
+          final line = raw.split('] ').last;
+          final id = voiceClips[line];
+          expect(id, isNotNull, reason: raw);
+          expect(File('assets/voices/$id.mp3').lengthSync(), greaterThan(0));
+        }
+
+        for (final event in doc['triggers']) {
+          checkRadio(event['text'] ?? event['label']);
+        }
         for (final o in doc['objectives']) {
+          checkRadio(o['operation']?['radio']);
+          checkRadio(o['operation']?['veteran_radio']);
           final reply = (doc['world']['reactions'][o['label']] as String)
               .split('] ')
               .last;

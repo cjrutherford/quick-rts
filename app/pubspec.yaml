@@ -61,6 +61,7 @@ flutter:
   assets:
     - fonts/OFL.txt
     - assets/insignia/
+    - assets/campaign/
     - assets/voices/
   fonts:
     - family: PlexCondensed

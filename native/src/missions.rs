@@ -25,7 +25,7 @@
 //! `MapGrid`. Mission files use the same rule as every other serialization
 //! boundary, because the alternative is a mission that renders transposed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -185,6 +185,36 @@ fn default_mine() -> u32 {
     1000
 }
 
+/// A convoy road. Progress is distance travelled along the route.
+/// A rescued patrol can close the second approach before the convoy arrives.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Crossing {
+    pub lane: Vec<[f32; 2]>,
+    pub approaches: [[f32; 2]; 2],
+    pub guard: String,
+}
+
+impl Crossing {
+    fn pose(&self, fraction: f32) -> (glam::Vec3, f32) {
+        let legs = self.lane.windows(2).map(|p| {
+            let a = glam::Vec2::from(p[0]);
+            let b = glam::Vec2::from(p[1]);
+            (a, b, a.distance(b))
+        });
+        let mut distance = legs.clone().map(|(_, _, length)| length).sum::<f32>() * fraction;
+        for (i, (a, b, length)) in legs.enumerate() {
+            if distance <= length || i + 2 == self.lane.len() {
+                return (
+                    a.lerp(b, (distance / length).clamp(0., 1.)).extend(0.),
+                    (b - a).to_angle(),
+                );
+            }
+            distance -= length;
+        }
+        unreachable!("validated escort route")
+    }
+}
+
 /// Effects attached to a location. Rewards fire on the first successful capture.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -197,8 +227,16 @@ pub struct Operation {
     pub count: u32,
     pub raid: String,
     pub interval: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crossing: Option<Crossing>,
     pub passage: bool,
     pub evacuation: Option<[f32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brood_exit: Option<[f32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lure: Option<[f32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub also_after: Option<String>,
     pub radio: String,
     pub award: String,
     pub veteran: String,
@@ -371,6 +409,12 @@ impl Objective {
             } => *capture_seconds,
             _ => None,
         }
+    }
+
+    fn dependencies(&self) -> impl Iterator<Item = &str> {
+        self.prerequisite()
+            .into_iter()
+            .chain(self.operation().and_then(|op| op.also_after.as_deref()))
     }
 
     fn prerequisite(&self) -> Option<&str> {
@@ -881,33 +925,39 @@ pub fn validate_mission_str(json: &str) -> anyhow::Result<MissionFile> {
 /// Minimum timed portion of the mission. Parallel objectives overlap, while
 /// a gated capture adds its full duration after its prerequisite.
 pub fn objective_seconds(mission: &MissionFile) -> f32 {
-    mission
-        .objectives
-        .iter()
-        .filter(|objective| !objective.optional())
-        .map(|objective| {
-            let mut total = 0.0;
-            let mut current = objective;
-            for _ in 0..mission.objectives.len() {
-                total += current
-                    .duration_seconds()
-                    .or_else(|| current.capture_seconds())
-                    .unwrap_or(0.0);
-                let Some(dep) = current.prerequisite() else {
-                    break;
+    schedule(mission).unwrap_or_default()
+}
+
+// Independent crews can work in parallel. A shared switch waits for the slower crew.
+fn schedule(mission: &MissionFile) -> Option<f32> {
+    let mut finish = std::collections::HashMap::<String, f32>::new();
+    let mut pending: Vec<_> = mission.objectives.iter().collect();
+    let mut end = 0.0_f32;
+    while !pending.is_empty() {
+        let before = pending.len();
+        pending.retain(|o| {
+            let mut start = 0.0_f32;
+            for dep in o.dependencies() {
+                let Some(t) = finish.get(dep) else {
+                    return true;
                 };
-                let Some(next) = mission
-                    .objectives
-                    .iter()
-                    .find(|o| objective_label(o) == dep)
-                else {
-                    break;
-                };
-                current = next;
+                start = start.max(*t);
             }
-            total
-        })
-        .fold(0.0, f32::max)
+            let time = start
+                + o.duration_seconds()
+                    .or_else(|| o.capture_seconds())
+                    .unwrap_or_default();
+            finish.insert(objective_label(o), time);
+            if !o.optional() {
+                end = end.max(time);
+            }
+            false
+        });
+        if pending.len() == before {
+            return None;
+        }
+    }
+    Some(end)
 }
 
 /// Content-level checks that a human author gets for free at load time rather
@@ -928,7 +978,32 @@ pub fn validate(file: &MissionFile) -> anyhow::Result<()> {
                 op.count <= 24 && (op.raid.is_empty() || (10..=900).contains(&op.interval)),
                 "Invalid squad size or raid interval"
             );
-            if let Some(destination) = op.evacuation {
+            if let Some(road) = &op.crossing {
+                anyhow::ensure!(
+                    matches!(objective, Objective::Reach { landmark,.. } if landmark == "truck")
+                        && road
+                            .lane
+                            .iter()
+                            .chain(&road.approaches)
+                            .flatten()
+                            .all(|v| (-1.0..=1.0).contains(v))
+                        && (2..=32).contains(&road.lane.len())
+                        && road.lane.windows(2).all(|leg| leg[0] != leg[1]),
+                    "A crossing needs a truck, a continuous road and on-map approaches"
+                );
+                anyhow::ensure!(
+                    road.guard.is_empty()
+                        || file.objectives.iter().any(|o| o
+                            .operation()
+                            .is_some_and(|reward| reward.award == road.guard)),
+                    "Unknown crossing guard {}",
+                    road.guard
+                );
+            }
+            for destination in [op.evacuation, op.brood_exit, op.lure]
+                .into_iter()
+                .flatten()
+            {
                 anyhow::ensure!(
                     destination.iter().all(|v| (-1.0..=1.0).contains(v)),
                     "Evacuation destination is off the map"
@@ -945,22 +1020,14 @@ pub fn validate(file: &MissionFile) -> anyhow::Result<()> {
                 "Veteran flag and unit must be set together"
             );
         }
-        let mut current = objective;
-        for depth in 0..=file.objectives.len() {
-            let Some(dep) = current.prerequisite() else {
-                break;
-            };
+        for dep in objective.dependencies() {
             anyhow::ensure!(
-                depth < file.objectives.len(),
-                "Circular objective dependency"
+                file.objectives.iter().any(|o| objective_label(o) == dep),
+                "Missing objective prerequisite: {dep}"
             );
-            current = file
-                .objectives
-                .iter()
-                .find(|o| objective_label(o) == dep)
-                .ok_or_else(|| anyhow::anyhow!("Missing objective prerequisite: {dep}"))?;
         }
     }
+    anyhow::ensure!(schedule(file).is_some(), "Circular objective dependency");
     let table = crate::content::content();
 
     for s in file
@@ -1113,8 +1180,8 @@ pub struct MissionRuntime {
     /// double-spawn when several ticks pass the same instant.
     pub fired: BTreeSet<usize>,
     pub progress: Vec<ObjectiveProgress>,
-    /// Set when a `message` trigger fires, for the HUD to show once.
-    pub last_message: Option<String>,
+    /// Multiple transmissions can arrive between HUD polls. Preserve their order.
+    pub messages: VecDeque<String>,
     /// When each objective's clock opened, parallel to `progress`.
     ///
     /// `None` means no clock is running: a capture window is not being held, or
@@ -1334,7 +1401,7 @@ impl GameState {
             capture_started: vec![None; mission.objectives.len()],
             fired: BTreeSet::new(),
             progress,
-            last_message: None,
+            messages: VecDeque::new(),
         });
 
         // A fresh mission starts on the whole map; the player zooms where they
@@ -1510,7 +1577,17 @@ impl GameState {
                     distance(a.home).total_cmp(&distance(b.home))
                 })
         });
+        // Disconnecting a pump stops the Crown's forced waves from that
+        // bank. The hive can still pay for its own defenders.
         source.is_some_and(|source| {
+            if let (Some(file), Some(rt)) = (&mission, &self.mission)
+                && file.objectives.iter().zip(&rt.progress).any(|(o, p)| {
+                    p.complete && o.landmark() == Some(("pump", source.home[0], source.home[1]))
+                })
+            {
+                return false;
+            }
+
             self.world
                 .query::<(&crate::world::Base, &CombatStats)>()
                 .iter()
@@ -1711,13 +1788,13 @@ impl GameState {
                         && !label.is_empty()
                         && let Some(rt) = self.mission.as_mut()
                     {
-                        rt.last_message = Some(label);
+                        rt.messages.push_back(label);
                         self.push_audio("radio_message", 0, false);
                     }
                 }
                 crate::missions::Trigger::Message { text, .. } => {
                     if let Some(rt) = self.mission.as_mut() {
-                        rt.last_message = Some(text);
+                        rt.messages.push_back(text);
                         self.push_audio("radio_message", 0, false);
                     }
                 }
@@ -1782,16 +1859,22 @@ impl GameState {
                 && updates[i].detail != "waiting"
                 && !self.mission.as_ref().unwrap().progress[i].complete
             {
-                let pos = glam::Vec3::new(
-                    x + (0.095
-                        - 0.275
-                            * self.mission.as_ref().unwrap().progress[i]
-                                .fraction
-                                .unwrap_or_default())
-                        / self.field_scale,
-                    y + 0.057 / self.field_scale,
-                    0.,
-                );
+                let fraction = self.mission.as_ref().unwrap().progress[i]
+                    .fraction
+                    .unwrap_or_default();
+                let (pos, facing) =
+                    if let Some(road) = o.operation().and_then(|op| op.crossing.as_ref()) {
+                        road.pose(fraction)
+                    } else {
+                        (
+                            glam::Vec3::new(
+                                x + (0.095 - 0.275 * fraction) / self.field_scale,
+                                y + 0.057 / self.field_scale,
+                                0.,
+                            ),
+                            std::f32::consts::PI,
+                        )
+                    };
                 let e = if let Some(e) = self.theater.truck {
                     e
                 } else {
@@ -1809,7 +1892,7 @@ impl GameState {
                         u.stride_distance += u.position.distance(pos);
                     }
                     u.position = pos;
-                    u.facing = std::f32::consts::PI;
+                    u.facing = facing;
                 }
                 if let Ok(s) = self.world.get::<&CombatStats>(e) {
                     truck_lost = s.hp <= 0.;
@@ -1823,8 +1906,9 @@ impl GameState {
                                     && u.position.distance(pos) < 0.13 / self.field_scale
                             });
                     updates[i].complete &= !blocked;
+                    let escort_count = updates[i].detail.clone();
                     updates[i].detail = format!(
-                        "Truck {:.0}/{:.0} HP · {}",
+                        "Truck {:.0}/{:.0} HP · {} · {escort_count} escorts",
                         s.hp.max(0.),
                         s.max_hp,
                         if blocked {
@@ -1903,6 +1987,15 @@ impl GameState {
                 };
                 updates[i].complete = complete;
                 updates[i].fraction = Some(fraction);
+                if complete
+                    && let Some(road) = objective.operation().and_then(|op| op.crossing.as_ref())
+                    && let Some(id) = self.theater.truck
+                    && let Ok(mut unit) = self.world.get::<&mut Unit>(id)
+                {
+                    (unit.position, unit.facing) = road.pose(1.);
+                    updates[i].detail = "Home at the relief station".into();
+                    continue;
+                }
                 let timer = format!("{:.0}/{:.0}s", (fraction * seconds).floor(), seconds);
                 if matches!(
                     objective,
@@ -1962,13 +2055,45 @@ impl GameState {
                     continue;
                 }
                 if updates[i].complete {
-                    actions.push((*x, *y, op.as_ref(), false));
+                    let [tx, ty] = op
+                        .crossing
+                        .as_ref()
+                        .map_or([*x, *y], |road| *road.lane.last().unwrap());
+                    actions.push((tx, ty, op.as_ref(), false));
                 } else if !op.raid.is_empty() {
                     let period = u64::from(op.interval.max(10)) * 60;
-                    let next = rt.next_raid[i].get_or_insert(self.tick_count + period);
-                    if self.tick_count >= *next {
-                        *next = self.tick_count + period;
-                        actions.push((*x, *y, op.as_ref(), true));
+                    // The convoy clock pauses with Six. A stalled truck cannot
+                    // trigger a stream of ambushes at the same bend.
+                    let clock = if op.crossing.is_some() {
+                        (updates[i].fraction.unwrap_or_default()
+                            * objective.capture_seconds().unwrap_or_default()
+                            * 60.)
+                            .round() as u64
+                    } else {
+                        self.tick_count
+                    };
+                    let next = rt.next_raid[i].get_or_insert(clock + period);
+                    if clock >= *next {
+                        *next = clock + period;
+                        if let Some(road) = &op.crossing {
+                            let leg = usize::from(updates[i].fraction.unwrap_or_default() >= 0.5);
+                            let guarded = leg == 1
+                                && !road.guard.is_empty()
+                                && mission.objectives.iter().zip(&updates).any(
+                                    |(goal, progress)| {
+                                        progress.complete
+                                            && goal
+                                                .operation()
+                                                .is_some_and(|reward| reward.award == road.guard)
+                                    },
+                                );
+                            if !guarded {
+                                let [ax, ay] = road.approaches[leg];
+                                actions.push((ax, ay, op.as_ref(), true));
+                            }
+                        } else {
+                            actions.push((*x, *y, op.as_ref(), true));
+                        }
                     }
                 }
             }
@@ -1982,9 +2107,33 @@ impl GameState {
     fn resolve_operation(&mut self, x: f32, y: f32, op: &Operation, raid: bool) {
         if !raid {
             self.player_gold = self.player_gold.saturating_add(op.gold);
-            if let Some([tx, ty]) = op.evacuation {
+            if let Some([tx, ty]) = op.lure {
+                // Move living packs away from the evacuation, leaving their hives intact.
+                let runners: Vec<_> = self
+                    .world
+                    .query::<(&Unit, &CombatStats)>()
+                    .iter()
+                    .filter(|(_, (u, c))| {
+                        c.alliance == 1 && c.hp > 0. && u.speed > 0. && c.damage > 0.
+                    })
+                    .map(|(id, (u, _))| (id, u.position))
+                    .collect();
+                for (id, start) in runners {
+                    if let Some(path) = self.find_path(start, glam::Vec3::new(tx, ty, 0.)) {
+                        let _ = self.world.remove_one::<crate::game::FlowTarget>(id);
+                        let _ = self.world.remove_one::<crate::world::Orders>(id);
+                        let _ = self.world.insert_one(id, crate::game::Path(path));
+                    }
+                }
+            }
+            if let Some([tx, ty]) = op.evacuation.or(op.brood_exit) {
                 let convoy = Spawn {
-                    def_id: "vanguard_worker".into(),
+                    def_id: if op.brood_exit.is_some() {
+                        "swarm_spawnling"
+                    } else {
+                        "vanguard_worker"
+                    }
+                    .into(),
                     x,
                     y,
                     count: 3,
@@ -1993,7 +2142,11 @@ impl GameState {
                 };
                 if let Ok(ids) = self.place_spawn(&convoy) {
                     for id in ids {
-                        let _ = self.world.insert_one(id, EvacuationTruck);
+                        if op.brood_exit.is_none() {
+                            let _ = self.world.insert_one(id, EvacuationTruck);
+                        } else if let Ok(mut stats) = self.world.get::<&mut CombatStats>(id) {
+                            stats.attack_range = 0.;
+                        }
                         let start = self.world.get::<&Unit>(id).unwrap().position;
                         if let Some(path) = self.find_path(start, glam::Vec3::new(tx, ty, 0.)) {
                             let _ = self.world.remove_one::<crate::game::Gatherer>(id);
@@ -2047,7 +2200,7 @@ impl GameState {
             if !message.is_empty()
                 && let Some(rt) = self.mission.as_mut()
             {
-                rt.last_message = Some(message.clone());
+                rt.messages.push_back(message.clone());
                 self.push_audio("radio_message", 0, false);
             }
         }
@@ -2083,7 +2236,13 @@ impl GameState {
                 return;
             }
         }
-        if self.requisition(&spawn, "") {
+        // Road ambushers emerge at their authored entrance just like a scripted
+        // wave. Ordinary raids still use the faction's production queue.
+        if raid && op.crossing.is_some() {
+            if !self.reinforcements_available(&spawn) {
+                return;
+            }
+        } else if self.requisition(&spawn, "") {
             return;
         }
         if let Ok(ids) = self.place_spawn(&spawn)
@@ -2099,7 +2258,7 @@ impl GameState {
     fn evaluate_one(&self, objective: &crate::missions::Objective, now: f32) -> ObjectiveProgress {
         let label = objective_label(objective);
 
-        if let Some(dep) = objective.prerequisite() {
+        for dep in objective.dependencies() {
             let ready = self
                 .mission
                 .as_ref()
@@ -2306,6 +2465,12 @@ impl GameState {
                 }
                 // Buildings do not count as a force arriving at a beacon.
                 let required = (*required).max(1);
+                let convoy = op.and_then(|o| o.crossing.as_ref()).map(|road| {
+                    self.theater
+                        .truck
+                        .and_then(|id| self.world.get::<&Unit>(id).ok().map(|u| u.position))
+                        .unwrap_or_else(|| road.pose(0.).0)
+                });
                 let reached = self
                     .world
                     .query::<(&Unit, &CombatStats)>()
@@ -2319,8 +2484,13 @@ impl GameState {
                                     .world
                                     .get::<&crate::game::DefinitionRef>(*id)
                                     .is_ok_and(|d| d.0 == "vanguard_worker"))
-                            && (unit.position.x - x).abs() < 0.12
-                            && (unit.position.y - y).abs() < 0.12
+                            && if let Some(truck) = convoy {
+                                Some(*id) != self.theater.truck
+                                    && unit.position.distance_squared(truck) < 0.12_f32.powi(2)
+                            } else {
+                                (unit.position.x - x).abs() < 0.12
+                                    && (unit.position.y - y).abs() < 0.12
+                            }
                     })
                     .count();
 

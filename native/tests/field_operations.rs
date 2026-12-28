@@ -38,7 +38,8 @@ fn rescued_crew_returns_once_and_never_leaks_into_exports() {
     assert!(
         game.mission
             .unwrap()
-            .last_message
+            .messages
+            .back()
             .unwrap()
             .contains("Redrock")
     );
@@ -90,4 +91,59 @@ fn exported_legacy_layers_and_remote_seams_are_usable() {
     g.load_mission_file(&m).unwrap();
     let center = g.map.size() as i32 / 2;
     assert!(g.map.is_water(center, center));
+}
+
+#[test]
+fn both_pumps_and_both_key_routes_are_required_in_either_order() {
+    for (index, left, right, target) in [(5, 3, 4, 5), (8, 5, 7, 2)] {
+        for (first, second) in [(left, right), (right, left)] {
+            let mut g = GameState::new();
+            assert!(g.load_campaign_mission(index));
+            g.mission.as_mut().unwrap().progress[first].complete = true;
+            g.evaluate_objectives();
+            assert_eq!(
+                g.mission.as_ref().unwrap().progress[target].detail,
+                "waiting"
+            );
+            g.mission.as_mut().unwrap().progress[second].complete = true;
+            g.evaluate_objectives();
+            assert_ne!(
+                g.mission.as_ref().unwrap().progress[target].detail,
+                "waiting"
+            );
+        }
+    }
+}
+
+#[test]
+fn either_nexus_road_releases_its_own_neutral_column() {
+    use native::game::{CombatStats, Path};
+    for road in [1, 2] {
+        let mut g = GameState::new();
+        assert!(g.load_campaign_mission(7));
+        g.mission.as_mut().unwrap().progress[0].complete = true;
+        let (_, x, y) = catalogue().built_in()[7].objectives[road]
+            .landmark()
+            .unwrap();
+        for _ in 0..3 {
+            g.spawn_definition("vanguard_infantry", x, y, None);
+        }
+        g.evaluate_objectives();
+        g.tick_count = 91 * 60;
+        g.evaluate_objectives();
+        let expected = if road == 1 {
+            "swarm_spawnling"
+        } else {
+            "vanguard_worker"
+        };
+        assert_eq!(
+            g.world
+                .query::<(&CombatStats, &DefinitionRef, &Path)>()
+                .iter()
+                .filter(|(_, (c, d, p))| c.alliance == 3 && d.0 == expected && !p.0.is_empty())
+                .count(),
+            3
+        );
+        assert!(!g.mission.as_ref().unwrap().progress[3 - road].complete);
+    }
 }

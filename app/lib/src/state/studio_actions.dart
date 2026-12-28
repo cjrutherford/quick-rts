@@ -96,6 +96,12 @@ extension StudioCommands on StudioController {
   /// left the view at whatever the engine happened to default to. Which one you
   /// clicked decided whether you could see your army.
   Future<void> _frameLoadedBattlefield() async {
+    if (ironPassPilot) {
+      // Keep the five parked trucks, the empty gate and the gold mine in the
+      // opening shot, clear of the orders card on the left.
+      await focusCamera(-.665, -.465, zoom: 4.15);
+      return;
+    }
     final home = await _homeBase();
     await focusCamera(home.$1, home.$2, zoom: missionFramingZoom);
   }
@@ -630,9 +636,9 @@ extension StudioCommands on StudioController {
   /// Snap between whole-map overview and default gameplay zoom.
   Future<void> toggleMaxZoom() async {
     if (camZoom > 1.05) {
-      await focusCamera(0, 0, zoom: 1.0);
+      _adoptCamera(await engine.setCamera(0, 0, 1.0));
     } else {
-      await focusCamera(camX, camY, zoom: missionFramingZoom);
+      _adoptCamera(await engine.setCamera(camX, camY, missionFramingZoom));
     }
     log(camZoom <= 1.05 ? 'Whole map.' : 'Gameplay zoom.');
   }

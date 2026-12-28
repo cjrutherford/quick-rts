@@ -3,88 +3,99 @@ import 'dart:js_interop';
 
 import 'package:web/web.dart' as web;
 
+import 'speech_cue.dart';
 import 'voice_clips.dart';
 
-/// Campaign transmissions queue in order. Unit responses play immediately,
-/// lowering the radio briefly, and never queue behind repeated move clicks.
+/// One speaker at a time, including browser speech when a recording is missing.
+/// Keep mission lines in order. A busy radio drops momentary unit replies so
+/// old orders never play back after a briefing or a long battle.
 class SpeechOutput {
-  final _radio = Queue<String>();
-  web.HTMLAudioElement? _mission;
-  web.HTMLAudioElement? _unit;
+  final _radio = Queue<SpeechCue>();
+  web.HTMLAudioElement? _player;
+  web.SpeechSynthesisUtterance? _utterance;
 
-  void speak(String text) {
-    _radio.add(text);
+  bool get _busy => _player != null || _utterance != null;
+
+  void speak(SpeechCue cue) {
+    _radio.add(cue);
     _advance();
   }
 
   void _advance() {
-    if (_mission != null || _radio.isEmpty) return;
-    final text = _radio.removeFirst();
-    final clip = voiceClips[text];
-    if (clip == null) {
-      _synthesize(text);
-      return;
-    }
-    final player = _mission = web.HTMLAudioElement();
-    player.volume = _unit == null ? 0.9 : 0.38;
-    _play(player, clip, (failed) {
-      if (_mission != player) return;
-      _mission = null;
-      if (failed) _synthesize(text);
-      _advance();
-    });
+    if (_busy || _radio.isEmpty) return;
+    final cue = _radio.removeFirst();
+    _play(cue, voiceClips[cue.text]);
   }
 
   void reply(String unit, String text) {
-    final clip = voiceClips['$unit|$text'];
-    if (clip == null) {
-      if (_mission == null) _synthesize(text);
-      return;
-    }
-    _unit?.pause();
-    final player = _unit = web.HTMLAudioElement();
-    _mission?.volume = 0.38;
-    _play(player, clip, (failed) {
-      if (_unit != player) return;
-      _unit = null;
-      _mission?.volume = 0.9;
-      if (failed && _mission == null) _synthesize(text);
-    });
+    if (_busy || _radio.isNotEmpty) return;
+    _play(SpeechCue(text), voiceClips['$unit|$text']);
   }
 
-  Future<void> _play(
-    web.HTMLAudioElement player,
-    String clip,
-    void Function(bool) done,
-  ) async {
+  Future<void> _play(SpeechCue cue, String? clip) async {
+    if (clip == null) {
+      _synthesize(cue);
+      return;
+    }
+    final player = _player = web.HTMLAudioElement();
+    void finish(bool failed) {
+      if (_player != player) return;
+      _player = null;
+      if (failed) {
+        _synthesize(cue);
+      } else {
+        cue.finish();
+        _advance();
+      }
+    }
+
     try {
-      player.onended = ((web.Event _) => done(false)).toJS;
-      player.onerror = ((web.Event _) => done(true)).toJS;
+      player.volume = 0.9;
+      player.onplaying = ((web.Event _) {
+        if (_player == player) cue.start();
+      }).toJS;
+      player.onended = ((web.Event _) => finish(false)).toJS;
+      player.onerror = ((web.Event _) => finish(true)).toJS;
       player.src = 'assets/assets/voices/$clip.mp3';
       await player.play().toDart;
     } catch (_) {
-      done(true);
+      finish(true);
     }
   }
 
-  void _synthesize(String text) {
+  void _synthesize(SpeechCue cue) {
     try {
-      web.window.speechSynthesis.speak(
-        web.SpeechSynthesisUtterance(text)
-          ..lang = 'en-US'
-          ..rate = 1.08
-          ..volume = 0.85,
-      );
+      final line = _utterance = web.SpeechSynthesisUtterance(cue.text);
+      void finish(web.Event _) {
+        if (_utterance != line) return;
+        _utterance = null;
+        cue.finish();
+        _advance();
+      }
+
+      line
+        ..lang = 'en-US'
+        ..rate = 1.08
+        ..volume = 0.85
+        ..onstart = ((web.Event _) {
+          if (_utterance == line) cue.start();
+        }).toJS
+        ..onend = finish.toJS
+        ..onerror = finish.toJS;
+      web.window.speechSynthesis.speak(line);
     } catch (_) {
-      // The HUD remains usable if browser speech is disabled.
+      _utterance = null;
+      cue.finish();
+      _advance();
     }
   }
 
   void cancel() {
     _radio.clear();
-    _mission?.pause();
-    _unit?.pause();
-    _mission = _unit = null;
+    final player = _player;
+    _player = null;
+    _utterance = null;
+    player?.pause();
     try {
       web.window.speechSynthesis.cancel();
     } catch (_) {}

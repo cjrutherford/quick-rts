@@ -318,6 +318,14 @@ pub fn cell_biome(game: &GameState, x: usize, y: usize) -> Biome {
     )
 }
 
+pub(crate) fn snowy_pass(game: &GameState) -> bool {
+    game.map.theme == MapTheme::Frost
+        && game
+            .mission
+            .as_ref()
+            .is_some_and(|m| m.mission_id == "mission_1_siege_of_iron_pass")
+}
+
 /// The drawn colour of one cell, before lighting.
 ///
 /// Slight per-cell variation keeps a large flat field from reading as one flat
@@ -352,6 +360,27 @@ pub fn cell_color(game: &GameState, x: usize, y: usize) -> [f32; 3] {
         Some(4) => [0.38, 0.35, 0.33],
         _ => biome.color_for_theme(game.map.theme),
     };
+
+    // Wind-polished blue ice between banks of snow. Bake the drifts into the
+    // cached ground colors so the compact and full shaders see the same road.
+    if snowy_pass(game) && biome != Biome::Water {
+        let u = x as f32 / game.map.size() as f32;
+        let v = y as f32 / game.map.size() as f32;
+        let drift =
+            (u * 47. + v * 83. + (v * 69.).sin() * 1.8).sin() + 0.48 * (v * 211. + u * 137.).sin();
+        let snow = (0.55 + 0.28 * drift + 0.18 * game.map.elevation[x][y]).clamp(0., 1.);
+        let surface = game.theater.surfaces.get(x).and_then(|row| row.get(y));
+        base = match surface {
+            Some(4) => [0.24, 0.30, 0.41],
+            Some(1) if biome != Biome::Rock => [0.40, 0.35, 0.32],
+            Some(5) if biome != Biome::Rock => [0.62, 0.62, 0.62],
+            Some(2 | 3) => base,
+            _ if matches!(biome, Biome::Grass | Biome::Steppe | Biome::Highland) => {
+                std::array::from_fn(|i| [0.43, 0.57, 0.70][i] + snow * [0.47, 0.36, 0.27][i])
+            }
+            _ => base,
+        };
+    }
 
     if biome != Biome::Water {
         // +/- 4% tint, stable per cell.

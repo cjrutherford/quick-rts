@@ -4,28 +4,96 @@ import 'package:flutter/material.dart';
 
 import '../../state/radio.dart';
 
-/// Who is on the radio, painted rather than shipped as artwork: a portrait costs
-/// no download, and the Vanguard cast wear whatever livery the player chose.
+/// Each panel is a 16:9 painting. Crop inside the panel to exclude seam pixels.
+class ChapterArt extends StatelessWidget {
+  const ChapterArt(this.chapter, {super.key});
+  final int chapter;
+
+  @override
+  Widget build(BuildContext context) {
+    final cell = chapter - 2;
+    return ClipRect(
+      child: FittedBox(
+        fit: BoxFit.cover,
+        clipBehavior: Clip.hardEdge,
+        child: SizedBox(
+          width: 548,
+          height: 305,
+          child: OverflowBox(
+            alignment: Alignment(cell % 3 - 1.0, cell ~/ 3 - 1.0),
+            minWidth: 1644,
+            maxWidth: 1644,
+            minHeight: 915,
+            maxHeight: 915,
+            child: Transform.scale(
+              scale: 1.017,
+              alignment: Alignment(cell % 3 - 1.0, cell ~/ 3 - 1.0),
+              child: Image.asset('assets/campaign/chapters.webp', fit: BoxFit.fill),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class Portrait extends StatelessWidget {
   const Portrait({
     required this.speaker,
     required this.uniform,
     this.size = 64,
+    this.illustrated = false,
     super.key,
   });
 
   final String speaker;
   final Color uniform;
   final double size;
+  final bool illustrated;
+  static const _cast = [
+    'Commander Vance',
+    'Scout Lyric',
+    'Chief Rowan',
+    'Convoy Lead',
+    'Archon Kael',
+    'Lieutenant Goose',
+  ];
 
   @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(4),
-    child: CustomPaint(
+  Widget build(BuildContext context) {
+    if (illustrated && speaker == 'Brood-Seer') {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(4),
+        child: SizedBox.square(dimension: size, child: const ChapterArt(6)),
+      );
+    }
+    final cell = illustrated ? _cast.indexOf(speaker) : -1;
+    final fallback = CustomPaint(
       size: Size.square(size),
       painter: _PortraitPainter(speaker, uniform),
-    ),
-  );
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: cell < 0
+          ? fallback
+          : SizedBox.square(
+              dimension: size,
+              child: OverflowBox(
+                minWidth: size * 3,
+                maxWidth: size * 3,
+                minHeight: size * 2,
+                maxHeight: size * 2,
+                alignment: Alignment((cell % 3) - 1.0, cell < 3 ? -1 : 1),
+                child: Image.asset(
+                  'assets/campaign/dispatch.webp',
+                  cacheWidth: (size * 3 * MediaQuery.devicePixelRatioOf(context)).round(),
+                  fit: BoxFit.fill,
+                  filterQuality: FilterQuality.medium,
+                ),
+              ),
+            ),
+    );
+  }
 }
 
 /// The colour a speaker's card is edged with.

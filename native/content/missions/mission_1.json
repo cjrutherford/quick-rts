@@ -2,15 +2,15 @@
   "format": "RTSMISSION1",
   "id": "mission_1_siege_of_iron_pass",
   "name": "Mission 1: Siege of Iron Pass",
-  "summary": "Act I · Alpine Frontier — Rescue a cut-off patrol and cover the last truck out of Iron Pass.",
-  "briefing": "Scout Lyric counted six trucks on the pass this morning. Five made it home. The last driver is still on the radio, reading out the names of families waiting for a ride.\n\nSend three troops to the outpost and hold the pass for 150 seconds. While the garrison holds, send two to the western distress flare. The patrol can help defend the ridge.\n\nWhen the pass is secure, cross to the north signal post. Keep three there until the last truck clears. Mine early and rally replacements to the pass.",
-  "debriefing": "“Six trucks through,” Lyric reports. The last one carries a crate that hums whenever the Swarm calls. Rowan wants it taken east.",
+  "summary": "Alpine Frontier  ·  Five trucks are home. The sixth is a hospital. Get it through Iron Pass alive.",
+  "briefing": "I'm Lyric, your scout. Welcome to the Iron Vanguard. We rescue people. I promised a little girl at the gate I'd count all six trucks home. I'm stuck on five.\n\nVance here. Five trucks are home. Our driver Six is still up the mountain with twelve patients. Send three troops to the outpost. Keep three in the pass for 150 seconds.\n\nChief Engineer Rowan. Once we hold the pass, meet Six at the north signal post. Right-click his truck with three troops selected. They'll escort him down to our hospital beside headquarters. If his truck takes a hit, bring a Harvester. If the doctor takes a hit, run.",
+  "debriefing": "At the gate, a girl counts the headlights twice. “Six,” Lyric tells her. “See? I promised.”\n\nUnder the last stretcher, Rowan finds a brass receiver. Six notes, then Kael’s voice ordering the diversion. The doctor wants to know if that’s covered by insurance.\n\nLyric circles two mesas on a map of Redrock. “Give me a bearing from each of those and I’ll find the man who rang our bell.”",
   "player": {
     "gold": 400,
     "aether": 100
   },
   "terrain": {
-    "theme": "temperate",
+    "theme": "frost",
     "obstacles": [],
     "elevation_paint": [
       {
@@ -189,17 +189,22 @@
       "y": 0.1,
       "required": 3,
       "capture_seconds": 15.0,
-      "landmark": "outpost"
+      "landmark": "outpost",
+      "operation": {
+        "squad": "vanguard_howitzer",
+        "count": 1,
+        "radio": "[Chief Rowan] Outpost gun online. On the paperwork, it's a very loud doorbell."
+      }
     },
     {
       "type": "hold_zone",
       "required": 3,
       "label": "Hold the Iron Pass",
       "zone": {
-        "x0": -0.5,
-        "y0": -0.1,
-        "x1": 0.5,
-        "y1": 0.35
+        "x0": -0.39,
+        "y0": -0.06,
+        "x1": 0.05,
+        "y1": 0.31
       },
       "seconds": 150,
       "landmark": "barricade"
@@ -217,13 +222,13 @@
         "award": "pine_patrol",
         "squad": "vanguard_infantry",
         "count": 2,
-        "radio": "[Scout Lyric] Found the patrol. They have been eating pinecones in alphabetical order."
+        "radio": "[Commander Vance] Lieutenant, take your patrol to the ridge. No biting."
       },
       "landmark": "patrol"
     },
     {
       "type": "reach",
-      "label": "Cover the last truck",
+      "label": "Escort Six to HQ",
       "x": 0.27,
       "y": 0.63,
       "required": 3,
@@ -234,7 +239,37 @@
         "count": 2,
         "raid": "swarm_spawnling",
         "interval": 22,
-        "radio": "[Convoy Lead] All trucks clear. Nobody tell dispatch about the tree."
+        "crossing": {
+          "lane": [
+            [
+              0.27,
+              0.63
+            ],
+            [
+              -0.08,
+              0.47
+            ],
+            [
+              -0.2,
+              0.1
+            ],
+            [
+              -0.64,
+              -0.425
+            ]
+          ],
+          "approaches": [
+            [
+              0.065,
+              0.395
+            ],
+            [
+              -0.435,
+              -0.12
+            ]
+          ],
+          "guard": "pine_patrol"
+        }
       },
       "landmark": "truck"
     }
@@ -242,13 +277,23 @@
   "triggers": [
     {
       "action": "message",
-      "at_second": 2,
-      "text": "[Scout Lyric] Contact on the northeast ridge — Crimson Swarm scouts pouring toward Iron Pass!"
+      "at_second": 4,
+      "text": "[Commander Vance] Vanguard calling Six! You're a hospital. You're much too big to misplace."
+    },
+    {
+      "action": "message",
+      "at_second": 11,
+      "text": "[Convoy Lead] Six here. Twelve patients asleep. One surgeon awake. He'd like a word about the shelling."
+    },
+    {
+      "action": "message",
+      "at_second": 18,
+      "text": "[Archon Kael] Good news for the capital. I've diverted the Swarm to Iron Pass. Residents of Iron Pass may disregard the first sentence."
     },
     {
       "action": "spawn_wave",
       "at_second": 30,
-      "label": "Swarm scouts approaching from the northeast",
+      "label": "[Scout Lyric] They're chasing the bell! Oh. We're the bell. Northeast ridge!",
       "wave": {
         "spawns": [
           {
@@ -260,6 +305,11 @@
           }
         ]
       }
+    },
+    {
+      "action": "message",
+      "at_second": 41,
+      "text": "[Chief Rowan] Kael runs the glass city. One switch on his desk, and our bell calls every bug in the mountains."
     },
     {
       "action": "spawn_wave",
@@ -279,8 +329,13 @@
     },
     {
       "action": "message",
+      "at_second": 62,
+      "text": "[Convoy Lead] Doctor says the next person who rings that bell gets it removed. Surgically."
+    },
+    {
+      "action": "message",
       "at_second": 72,
-      "text": "[Chief Rowan] Heavy Broodlings breaking through the canyon pines — reinforce the pass!"
+      "text": "[Chief Rowan] Watch the canyon pines. If a tree walks toward you, shoot it."
     },
     {
       "action": "spawn_wave",
@@ -323,8 +378,13 @@
     },
     {
       "action": "message",
+      "at_second": 112,
+      "text": "[Archon Kael] Casualties in the capital remain at zero. What an excellent system."
+    },
+    {
+      "action": "message",
       "at_second": 122,
-      "text": "[Commander Vance] Full Swarm surge entering the gorge! Hold the line until they break!"
+      "text": "[Commander Vance] Hold that road. The doctor still has my good scissors."
     },
     {
       "action": "spawn_wave",
@@ -359,7 +419,7 @@
     {
       "action": "message",
       "at_second": 140,
-      "text": "[Commander Vance] Keep the garrison in place. Once the road opens, cover the truck at the north signal post."
+      "text": "[Scout Lyric] Six is waiting at the north signal post. See the amber lights? That's his road home."
     },
     {
       "action": "spawn_wave",
@@ -397,7 +457,7 @@
   "requires": [],
   "field_scale": 3.1,
   "world": {
-    "recon": "The west ramp leads straight to Pine Patrol. Follow the lakeshore beyond them for gold, or cross the eastern bridge for a second gold seam and aether. Keep three troops at the pass.",
+    "recon": "Follow the amber lamps to the bell. Two soldiers at the west flare bring Pine Patrol back to guard the return road. After the hold, right-click Six with three troops to escort him home. Send a Harvester along for repairs.",
     "size": 384,
     "features": [
       {
@@ -410,7 +470,7 @@
           -0.2,
           0.1
         ],
-        "width": 0.018
+        "width": 0.034
       },
       {
         "kind": "road",
@@ -422,7 +482,7 @@
           -0.08,
           0.47
         ],
-        "width": 0.018
+        "width": 0.034
       },
       {
         "kind": "road",
@@ -434,7 +494,7 @@
           0.27,
           0.63
         ],
-        "width": 0.018
+        "width": 0.034
       },
       {
         "kind": "road",
@@ -1107,16 +1167,16 @@
       }
     ],
     "stakes": {
-      "Secure the Iron Pass outpost": "The outpost radio is the only way to warn the trucks below us.",
-      "Hold the Iron Pass": "Every minute we hold buys another family a seat on the last convoy.",
-      "Optional · Rescue Pine Patrol": "Pine Patrol stayed behind to mark the safe road. We owe them a ride home.",
-      "Cover the last truck": "That truck carries the field hospital. Lose it and Greycrest loses its surgeons."
+      "Secure the Iron Pass outpost": "Three to the outpost. Get our hospital truck home.",
+      "Hold the Iron Pass": "Keep three in the pass. Six needs the road clear.",
+      "Optional · Rescue Pine Patrol": "Pine Patrol is stranded west of the pass. Send two to the flare.",
+      "Escort Six to HQ": "Select three troops and right-click Six. Stay with him all the way to the relief station beside headquarters."
     },
     "reactions": {
-      "Secure the Iron Pass outpost": "[Scout Lyric] Radio's up. The trucks can hear us. They sound very glad and very far away.",
-      "Hold the Iron Pass": "[Commander Vance] The pass held. Tell every driver on that road who bought them the time.",
-      "Optional · Rescue Pine Patrol": "[Scout Lyric] Pine Patrol is aboard, all of them. They want it known they were never lost.",
-      "Cover the last truck": "[Convoy Lead] Field hospital is clear of the pass. Our surgeons send their love and a list of demands."
+      "Secure the Iron Pass outpost": "[Chief Rowan] Found the bell's off switch. Lovely. It turns off the hospital.",
+      "Hold the Iron Pass": "[Commander Vance] Pass secured! Pick up Six at the north signal post. Three escorts, all the way home. Nobody gets left up there.",
+      "Optional · Rescue Pine Patrol": "[Scout Lyric] Pine Patrol found us! Their lieutenant's a goose. He outranks me.",
+      "Escort Six to HQ": "[Convoy Lead] Six through the gate. All twelve asleep. Make that thirteen. Doctor finally went."
     }
   }
 }

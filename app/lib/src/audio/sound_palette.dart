@@ -245,6 +245,17 @@ Float64List synthesizeCue(String kind, int alliance, bool heavy, String voice) {
         _sweep(0.10, 523.25, 523.25, 0.34),
         _delayed(0.09, _sweep(0.16, 783.99, 783.99, 0.38)),
       ]);
+    case 'pass_bell':
+      // One bronze clapper strike. Inharmonic partials die away at different
+      // rates, leaving the low hum under the incoming broadcast.
+      return _mix([
+        _noiseBurst(0.035, 0.22, lpAlpha: 0.45),
+        _sweep(1.85, 218, 218, 0.21),
+        _sweep(1.35, 439, 439, 0.16),
+        _sweep(0.86, 526, 526, 0.11),
+        _sweep(0.59, 883, 883, 0.10),
+        _sweep(0.29, 1193, 1193, 0.07),
+      ]);
     case 'radio_message':
       return _mix([
         _sweep(0.055, 1320, 1320, 0.26),

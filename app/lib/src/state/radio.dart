@@ -60,6 +60,47 @@ class RadioDesk {
   final List<RadioCall> _waiting = [];
   final List<StoryMoment> _moments = [];
   RadioCall? current;
+  RadioCall? _speaking;
+  final _pending = <RadioCall>{};
+
+  // Log arrivals immediately, but let the sound device choose when a voiced
+  // caption appears. Silent calls still use the normal reading timer.
+  RadioCall reserve(String raw) {
+    final call = RadioCall(raw);
+    log.add(call);
+    _pending.add(call);
+    return call;
+  }
+
+  void started(RadioCall call) {
+    if (!_pending.remove(call)) return;
+    current = _speaking = call;
+    _callSince = _clock();
+  }
+
+  void finished(RadioCall call) {
+    if (_pending.remove(call)) _waiting.add(call); // Both audio paths failed.
+    if (_speaking == call) {
+      _speaking = null;
+      if (current == call) current = null;
+    }
+    tick();
+  }
+
+  void cancelPlayback({bool muted = false}) {
+    _speaking = null;
+    _spokenOrder = null;
+    if (muted) {
+      _waiting.addAll(_pending);
+      _moments.addAll(pendingOrders);
+    }
+    pendingOrders.clear();
+    _pending.clear();
+    tick();
+  }
+
+  final pendingOrders = <StoryMoment>{};
+  StoryMoment? _spokenOrder;
   StoryMoment? moment;
   DateTime _callSince = DateTime(0);
   DateTime _momentSince = DateTime(0);
@@ -75,6 +116,18 @@ class RadioDesk {
     tick();
   }
 
+  void showOrder(StoryMoment order) {
+    if (!pendingOrders.remove(order)) return;
+    moment = _spokenOrder = order;
+    _momentSince = _clock();
+  }
+
+  void finishOrder(StoryMoment order) {
+    if (pendingOrders.remove(order)) announce(order);
+    if (_spokenOrder == order) _spokenOrder = null;
+    tick();
+  }
+
   void announce(StoryMoment next) {
     _moments.add(next);
     tick();
@@ -83,7 +136,7 @@ class RadioDesk {
   void tick() {
     final now = _clock();
     final call = current;
-    if (call != null) {
+    if (call != null && call != _speaking) {
       final limit = _waiting.isEmpty || call.readingTime < _busy
           ? call.readingTime
           : _busy;
@@ -93,7 +146,9 @@ class RadioDesk {
       current = _waiting.removeAt(0);
       _callSince = now;
     }
-    if (moment != null && now.difference(_momentSince) >= moment!.readingTime) {
+    if (moment != null &&
+        moment != _spokenOrder &&
+        now.difference(_momentSince) >= moment!.readingTime) {
       moment = null;
     }
     if (moment == null && _moments.isNotEmpty) {
@@ -110,6 +165,10 @@ class RadioDesk {
   void clear() {
     current = null;
     moment = null;
+    _speaking = null;
+    _pending.clear();
+    pendingOrders.clear();
+    _spokenOrder = null;
     log.clear();
     _waiting.clear();
     _moments.clear();

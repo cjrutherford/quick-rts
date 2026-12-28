@@ -6,7 +6,7 @@ use native::{
 };
 const GOALS: [(f32, f32); 10] = [
     (-0.2, 0.1),
-    (0.85, 0.1),
+    (0.78, 0.1),
     (-0.34, -0.34),
     (0.05, 0.05),
     (-0.1, 0.0),
@@ -32,6 +32,14 @@ fn play(i: usize, gather: bool) -> GameStatus {
     let mut sec: usize = 0;
     let mut trained = 0;
     let mut depots = 0;
+    let home = m
+        .spawns
+        .iter()
+        .find(|s| s.def_id == "vanguard_headquarters")
+        .unwrap();
+    let mut towers = 0;
+    let defend = matches!(i, 1 | 2 | 3 | 6 | 7 | 9);
+
     while sec < 1250 && g.check_game_status() == GameStatus::Playing {
         if sec.is_multiple_of(3) {
             let mut army = vec![];
@@ -100,11 +108,11 @@ fn play(i: usize, gather: bool) -> GameStatus {
                 2 => &[5, 6],
                 3 => &[3, 4, 5],
                 4 => &[3, 4, 5],
-                5 => &[3, 4, 5, 6, 7],
+                5 => &[3, 4, 5, 6, 7, 2],
                 6 => &[3, 4, 5, 6],
-                7 => &[3, 4, 5, 6],
-                8 => &[3, 4, 5, 6, 7],
-                _ => &[3, 4, 5, 6, 7, 8],
+                7 => &[1, 2, 3, 4],
+                8 => &[3, 4, 5, 6, 7, 2],
+                _ => &[3, 4, 5, 6, 7, 2, 8],
             };
             let phase = route
                 .iter()
@@ -116,7 +124,14 @@ fn play(i: usize, gather: bool) -> GameStatus {
                 && (i != 5 || p[0].complete)
                 && let missions::Objective::Reach { x, y, .. } = m.objectives[j]
             {
-                goal = (x, y);
+                goal = if i == 0
+                    && let Some(id) = g.theater.truck
+                {
+                    let pos = g.world.get::<&Unit>(id).unwrap().position;
+                    (pos.x, pos.y)
+                } else {
+                    (x, y)
+                };
                 engineer = i == 6 && j <= 4;
             }
             if engineer && let Some(worker) = workers.first() {
@@ -124,6 +139,28 @@ fn play(i: usize, gather: bool) -> GameStatus {
             }
             if i == 6 && phase.is_none() && !p[0].complete {
                 goal = GOALS[i];
+            }
+            // The column leaves headquarters exposed on long crossings.
+            // Build overlapping fields of fire on the approaches to dispatch.
+            if defend && towers < 5 && g.player_gold >= 140 {
+                for (dx, dy) in [
+                    (0., 0.13),
+                    (0.13, 0.),
+                    (-0.13, 0.),
+                    (0.10, 0.10),
+                    (-0.10, 0.10),
+                    (0.10, -0.10),
+                    (-0.10, -0.10),
+                    (0., -0.13),
+                    (0.18, 0.08),
+                ] {
+                    if g.place_structure("vanguard_tower", home.x + dx, home.y + dy)
+                        .is_accepted()
+                    {
+                        towers += 1;
+                        break;
+                    }
+                }
             }
             if (g.supply_remaining() < 3 || sec == 0) && depots < 3 {
                 for (x, y) in [
@@ -143,6 +180,10 @@ fn play(i: usize, gather: bool) -> GameStatus {
                 }
             }
             for id in factories {
+                if defend && towers < 4 && g.player_gold < 230 && sec < 60 {
+                    continue;
+                }
+
                 g.set_rally_point(id, goal.0, goal.1);
                 let unit = if i >= 8 && g.player_aether >= 75 {
                     if g.world.get::<&Building>(id).unwrap().def_id == "vanguard_headquarters" {
@@ -157,9 +198,46 @@ fn play(i: usize, gather: bool) -> GameStatus {
                     trained += 1
                 }
             }
+            // Keep a response squad near dispatch during the long pushes.
+            // Intercept only contacts spotted within sight of our own buildings.
+            if gather && (matches!(i, 1 | 3) || (i == 9 && sec >= 300)) {
+                let h = glam::Vec3::new(home.x, home.y, 0.);
+                let mut responders: Vec<_> = g
+                    .world
+                    .query::<(&Unit, &CombatStats, &DefinitionRef)>()
+                    .iter()
+                    .filter(|(_, (_, s, d))| {
+                        s.alliance == 0
+                            && (d.0 == "vanguard_infantry"
+                                || (i == 9 && matches!(d.0, "vanguard_tank" | "vanguard_paladin")))
+                    })
+                    .map(|(id, (u, _, _))| (id.to_bits().get(), u.position.distance(h)))
+                    .collect();
+                responders.sort_by(|a, b| a.1.total_cmp(&b.1));
+                let reserve: Vec<_> = responders
+                    .into_iter()
+                    .take(army.len().saturating_sub(8).min(8))
+                    .map(|(id, _)| id)
+                    .collect();
+                army.retain(|id| !reserve.contains(id));
+                let threat = g
+                    .world
+                    .query::<(&Unit, &CombatStats)>()
+                    .iter()
+                    .filter(|(_, (u, s))| {
+                        matches!(s.alliance, 1 | 2)
+                            && g.is_visible_to_player(u.position)
+                            && u.position.distance(h) < 0.4
+                    })
+                    .map(|(_, (u, _))| u.position)
+                    .min_by(|a, b| a.distance(h).total_cmp(&b.distance(h)))
+                    .unwrap_or(h + glam::Vec3::new(0.06, 0.07, 0.));
+                g.select_entity_ids(&reserve);
+                g.order_attack_move(threat.x, threat.y);
+            }
             if sec.is_multiple_of(9) {
                 g.select_entity_ids(&army);
-                if i == 0 && phase.is_none() {
+                if i == 0 {
                     g.order_attack_target(goal.0, goal.1);
                 } else {
                     g.order_attack_move(goal.0, goal.1);
@@ -182,7 +260,7 @@ fn play(i: usize, gather: bool) -> GameStatus {
         .filter(|(_, s)| s.alliance == 0)
         .count();
     eprintln!(
-        "M{} gather={gather} {status:?} {sec}s trained={trained} left={left} spent={} {:?}",
+        "M{} gather={gather} {status:?} {sec}s trained={trained} left={left} towers={towers} spent={} {:?}",
         i + 1,
         g.player_gold_spent,
         g.mission
@@ -209,26 +287,40 @@ fn play(i: usize, gather: bool) -> GameStatus {
     }
     status
 }
-#[test]
-fn campaign_orders() {
-    assert_eq!(missions::catalogue().all().len(), GOALS.len());
-    let mut failed = vec![];
-    for i in 0..GOALS.len() {
-        if play(i, true) != GameStatus::Victory {
-            failed.push(i + 1)
+macro_rules! campaign_order_test {
+    ($name:ident, $chapter:literal) => {
+        #[test]
+        fn $name() {
+            assert_eq!(play($chapter - 1, true), GameStatus::Victory);
         }
-    }
-    assert!(failed.is_empty(), "{failed:?}");
+    };
 }
+campaign_order_test!(campaign_orders_01, 1);
+campaign_order_test!(campaign_orders_02, 2);
+campaign_order_test!(campaign_orders_03, 3);
+campaign_order_test!(campaign_orders_04, 4);
+campaign_order_test!(campaign_orders_05, 5);
+campaign_order_test!(campaign_orders_06, 6);
+campaign_order_test!(campaign_orders_07, 7);
+campaign_order_test!(campaign_orders_08, 8);
+campaign_order_test!(campaign_orders_09, 9);
+campaign_order_test!(campaign_orders_10, 10);
 #[test]
 fn opening_budget() {
     // A player can still give tactical orders and spend the starting treasury.
     // The later waves should punish skipping the economy across the whole act.
-    let wins = (0..GOALS.len())
-        .filter(|&i| play(i, false) == GameStatus::Victory)
-        .collect::<Vec<_>>();
+    assert_eq!(missions::catalogue().all().len(), GOALS.len());
+    // Only the last five chapters count toward this economy check.
+    let runs: Vec<_> = (5..GOALS.len())
+        .map(|i| std::thread::spawn(move || (i, play(i, false))))
+        .collect();
+    let wins: Vec<_> = runs
+        .into_iter()
+        .map(|run| run.join().unwrap())
+        .filter_map(|(i, status)| (status == GameStatus::Victory).then_some(i))
+        .collect();
     assert!(
-        wins.iter().filter(|&&i| i >= 5).count() < 3,
+        wins.len() < 3,
         "too many Act II wins without gathering: {wins:?}"
     );
 }

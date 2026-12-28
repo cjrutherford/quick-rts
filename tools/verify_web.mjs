@@ -542,6 +542,12 @@ async function main() {
       E.setCamera(0.0, 0.0, 6.0);
       for (let i = 0; i < 10; i++) E.panCamera(1.0, 1.0);
       out.panClamped = read();
+      const peak = E.getMapElevation().reduce((max, z) => Math.max(max, z), 0);
+      out.maxNorth = 1 + peak * 0.2 * Math.tan(55 * Math.PI / 180);
+      E.panCamera(1, 1);
+      out.repeated = read();
+      E.panCamera(-10, -10);
+      out.opposite = read();
 
       // Zooming toward a point must leave that point where it was.
       E.setCamera(0.0, 0.0, 1.0);
@@ -622,8 +628,12 @@ async function main() {
     );
     expect(
       cam.panClamped.halfExtent > 0 &&
-        Math.abs(cam.panClamped.x) <= 1 - cam.panClamped.halfExtent + 1e-3 &&
-        Math.abs(cam.panClamped.y) <= 1 - cam.panClamped.halfExtent + 1e-3,
+        cam.panClamped.x > 0 && cam.panClamped.x < 1 &&
+        Math.abs(cam.panClamped.x + cam.opposite.x) < 1e-3 &&
+        cam.opposite.y > -1 && cam.opposite.y < 0 &&
+        cam.panClamped.y >= -cam.opposite.y &&
+        cam.panClamped.y <= cam.maxNorth &&
+        ['x', 'y'].every(axis => cam.panClamped[axis] === cam.repeated[axis]),
       'panning cannot escape the map at high zoom',
       () => `pan escaped to ${JSON.stringify(cam.panClamped)}`,
     );

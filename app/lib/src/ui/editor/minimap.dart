@@ -65,6 +65,7 @@ class Minimap extends StatelessWidget {
                     liveries: controller.liveries,
                     markers: controller.pendingMarkers,
                     alert: controller.lastAlert,
+                    heights: controller.mapElevation,
                     camX: controller.camX,
                     camY: controller.camY,
                     camHalfExtent: controller.camHalfExtent,
@@ -100,6 +101,7 @@ class _MinimapPainter extends CustomPainter {
     required this.liveries,
     required this.markers,
     required this.alert,
+    required this.heights,
     required this.camX,
     required this.camY,
     required this.camHalfExtent,
@@ -118,6 +120,7 @@ class _MinimapPainter extends CustomPainter {
   final List<UnitBridge> units;
   final List<MissionMarker> markers;
   final ({double x, double y})? alert;
+  final List<double> heights;
   final double camX;
   final double camY;
   final double camHalfExtent;
@@ -283,8 +286,10 @@ class _MinimapPainter extends CustomPainter {
 
     // Camera rectangle: the visible world extent, in minimap space.
     // Project the same tilted ground plane used for battlefield clicks.
+    final ground = WorldCoords.terrainPoint(Offset(camX, camY), heights);
+    final center = Offset(ground.dx, ground.dy.clamp(-1.0, 1.0));
     Offset corner(Offset pixel) => WorldCoords.worldToMap(
-      WorldCoords.pixelToWorld(pixel, canvasSize, Offset(camX, camY), camHalfExtent),
+      WorldCoords.pixelToWorld(pixel, canvasSize, center, camHalfExtent),
       size,
     );
     final topLeft = corner(Offset.zero);
@@ -321,6 +326,7 @@ class _MinimapPainter extends CustomPainter {
   @override
   bool shouldRepaint(_MinimapPainter old) =>
       old._worn != _worn ||
+      old.heights != heights ||
       old.camX != camX ||
       old.camY != camY ||
       old.camHalfExtent != camHalfExtent ||

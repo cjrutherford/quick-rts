@@ -104,6 +104,10 @@ fn finish_defence(g: &mut GameState) {
     };
     for &(x, y, seconds) in stages {
         for _ in 0..ticks(seconds) {
+            let (x, y) = g.theater.truck.map_or((x, y), |id| {
+                let p = g.world.get::<&native::game::Unit>(id).unwrap().position;
+                (p.x, p.y)
+            });
             place_all(g, x, y);
             sustain(g);
             g.tick();
@@ -441,10 +445,12 @@ fn defend_iron_pass(reinforce_until: usize) -> GameStatus {
         g.place_structure("vanguard_supply_depot", -0.28, -0.32)
             .is_accepted()
     );
+    let mut escorting = false;
     for tick in ticks(25.0)..ticks(285.0) {
-        if tick % 360 == 0 && g.mission.as_ref().unwrap().progress[1].complete {
+        if !escorting && g.theater.truck.is_some() {
             g.select_area(-0.55, -0.15, 0.55, 0.4);
-            g.order_attack_move(0.27, 0.63);
+            g.order_attack_target(0.27, 0.63);
+            escorting = true;
             g.set_rally_point(hq, 0.27, 0.63);
         }
         if tick < reinforce_until && tick % 360 == 0 {
@@ -454,6 +460,14 @@ fn defend_iron_pass(reinforce_until: usize) -> GameStatus {
         if g.check_game_status() != GameStatus::Playing {
             break;
         }
+    }
+    if g.check_game_status() == GameStatus::Victory {
+        let truck = g
+            .world
+            .get::<&native::game::Unit>(g.theater.truck.unwrap())
+            .unwrap()
+            .position;
+        assert!(truck.distance(glam::Vec3::new(-0.64, -0.425, 0.)) < 0.001);
     }
     g.check_game_status()
 }

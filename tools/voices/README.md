@@ -27,3 +27,10 @@ python3.12 -m venv /tmp/quick-rts-voices
 The script caches clips by voice, line, delivery and filters. It regenerates
 the Dart lookup table after synthesis completes. When retiring a cast, remove
 only the old generated MP3s no longer referenced by the table.
+
+All ten chapters use the offline Kokoro cast with per-character speed, pitch, pauses
+between short beats and radio filters in `campaign_cast` and `record`. Keep the
+speaker tag in a trigger's `text` or wave `label` in the form `[Scout Lyric] Line`.
+The renderer strips the tag for the clip lookup. A warning on a wave label
+plays when the assault actually launches. A separate timed line could announce
+a wave the player prevented.

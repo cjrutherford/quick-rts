@@ -101,6 +101,11 @@ pub enum MeshKind {
     Shrub,
     Foundry,
     Lab,
+    RescueTruck,
+    AlarmBell,
+    GateLamp,
+    AidStation,
+    SnowStake,
 }
 
 impl MeshKind {
@@ -152,6 +157,11 @@ impl MeshKind {
             Shrub,
             Foundry,
             Lab,
+            RescueTruck,
+            AlarmBell,
+            GateLamp,
+            AidStation,
+            SnowStake,
         ]
     }
 
@@ -202,6 +212,11 @@ impl MeshKind {
             Shrub => "shrub",
             Foundry => "foundry",
             Lab => "laboratory",
+            RescueTruck => "hospital truck",
+            AlarmBell => "alarm bell",
+            GateLamp => "gate lamp",
+            AidStation => "aid station",
+            SnowStake => "snow stake",
         }
     }
 }
@@ -957,6 +972,16 @@ pub fn build(kind: MeshKind) -> MeshBuilder {
                 m.frustum([x, y], 0.022, 0.012, 0., h, 5, 0.);
                 m.cone_z([x, y], 0.04, h - 0.06, h + 0.10, 5);
             }
+        }
+        MeshKind::GateLamp => {
+            m.material = Material::Rock;
+            m.box_([-0.10, -0.10, 0.0], [0.10, 0.10, 0.16]);
+            m.material = Material::Gunmetal;
+            m.box_([-0.05, -0.05, 0.16], [0.05, 0.05, 0.50]);
+            m.material = Material::Energy;
+            m.frustum([0., 0.], 0.105, 0.105, 0.46, 0.62, 8, 0.);
+            m.material = Material::Brass;
+            m.cone_z([0., 0.], 0.13, 0.62, 0.73, 8);
         }
         MeshKind::Causeway => {
             m.material = Material::Gunmetal;

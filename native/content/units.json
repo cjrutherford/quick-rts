@@ -29,32 +29,32 @@
       "barks": {
         "move": [
           "Lead the way.",
-          "With me, Vanguard.",
-          "On my mark.",
+          "March! The goose has a plan.",
+          "Follow me! I have half a map!",
           "Advancing.",
           "Follow me. I know a shortcut."
         ],
         "attack": [
-          "Weapons hot!",
-          "Engaging hostiles.",
+          "Charge! Make it look expensive!",
+          "Fire! The goose has voted!",
           "Contact, opening fire!",
           "Going in."
         ],
         "stop": [
           "Standing by.",
-          "Holding fire.",
+          "Halt! I swallowed the whistle.",
           "Ceasing movement.",
           "Awaiting orders."
         ],
         "hold": [
           "Holding position.",
-          "Digging in.",
+          "Hold! We own this dirt now.",
           "Dug in, ready.",
           "Not moving.",
           "This hill has sentimental value."
         ],
         "select": [
-          "Ready.",
+          "Which one of you promoted the goose?",
           "Awaiting orders.",
           "Go ahead, command.",
           "Reporting in."
@@ -89,40 +89,40 @@
       "barks": {
         "move": [
           "Headed out.",
-          "Roger, moving.",
-          "On the move, boss.",
+          "Moving! Mind the emotional support rock.",
+          "Beep beep! Union business!",
           "Hauling over.",
           "Who put wheels on my lunchbox?"
         ],
         "gather": [
           "Heading to the deposit.",
-          "Time to dig.",
-          "Gold, here I come.",
+          "Digging! Daddy needs a new volcano.",
+          "Gold! Come to your weird little uncle!",
           "Back to the mine.",
           "Another day, another shiny rock."
         ],
         "stop": [
           "Tools down.",
-          "Standing by.",
+          "Brakes on. Pants optional.",
           "Work paused.",
           "Idling."
         ],
         "hold": [
           "Staying put.",
-          "Parked.",
+          "Holding. The toolbox is nesting.",
           "Not going anywhere.",
           "Holding here.",
           "Free repairs. Parts may be haunted."
         ],
         "select": [
-          "Harvester ready.",
+          "The shovel and I are in couples therapy.",
           "Need something mined?",
           "Reporting for work.",
           "Yes, sir?"
         ],
         "attack": [
-          "Defending the site!",
-          "I'll swing a wrench!",
+          "Wrench fight! Finally!",
+          "Eat industrial-grade knuckles!",
           "Get back!",
           "Weapons free, I guess!"
         ]
@@ -156,32 +156,32 @@
       "barks": {
         "move": [
           "Moving out.",
-          "On my way.",
-          "Copy that, relocating.",
+          "Double time! The bees are gaining!",
+          "Marching! Left, right, other left!",
           "Rolling."
         ],
         "attack": [
-          "Weapons hot!",
-          "Engaging hostiles.",
+          "Open fire! Save the fancy spoon!",
+          "Contact! Release the helmet bees!",
           "Contact, opening fire!",
           "Going in.",
           "Fix bayonets! Who brought a spoon?"
         ],
         "stop": [
           "Standing by.",
-          "Holding fire.",
+          "Stopping! Tell my legs.",
           "Ceasing movement.",
           "Awaiting orders."
         ],
         "hold": [
           "Holding position.",
-          "Digging in.",
+          "Hold the line! Dennis is asleep.",
           "Dug in, ready.",
           "Not moving.",
           "I have named this hole Dennis."
         ],
         "select": [
-          "Ready.",
+          "My helmet is full of bees, sir.",
           "Awaiting orders.",
           "Go ahead, command.",
           "Reporting in."
@@ -216,32 +216,32 @@
       "barks": {
         "move": [
           "Taking the trail.",
-          "Eyes ahead.",
-          "On the double.",
+          "Scouting! If I vanish, avenge my snacks.",
+          "Zoom zoom! Nature is terrified!",
           "Scouting ahead.",
           "If I scream, mark the map."
         ],
         "attack": [
-          "Weapons hot!",
-          "Engaging hostiles.",
+          "Contact! That bush owes me money!",
+          "Firing! Nobody tell the squirrels!",
           "Contact, opening fire!",
           "Going in."
         ],
         "stop": [
           "Standing by.",
-          "Holding fire.",
+          "Stopped. My shadow kept going.",
           "Ceasing movement.",
           "Awaiting orders.",
           "That bush just saluted me."
         ],
         "hold": [
           "Holding position.",
-          "Digging in.",
+          "Hiding. I am a very normal shrub.",
           "Dug in, ready.",
           "Not moving."
         ],
         "select": [
-          "Ready.",
+          "That is not my shadow.",
           "Awaiting orders.",
           "Go ahead, command.",
           "Reporting in."
@@ -276,32 +276,32 @@
       "barks": {
         "move": [
           "Gear packed.",
-          "Moving the rig.",
-          "Systems green.",
+          "Moving! Do not make eye contact with the battery.",
+          "Rolling! The reactor wants a walk.",
           "On the way.",
           "Careful. It thinks I\u2019m its mother."
         ],
         "attack": [
-          "Weapons hot!",
-          "Engaging hostiles.",
+          "Firing! It picked its own target!",
+          "Contact! Science demands a crater!",
           "Contact, opening fire!",
           "Going in.",
           "Good news! It stopped ticking!"
         ],
         "stop": [
           "Standing by.",
-          "Holding fire.",
+          "Stopped! Why is it still counting?",
           "Ceasing movement.",
           "Awaiting orders."
         ],
         "hold": [
           "Holding position.",
-          "Digging in.",
+          "Holding. The coils are purring.",
           "Dug in, ready.",
           "Not moving."
         ],
         "select": [
-          "Ready.",
+          "It learned my name overnight.",
           "Awaiting orders.",
           "Go ahead, command.",
           "Reporting in."
@@ -336,32 +336,32 @@
       "barks": {
         "move": [
           "Tracks rolling.",
-          "Engines up.",
-          "Armor advancing.",
+          "Rolling out! Goodbye, small fences!",
+          "Full speed! Sorry about the bakery!",
           "Rolling out.",
           "Parallel parking is a war crime."
         ],
         "attack": [
-          "Weapons hot!",
-          "Engaging hostiles.",
+          "Fire! Delivering one spicy mailbox!",
+          "Contact! Load the emergency piano!",
           "Contact, opening fire!",
           "Going in."
         ],
         "stop": [
           "Standing by.",
-          "Holding fire.",
+          "Braking! Everybody lean backwards!",
           "Ceasing movement.",
           "Awaiting orders.",
           "We are now a building."
         ],
         "hold": [
           "Holding position.",
-          "Digging in.",
+          "Holding. I fit. The street is wrong.",
           "Dug in, ready.",
           "Not moving."
         ],
         "select": [
-          "Ready.",
+          "Who put a sunroof in my armor?",
           "Awaiting orders.",
           "Go ahead, command.",
           "Reporting in."
@@ -396,32 +396,32 @@
       "barks": {
         "move": [
           "By the dawn.",
-          "I go with you.",
-          "Light the way.",
+          "Onward! My cape demands a breeze!",
+          "March! The prophecy has a typo!",
           "To the front."
         ],
         "attack": [
-          "Weapons hot!",
-          "Engaging hostiles.",
+          "Smite first! Paperwork later!",
+          "Contact! Deploy the holy folding chair!",
           "Contact, opening fire!",
           "Going in.",
           "By the light of the emergency exit!"
         ],
         "stop": [
           "Standing by.",
-          "Holding fire.",
+          "Halt! My halo is crooked.",
           "Ceasing movement.",
           "Awaiting orders."
         ],
         "hold": [
           "Holding position.",
-          "Digging in.",
+          "Holding. This patch of mud is sacred.",
           "Dug in, ready.",
           "Not moving.",
           "Blessed are the sandbags."
         ],
         "select": [
-          "Ready.",
+          "Have you accepted the light into your kneecaps?",
           "Awaiting orders.",
           "Go ahead, command.",
           "Reporting in."
@@ -1333,11 +1333,11 @@
     {
       "id": "vanguard_howitzer",
       "barks": {
-        "move": ["Limbering up.", "Relocating the battery.", "Wheels turning.", "Moving to a new firing point."],
-        "attack": ["Fire mission received!", "Shells in the air!", "Dropping it on them!", "Shot out!"],
-        "stop": ["Battery halted.", "Cease fire.", "Standing by for coordinates."],
-        "hold": ["Trails down.", "Battery set.", "Holding this firing point."],
-        "select": ["Longbow here.", "Send coordinates.", "Battery ready."]
+        "move": ["Limbering up.", "Moving! Who packed the loose cannon?", "Rolling! Count the wheels again!", "Moving to a new firing point."],
+        "attack": ["Firing! Dear grid square, farewell!", "Special delivery! Sign with a crater!", "Dropping it on them!", "Shot out!"],
+        "stop": ["Battery halted.", "Halt! I dropped a very important pin.", "Standing by for coordinates."],
+        "hold": ["Trails down.", "Battery set. The moon looks nervous.", "Holding this firing point."],
+        "select": ["I can hit yesterday from here.", "Send coordinates.", "Battery ready."]
       },
       "name": "Longbow artillery",
       "kind": "infantry",

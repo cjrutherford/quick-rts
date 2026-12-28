@@ -465,6 +465,8 @@ pub enum Stance {
     Aggressive,
     /// Will not move. Will still shoot.
     Holding,
+    /// Following the field hospital until given a different order.
+    Escorting,
     /// Idle.
     Idle,
 }
@@ -475,6 +477,7 @@ impl Stance {
             Stance::Moving => "moving",
             Stance::Aggressive => "attacking",
             Stance::Holding => "holding",
+            Stance::Escorting => "escorting",
             Stance::Idle => "idle",
         }
     }
@@ -514,20 +517,8 @@ pub struct Camera {
 /// Half the world-space width of the map. World space is `[-1, 1]` on both axes.
 pub const MAP_HALF_EXTENT: f32 = 1.0;
 
-/// Below this the map is smaller than the view and there is nothing to pan.
-///
-/// 1.0 is the whole map, and it is the floor *deliberately*: the view must never
-/// show more world than the map has, or the edge of the world becomes a thing the
-/// camera can be scrolled past.
-///
-/// It is also why the wheel's zoom-out branch used to be dead code. The default
-/// camera sat at exactly 1.0, so `clamp(1.0 * 0.88, 1.0, 12.0)` was always 1.0
-/// and scrolling down did nothing at all. A browser check had even recorded that
-/// as correct -- "at 1.0 the camera is already showing the whole map and
-/// pressing zoom-out *should* do nothing" -- which is how a dead input path gets
-/// written down as intended behaviour. The floor is still right; the *default*
-/// was wrong, and a game that opens zoomed all the way out has nothing to look
-/// at.
+/// The overview is the widest zoom. Wide battlefields can still pan north
+/// and south if their short axis clips the map at this scale.
 pub const MIN_ZOOM: f32 = 1.0;
 
 /// Enough that a single unit fills a useful share of the screen on a large map.
@@ -559,20 +550,41 @@ impl Camera {
         MAP_HALF_EXTENT / self.zoom.max(MIN_ZOOM)
     }
 
-    /// Keep the view inside the map.
-    ///
-    /// When zoomed out past the whole map there is no slack, so the camera
-    /// centres rather than clamping to a range that does not exist.
+    /// Without a renderer the camera uses its canonical square bounds.
     pub fn clamped(&self) -> Camera {
-        let h = self.half_extent();
-        let limit = (MAP_HALF_EXTENT - h).max(0.0);
+        self.clamped_to_view(None, |_, _| MAP_HALF_EXTENT)
+    }
+
+    fn clamped_to_view(
+        &self,
+        aspect: Option<f32>,
+        north_at: impl FnOnce(f32, f32) -> f32,
+    ) -> Camera {
+        let zoom = self.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        let half = MAP_HALF_EXTENT / zoom;
+        let (inset_x, inset_y) = match aspect {
+            Some(aspect) => {
+                let (x, y) = crate::renderer::view_half_extents(half, aspect);
+                // Leave a fifth of each edge clear for the marker, its label
+                // and the mouse scroll strip. Ground Y is foreshortened.
+                (
+                    0.6 * x,
+                    0.6 * y / crate::coords::TILT_DEGREES.to_radians().cos(),
+                )
+            }
+            None => (half, half),
+        };
+        let x = (MAP_HALF_EXTENT - inset_x).max(0.0);
+        let x = self.pos.x.clamp(-x, x);
+        let y = (MAP_HALF_EXTENT - inset_y).max(0.0);
+        let north = if self.pos.y > y && aspect.is_some() {
+            (north_at(x, inset_x) - inset_y).max(y)
+        } else {
+            y
+        };
         Camera {
-            pos: Vec3::new(
-                self.pos.x.clamp(-limit, limit),
-                self.pos.y.clamp(-limit, limit),
-                0.0,
-            ),
-            zoom: self.zoom.clamp(MIN_ZOOM, MAX_ZOOM),
+            pos: Vec3::new(x, self.pos.y.clamp(-y, north), 0.0),
+            zoom,
         }
     }
 
@@ -591,10 +603,14 @@ impl Camera {
     /// inspecting a position feel controllable; centring slides the world away
     /// from wherever the player was looking.
     pub fn zoom_by(&mut self, factor: f32, focus: Vec3) {
+        *self = self.zoomed(factor, focus).clamped();
+    }
+
+    fn zoomed(&self, factor: f32, focus: Vec3) -> Camera {
         let before = self.zoom;
         let after = (before * factor).clamp(MIN_ZOOM, MAX_ZOOM);
         if (after - before).abs() < f32::EPSILON {
-            return;
+            return *self;
         }
 
         // Derivation. A world point `w` at screen fraction `f` (in [-1, 1])
@@ -610,13 +626,10 @@ impl Camera {
         let offset = focus - self.pos;
         let f = offset / h_before;
 
-        let candidate = Camera {
+        Camera {
             pos: focus - f * h_after,
             zoom: after,
-        };
-        let clamped = candidate.clamped();
-        self.pos = clamped.pos;
-        self.zoom = clamped.zoom;
+        }
     }
 
     /// Visible rectangle, for minimap draw and bounds checks.
@@ -721,6 +734,7 @@ pub struct GameState {
     pub camera_pos: Vec3,
     /// The real camera: position *and* zoom.
     pub camera: Camera,
+    viewport_aspect: Option<f32>,
     /// Progress on the loaded mission: objectives and fired triggers. `None`
     /// outside a mission, where victory still falls back to elimination.
     pub mission: Option<crate::missions::MissionRuntime>,
@@ -941,6 +955,7 @@ impl GameState {
             // keeps it in step with `camera` so no caller can read a stale one.
             camera_pos: Vec3::ZERO,
             camera: Camera::default(),
+            viewport_aspect: None,
             mission: None,
             theater: Default::default(),
             field_scale: 1.0,
@@ -989,6 +1004,15 @@ impl GameState {
         state
     }
 
+    /// Update the projection used by pan, focus and zoom on viewport changes.
+    pub fn set_camera_viewport(&mut self, width: u32, height: u32) {
+        if width > 0 && height > 0 {
+            self.viewport_aspect = Some(width as f32 / height as f32);
+            let c = self.camera;
+            self.set_camera(c.pos.x, c.pos.y, c.zoom);
+        }
+    }
+
     /// The authoritative camera setter.
     ///
     /// Dart holds a mirror of this for painting, but the value it adopts always
@@ -999,20 +1023,39 @@ impl GameState {
             pos: Vec3::new(x, y, 0.0),
             zoom,
         }
-        .clamped();
+        .clamped_to_view(self.viewport_aspect, |x, inset| {
+            // A ridge can project beyond the north boundary of the flat map.
+            // Only scan columns in the focus area when entering that margin.
+            let column = |x| self.world_to_grid(Vec3::new(x, 0., 0.)).0 as usize;
+            let step = 2.0 / self.map.size() as f32;
+            let lift = TERRAIN_Z_SCALE * crate::coords::TILT_DEGREES.to_radians().tan();
+            self.map.elevation[column(x - inset)..=column(x + inset)]
+                .iter()
+                .flat_map(|col| col.iter().enumerate())
+                .map(|(row, z)| -1.0 + (row + 1) as f32 * step + z * lift)
+                .fold(MAP_HALF_EXTENT, f32::max)
+        });
         self.camera_pos = self.camera.pos;
         self.camera
     }
 
+    /// Frame the surface of a hill, not the ground plane underneath it.
+    pub fn focus_camera(&mut self, x: f32, y: f32, zoom: f32) -> Camera {
+        let z = self.get_elevation_at(x, y) * TERRAIN_Z_SCALE;
+        self.set_camera(
+            x,
+            y + z * crate::coords::TILT_DEGREES.to_radians().tan(),
+            zoom,
+        )
+    }
+
     pub fn pan_camera(&mut self, dx: f32, dy: f32) -> Camera {
-        let mut c = self.camera;
-        c.pan(dx, dy);
-        self.set_camera(c.pos.x, c.pos.y, c.zoom)
+        let c = self.camera;
+        self.set_camera(c.pos.x + dx, c.pos.y + dy, c.zoom)
     }
 
     pub fn zoom_camera(&mut self, factor: f32, focus: Vec3) -> Camera {
-        let mut c = self.camera;
-        c.zoom_by(factor, focus);
+        let c = self.camera.zoomed(factor, focus);
         self.set_camera(c.pos.x, c.pos.y, c.zoom)
     }
 
@@ -1026,6 +1069,9 @@ impl GameState {
         self.tick_count += 1;
         if self.tick_count.is_multiple_of(6) {
             self.tick_world();
+            if self.theater.truck.is_some() && self.tick_count.is_multiple_of(24) {
+                self.refresh_escort();
+            }
         }
 
         let dt = 1.0 / 60.0;
@@ -2650,6 +2696,63 @@ impl GameState {
         self.push_order_audio("order_move", movers);
     }
 
+    // Share one route among stragglers. Guards already beside Six can fire
+    // without constantly receiving new paths or chasing a moving pixel.
+    fn refresh_escort(&mut self) {
+        let Some(pos) = self
+            .theater
+            .truck
+            .and_then(|e| self.world.get::<&Unit>(e).ok().map(|u| u.position))
+        else {
+            return;
+        };
+        let mut escorts: Vec<_> = self
+            .world
+            .query::<(&Unit, &UnitStance, Option<&FlowTarget>)>()
+            .iter()
+            .filter(|(_, (_, s, _))| s.0 == Stance::Escorting)
+            .map(|(id, (u, _, order))| (id, u.position, order.map(|f| f.0.target_world)))
+            .collect();
+        if escorts.is_empty() {
+            return;
+        }
+        escorts.sort_unstable_by_key(|e| e.0);
+        let (x, y) = self.world_to_grid(pos);
+        let flow = FlowTarget::new((x as usize, y as usize), pos, &self.map);
+        for (i, (id, at, order)) in escorts.into_iter().enumerate() {
+            // Close guards fan out instead of stacking on the cab. Keep the
+            // shared long-distance order until they reach the convoy.
+            let near = at.distance(pos) < 0.115;
+            let target = if near {
+                let angle = i as f32 * 2.399963;
+                let (sin, cos) = angle.sin_cos();
+                let offset = Vec3::new(cos, sin, 0.) * if i % 2 == 0 { 0.039 } else { 0.056 };
+                let slot = pos + offset;
+                let (a, b) = self.world_to_grid(slot);
+                if self.map.is_walkable(a, b) {
+                    slot
+                } else {
+                    pos
+                }
+            } else {
+                pos
+            };
+            if at.distance(target) < 0.022
+                || order.is_some_and(|goal| goal.distance(target) < 0.017)
+            {
+                continue;
+            }
+            let route = if near {
+                let (a, b) = self.world_to_grid(target);
+                FlowTarget::new((a as usize, b as usize), target, &self.map)
+            } else {
+                flow.clone()
+            };
+            let _ = self.world.remove_one::<Path>(id);
+            let _ = self.world.insert_one(id, route);
+        }
+    }
+
     /// Idle combat units step up to hostiles just outside their weapon range,
     /// then walk back to where they were standing. Without this a squad parked
     /// beside a convoy watches it die to attackers on its far side. Units told
@@ -2688,7 +2791,9 @@ impl GameState {
             let own_route = guard.is_some_and(|g| end.is_none_or(|e| e.distance(g.goal) < 1e-4));
             if (end.is_some() && !own_route)
                 || self.world.get::<&FlowTarget>(id).is_ok()
-                || stance.is_some_and(|s| s.0 == Stance::Holding || s.0 == Stance::Moving)
+                || stance.is_some_and(|s| {
+                    matches!(s.0, Stance::Holding | Stance::Moving | Stance::Escorting)
+                })
             {
                 if guard.is_some() {
                     released.push(id);
@@ -2828,6 +2933,34 @@ impl GameState {
     /// reports honestly instead of silently doing nothing.
     pub fn order_attack_target(&mut self, target_x: f32, target_y: f32) -> usize {
         let click = Vec3::new(target_x, target_y, 0.0);
+        // Give a precise click on Six priority over an enemy nearby. Orders
+        // elsewhere still interrupt the escort normally, including Hold/Stop.
+        if let Some(truck) = self.theater.truck
+            && let Some(pos) = self.world.get::<&Unit>(truck).ok().map(|u| u.position)
+            && pos.distance(click) < 0.04
+        {
+            let ids: Vec<_> = self
+                .world
+                .query::<&Selected>()
+                .iter()
+                .map(|(id, _)| id)
+                .filter(|id| self.is_mobile(*id))
+                .collect();
+            for &id in &ids {
+                let _ = self.world.remove_one::<Gatherer>(id);
+                let _ = self.world.remove_one::<Guarding>(id);
+                let _ = self.world.remove_one::<Path>(id);
+                let _ = self.world.remove_one::<FlowTarget>(id);
+                let _ = self.world.insert_one(id, UnitStance(Stance::Escorting));
+            }
+            self.refresh_escort();
+            let count = ids.len();
+            if count > 0 {
+                self.push_order_ping(pos, [0.25, 0.96, 0.72]);
+                self.push_order_audio("order_move", ids);
+            }
+            return count;
+        }
         let mut hostile: Option<(hecs::Entity, f32)> = None;
         for (id, (unit, stats)) in self.world.query::<(&Unit, &CombatStats)>().iter() {
             if stats.alliance == PLAYER_ALLIANCE {

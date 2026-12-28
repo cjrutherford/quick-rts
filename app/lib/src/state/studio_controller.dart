@@ -59,7 +59,12 @@ class StudioController extends ChangeNotifier {
       isWeb = isWeb ?? kIsWeb;
 
   final GameEngine engine;
-  final missionVoice = MissionVoice();
+  late final missionVoice = MissionVoice(
+    radio: radio,
+    changed: () {
+      if (!_disposed) notifyListeners();
+    },
+  );
 
   void toggleMissionVoice() {
     missionVoice.toggle(objectives);
@@ -72,6 +77,7 @@ class StudioController extends ChangeNotifier {
   /// Chooses text barks for order and selection cues (presentation only).
   final BarkPicker barks = BarkPicker();
   // A selection blip must never suppress the immediately following order.
+  final _contacts = BarkPicker(cooldown: Duration.zero);
   final _orders = BarkPicker(cooldown: const Duration(milliseconds: 1050));
 
   /// What a unit just answered. Separate from [radio] so that ordering troops
@@ -102,14 +108,16 @@ class StudioController extends ChangeNotifier {
   void _announceContact(String unitId) {
     if (!isGameMode || briefingVisible || gameStatus != 'PLAYING') return;
     final def = unitDefinitions.where((d) => d.id == unitId).firstOrNull;
-    final lines = def?.barks['attack'];
-    // Structures and transports report through command.
-    final hasVoice = lines != null && lines.isNotEmpty;
-    final line = hasVoice
-        ? (lines.contains('Engaging hostiles.') ? 'Engaging hostiles.' : lines.first)
-        : 'Contact, opening fire!';
-    missionVoice.acknowledge(hasVoice ? unitId : 'vanguard_commander', line);
-    unitReply = "${def?.name ?? 'Command'}: ${hasVoice ? line : 'Under attack!'}";
+    // The engine already gates first contact. Vary the response by crew
+    // without letting a recent move or selection suppress this report.
+    final response = _contacts.pick(def, 'attack');
+    if (response != null && def != null) {
+      missionVoice.acknowledge(unitId, response.substring(def.name.length + 2));
+      unitReply = response;
+    } else {
+      missionVoice.acknowledge('vanguard_commander', 'Contact, opening fire!');
+      unitReply = "${def?.name ?? 'Command'}: Under attack!";
+    }
     _barkShownAt = DateTime.now();
     notifyListeners();
   }
@@ -227,12 +235,32 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> locateObjective(MissionMarker marker) async {
+  static const escortSix = 'Escort Six to HQ';
+
+  MissionMarker _liveMarker(MissionMarker marker) {
+    if (!ironPassPilot || marker.label != escortSix) return marker;
+    final truck = units
+        .where((u) => u.defId == 'vanguard_supply_truck' && u.alliance == 0)
+        .firstOrNull;
+    if (truck == null) return marker;
+    return MissionMarker(kind: 'escort', label: marker.label, x: truck.x, y: truck.y);
+  }
+
+  Future<void> locateObjective(MissionMarker objective) async {
     objectiveDetail = ObjectiveDetail.chip;
+    final marker = _liveMarker(objective);
     final zone = marker.kind == 'hold_zone';
     final x = zone ? (marker.x0 + marker.x1) / 2 : marker.x;
     final y = zone ? (marker.y0 + marker.y1) / 2 : marker.y;
-    await StudioCommands(this).focusCamera(x, y);
+    await StudioCommands(this).focusCamera(
+      x,
+      y,
+      zoom: ironPassPilot && marker.label == escortSix
+          ? 4.2
+          : storyChapter > 0 && camZoom < 2
+          ? StudioCommands(this).missionFramingZoom
+          : null,
+    );
     if (_disposed) return;
     orderPing = OrderPing(x, y, DateTime.now());
     notifyListeners();
@@ -389,7 +417,7 @@ class StudioController extends ChangeNotifier {
             if (!objectives.any(
               (o) => o.label == marker.label && (o.complete || o.detail == 'waiting'),
             ))
-              marker,
+              _liveMarker(marker),
         ];
 
   /// True while playtesting the Mission Designer draft directly.
@@ -538,16 +566,10 @@ class StudioController extends ChangeNotifier {
   void _narrateProgress(List<ObjectiveView> before) {
     if (before.length != objectives.length) return;
     ObjectiveView? done;
-    ObjectiveView? next;
     for (final (i, now) in objectives.indexed) {
       if (now.label != before[i].label) return;
       if (now.complete && !before[i].complete) {
         done ??= now;
-        radio.receive(now.reaction);
-      } else if (!now.complete &&
-          before[i].detail == 'waiting' &&
-          now.detail != 'waiting') {
-        next ??= now;
       }
     }
     // The debrief shows the last reaction. Avoid a second fanfare and a
@@ -556,20 +578,10 @@ class StudioController extends ChangeNotifier {
     if (done != null) {
       invalidateScene(map: true);
       sound.playEvent('objective');
+      radio.announce(
+        StoryMoment(kicker: 'OBJECTIVE COMPLETE', title: done.label, won: true),
+      );
     }
-    if (done == null && next == null) return;
-    radio.announce(
-      StoryMoment(
-        kicker: done == null ? 'NEW OBJECTIVE' : 'OBJECTIVE COMPLETE',
-        title: (done ?? next!).label,
-        body: next == null
-            ? ''
-            : done == null
-            ? next.stakes
-            : 'Next: ${next.label}. ${next.stakes}'.trim(),
-        won: done != null,
-      ),
-    );
   }
 
   /// True while the briefing screen is up. Off by default: the studio opens on
@@ -599,6 +611,28 @@ class StudioController extends ChangeNotifier {
 
   /// Which mission is loaded, for the status bar and HUD title.
   String missionId = '';
+  static const ironPassId = 'mission_1_siege_of_iron_pass';
+  static const chapterIds = [
+    'mission_1_siege_of_iron_pass',
+    'mission_2_the_long_road',
+    'mission_3_hold_the_line',
+    'mission_4_obsidian_spire',
+    'mission_5_last_stand',
+    'mission_6_brood_basin',
+    'mission_7_shattered_causeway',
+    'mission_8_valley_of_three_banners',
+    'mission_9_citadel_of_glass',
+    'mission_10_crown_of_ashvale',
+  ];
+  int get storyChapter =>
+      isGameMode && !isPlaytestingCustomMission && !activeCampaignMeta.custom
+      ? chapterIds.indexOf(missionId) + 1
+      : 0;
+  bool get ironPassPilot =>
+      isGameMode &&
+      !isPlaytestingCustomMission &&
+      !activeCampaignMeta.custom &&
+      missionId == ironPassId;
 
   /// The loaded mission's display name, taken from its document.
   double fieldScale = 1.0;
@@ -1002,15 +1036,20 @@ class StudioController extends ChangeNotifier {
       objectives = await engine.objectives();
       _expireBark();
       final message = await engine.takeMissionMessage();
-      radio
-        ..receive(message)
-        ..tick();
+      radio.tick();
+      if (!isGameMode) radio.receive(message);
       if (isGameMode && !briefingVisible && !_disposed) {
         if (isPlaying && gameStatus == 'PLAYING') {
           sound.battlefieldUpdate();
         }
         if (isPlaying && (gameStatus == 'PLAYING' || gameStatus == 'VICTORY')) {
           _narrateProgress(previous);
+        }
+        if (ironPassPilot &&
+            gameStatus == 'PLAYING' &&
+            message.startsWith('[Archon Kael]') &&
+            !radio.log.any((call) => call.speaker == 'Archon Kael')) {
+          sound.playEvent('pass_bell');
         }
         missionVoice.update(objectives, message, gameStatus);
         if (gameStatus == 'DEFEAT') isPlaying = false;
@@ -1253,6 +1292,7 @@ class StudioController extends ChangeNotifier {
   void resizeViewport(int width, int height) {
     if (_disposed) return;
     if (engine.resizeRenderer(width, height)) {
+      unawaited(syncCamera(notify: false));
       _sceneDirty = true;
     }
   }
